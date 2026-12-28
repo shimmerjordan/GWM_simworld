@@ -5,6 +5,7 @@
                                  安卓、车辆接口、ADB 都是真的，只有 QNX 是假的
   python tools/smoke.py phone    手机模拟器，要能 root。先构建 car、phone 和 sim。两个应用都装上，在手机界面上点着做完一次
                                  模拟器里原来装着的这两个应用会先被卸掉
+  python tools/smoke.py ask      安卓 11 以上、带应用商店的手机模拟器。只试一件事：系统真的弹出“允许 USB 调试”，点了允许才读得到
 
 截图、日志和采集包放在 out/smoke/ 里。
 """
@@ -175,6 +176,7 @@ def follow(c, step=None, limit=600):
         if s['adb'].startswith('等'):
             asked += 1
             if asked == 1:
+                time.sleep(1.5)
                 shot('允许USB调试')
             if press('OK|Ok|ALLOW|Allow|允许|确定', 4, must=False):
                 note('屏幕上弹出了“允许 USB 调试”，点了允许')
@@ -227,18 +229,28 @@ def finish(name):
 # ---------------------------------------------------------------- 车机
 
 
-def car():
+def up(key=None):
+    """装上可调试版的车机应用，替它写好设置，打开。key 是它连 ADB 用的钥匙，不给就让它自己生成"""
     f = apk('test-car-*.apk')
     me = sh('am get-current-user') or '0'
     note(f'安卓 {sh("getprop ro.build.version.release")}，{sh("getprop ro.build.type")} 版，当前用户 {me}，ro.adb.secure={sh("getprop ro.adb.secure")}')
     sh(f'pm uninstall {CAR}')
     say('Success' in adb('install', '-r', '-g', f, timeout=180, check=False), '装上车机应用')
-    sh(f"run-as {CAR} --user {me} sh -c 'mkdir -p files/cockpit && echo {b64(paired())} | base64 -d > files/cockpit/settings.json'")
-    # 应用连自己这台车机的 5555，转一圈回到这台模拟器真正的 adbd
-    adb('reverse', 'tcp:5555', f'tcp:{int(emu.SERIAL[-4:]) + 1}')
+    for n, body in (('settings.json', paired()), ('adb.key', key)):
+        if body:
+            sh(f"run-as {CAR} --user {me} sh -c 'mkdir -p files/cockpit && echo {b64(body)} | base64 -d > files/cockpit/{n}'")
+    # 应用连自己这台机器的 5555，转一圈回到这台模拟器真正的 adbd。新系统的 adbd 自己就在听这个端口，不用转
+    adb('reverse', 'tcp:5555', f'tcp:{int(emu.SERIAL[-4:]) + 1}', check=False)
     sh('logcat -c')
     note(sh(f'am start -W -n {CAR}/.MainActivity').replace('\n', '，')[-200:])
-    c = link()
+    return link()
+
+
+def car():
+    # 谷歌的车机模拟器没有 USB 设备接口，系统弹不出“允许 USB 调试”，只认开机时放进去的那把电脑钥匙，所以让应用用同一把。
+    # 真的弹窗由 ask 来试
+    pem = next(p for p in (Path.home() / '.android/adbkey', ROOT / 'emu/adbkey') if p.is_file())
+    c = up(''.join(l for l in pem.read_text().split('\n') if not l.startswith('---')))
     c.do('tap', x=136 / 2736, y=584 / 980)
     time.sleep(1.5)
     shot('采集页')
@@ -294,6 +306,19 @@ def car():
     return finish('车机自检')
 
 
+def ask():
+    host()
+    c = up()
+    s = c.post('/api/capture', {'do': 'start', 'mode': 'extra', 'list': ['adb getprop', 'adb dumpsys display']})
+    say(s['phase'] != 'idle', '开始补采', s['said'])
+    s = follow(c, limit=150)
+    say(any('点了允许' in x for x in told), '系统弹出了“允许 USB 调试”')
+    z = pack(c, s['packs'][0]['name'])
+    has(z, ('extra/001.txt', r'\[ro\.adb\.secure\]: \[1\]', '点了允许，读到系统属性'), ('extra/002.txt', r'DISPLAY MANAGER', '点了允许，读到显示设备'))
+    clean()
+    return finish('授权弹窗自检')
+
+
 # ---------------------------------------------------------------- 手机
 
 
@@ -303,9 +328,14 @@ def own(pkg, path, body):
     sh(f'mkdir -p $(dirname {d}/{path}) && echo {b64(body)} | base64 -d > {d}/{path} && chown -R $(stat -c %u:%g {d}) {d} && restorecon -R {d}')
 
 
-def phone():
+def host():
+    """手机模拟器不是 emu.py 开的，用系统默认的 ADB"""
     emu.SERIAL = os.environ.get('ANDROID_SERIAL', 'emulator-5554')
     emu.ENV['ANDROID_ADB_SERVER_PORT'] = os.environ.get('ANDROID_ADB_SERVER_PORT', '5037')
+
+
+def phone():
+    host()
     adb('root', check=False)
     time.sleep(2)
     adb('wait-for-device')
@@ -416,19 +446,19 @@ def phone():
         z = pack(c, s['packs'][0]['name'])
         say(text(z, 'timeline.txt').count('\nQ ') > 10, '行车采集录到了 QNX 日志')
     clean()
-    sh('wm size reset; wm density reset')
     return finish(f'手机自检（API {api}）')
 
 
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
-    if sys.argv[1:] not in (['car'], ['phone']):
+    what = {'car': car, 'phone': phone, 'ask': ask}.get(' '.join(sys.argv[1:]))
+    if not what:
         raise SystemExit(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
     fake = qnx()
     try:
-        code = car() if sys.argv[1] == 'car' else phone()
+        code = what()
     finally:
         fake.kill()
     sys.exit(code)
