@@ -363,6 +363,7 @@ def car():
 
     # 手机连不上时的退路：在车机上点最新那个包的“存到下载目录”
     name = c.get('/api/capture')['packs'][0]['name']
+    time.sleep(0.6)  # 界面一秒画四次，等它从“正在采集”换回清单
     c.do('tap', x=2136 / 2736, y=394 / 980)
     time.sleep(2)
     shot('存到下载目录')

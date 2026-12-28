@@ -753,9 +753,6 @@ public final class CenterUi {
 
     // ------------------------------------------------------------ 采集页
 
-    private List<File> packs = new ArrayList<File>();
-    private long packsAt = -9999;
-
     private void capture() {
         float side = 760, sx = lw - side - 40, x = 320, w = sx - 60 - x;
         if (c.cap.busy()) {
@@ -779,8 +776,8 @@ public final class CenterUi {
         if (!c.cap.said().isEmpty()) para(c.cap.said(), x, y + 40, w, 32, INK, 2);
 
         t("采集包", sx, 92, 44, Gfx.BOLD, 0, INK);
-        if (c.pf.up() - packsAt > 1500) { packsAt = c.pf.up(); packs = c.cap.packs(); }
-        final List<File> a = packs;
+        // 每次都现读，不留旧的：刚录完就点，存走的得是新包
+        final List<File> a = c.cap.packs();
         para(a.isEmpty() ? "录好的包会出现在这里。" : "手机上的座舱助手连着时，会自己把包下载过去。没有手机就存到车机下载目录，再用文件管理拷到 U 盘。", sx, 150, side, 28, SUB, 3);
         beginPane("packs", sx, 270, side, lh - 300, a.size() * 208);
         for (int i = 0; i < a.size(); i++) {
@@ -791,7 +788,7 @@ public final class CenterUi {
             btn("存到下载目录", sx, by + 80, 400, 88, PLAIN, true, new Runnable() { @Override public void run() { sharePack(f); } });
             final String id = "pack" + f.getName();
             btn(armed(id) ? "再点一次删除" : "删除", sx + 416, by + 80, side - 416 - 24, 88, BAD, true, new Runnable() {
-                @Override public void run() { if (!armed(id)) { arm(id); return; } toast(c.cap.delete(f) ? "已删除" : "删不掉"); packsAt = -9999; }
+                @Override public void run() { if (!armed(id)) { arm(id); return; } toast(c.cap.delete(f) ? "已删除" : "删不掉"); }
             });
             g.rect(sx, by + 192, side - 14, 2, 0, LINE);
         }

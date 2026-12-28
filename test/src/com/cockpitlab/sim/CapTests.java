@@ -498,6 +498,21 @@ final class CapTests {
                 eq(0, r.cap().packs().size());
             }
         });
+        flow("刚录完就点“存到下载目录”，存的是新包，不是上一个", () -> {
+            try (Rig r = new Rig(false)) {
+                UiTests.tap(r.s, "采集");
+                for (int i = 0; i < 2; i++) {
+                    r.start(Capture.EXTRA, "prop 0x11600207");
+                    r.idle(8000);
+                    UiTests.tap(r.s, "存到下载目录");
+                    T.await("第 " + (i + 1) + " 个包复制好", 4000, () -> new File(r.s.platform().shared(), r.pack().getName()).length() == r.pack().length());
+                    eq(i + 1, r.cap().packs().size());
+                    // 包按时间起名，隔两秒才不会重名。再画一次，让画面上是旧的清单
+                    r.s.machine.advance(2000);
+                    UiTests.look(r.s);
+                }
+            }
+        });
         flow("QNX 连不上照样能走完，原因写在包里", () -> {
             Sim s = new Sim(tmp(), UiTests.SCREENS);
             s.start();
