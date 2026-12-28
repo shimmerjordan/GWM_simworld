@@ -99,8 +99,13 @@ def ready(v):
         die(f'上次推的 release/v{v} 还在，等它发布完。要是卡住了，先删掉：git push origin --delete release/v{v}')
     repo = re.sub(r'\.git$', '', re.sub(r'^.*github\.com[:/]', '', git('remote', 'get-url', 'origin')))
     q = urllib.request.Request(f'https://api.github.com/repos/{repo}/actions/runs?head_sha={head}', headers={'User-Agent': 'release-script', 'Accept': 'application/vnd.github+json'})
-    with urllib.request.urlopen(q, timeout=30) as r:
-        runs = [x for x in json.load(r)['workflow_runs'] if x['path'].startswith('.github/workflows/build.yml')]
+    try:
+        with urllib.request.urlopen(q, timeout=30) as r:
+            runs = [x for x in json.load(r)['workflow_runs'] if x['path'].startswith('.github/workflows/build.yml')]
+    except OSError as e:
+        # 不登录每小时只能查 60 次。查不到也能推，那边发布前会再核对一次
+        print(f'查不到这次提交的 Actions 结果（{e}）。没全绿的话，GitHub 那边不会发布')
+        return head, repo
     if not runs or runs[0]['conclusion'] != 'success':
         die(f'这次提交的 Actions 还没有全绿（{runs[0]["conclusion"] or runs[0]["status"] if runs else "没有跑过"}）')
     return head, repo

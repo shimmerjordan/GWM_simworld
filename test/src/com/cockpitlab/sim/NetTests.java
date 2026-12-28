@@ -13,6 +13,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -25,12 +26,20 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static com.cockpitlab.sim.T.*;
 
 final class NetTests {
-    static final AtomicInteger PORT = new AtomicInteger(48500);
+    /** 每个测试进程用自己的一段端口，几份测试同时跑也不会撞上 */
+    private static final AtomicInteger PORT = new AtomicInteger(20000 + (int) (ProcessHandle.current().pid() % 281) * 100);
+
+    private static int port() {
+        while (true) {
+            int p = PORT.getAndIncrement();
+            try (ServerSocket s = new ServerSocket(p)) { return p; } catch (IOException e) { /* 有别的程序在用，换下一个 */ }
+        }
+    }
 
     static final class Rig {
         final Sim s;
         final Cockpit c;
-        final int port = PORT.getAndIncrement();
+        final int port = port();
         final CarClient cli;
 
         Rig() throws Exception {
@@ -336,6 +345,7 @@ final class NetTests {
         SUITES.put("调试接口", g -> {
             g.test("远程投屏走同样的保护", () -> {
                 Rig r = new Rig().pair();
+                r.s.feedOnce();
                 r.cli.post("/api/do", Json.map("act", "project", "out", "cluster", "display", 2));
                 Map<String, Object> o = Json.obj(Json.arr(r.cli.get("/api/state").get("outs")).get(0));
                 eq("trial", o.get("state"));

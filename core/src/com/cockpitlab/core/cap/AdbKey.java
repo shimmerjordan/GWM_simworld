@@ -8,8 +8,9 @@ import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.interfaces.RSAPrivateCrtKey;
+import java.security.interfaces.RSAPrivateKey;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.RSAKeyGenParameterSpec;
 import java.security.spec.RSAPublicKeySpec;
 import java.util.Base64;
 
@@ -24,7 +25,7 @@ final class AdbKey {
             catch (RuntimeException e) { /* 同上 */ }
         }
         KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");
-        g.initialize(2048);
+        g.initialize(new RSAKeyGenParameterSpec(2048, RSAKeyGenParameterSpec.F4));
         KeyPair k = g.generateKeyPair();
         Prefs.writeAtomic(f, Base64.getEncoder().encode(k.getPrivate().getEncoded()));
         return k;
@@ -32,7 +33,8 @@ final class AdbKey {
 
     private static KeyPair from(byte[] der) throws GeneralSecurityException {
         KeyFactory kf = KeyFactory.getInstance("RSA");
-        RSAPrivateCrtKey p = (RSAPrivateCrtKey) kf.generatePrivate(new PKCS8EncodedKeySpec(der));
-        return new KeyPair(kf.generatePublic(new RSAPublicKeySpec(p.getModulus(), p.getPublicExponent())), p);
+        // 安卓读回来的私钥取不到公钥指数，不能转成 RSAPrivateCrtKey。钥匙都是上面生成的，指数一律是 F4
+        RSAPrivateKey p = (RSAPrivateKey) kf.generatePrivate(new PKCS8EncodedKeySpec(der));
+        return new KeyPair(kf.generatePublic(new RSAPublicKeySpec(p.getModulus(), RSAKeyGenParameterSpec.F4)), p);
     }
 }

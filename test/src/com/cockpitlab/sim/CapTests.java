@@ -14,6 +14,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
+import java.security.interfaces.RSAPrivateCrtKey;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -272,6 +273,17 @@ final class CapTests {
                     try (Adb a = Adb.open("127.0.0.1", d.port(), Peek.key(f), 5000, ON, told::incrementAndGet)) { yes(adb(a, "getprop").contains("SIM_ONLY"), "读不到"); }
                     eq(1, d.asked);
                     eq(1, told.get());
+                }
+            });
+            g.test("在安卓上读回来的也还是原来那把钥匙，不会每次都换新的、每次都要人点", () -> {
+                try (FakeAdbd d = new FakeAdbd(0)) {
+                    File f = new File(tmp(), "adb.key");
+                    KeyPair a = Peek.key(f), b = Peek.keyOnAndroid(f);
+                    eq(a.getPublic(), b.getPublic());
+                    yes(!(b.getPrivate() instanceof RSAPrivateCrtKey), "没有按安卓的方式读");
+                    try (Adb x = Adb.open("127.0.0.1", d.port(), a, 5000, ON, () -> d.tap = true)) { yes(adb(x, "getprop").contains("SIM_ONLY"), "读不到"); }
+                    try (Adb x = Adb.open("127.0.0.1", d.port(), b, 5000, ON, () -> { })) { yes(adb(x, "getprop").contains("SIM_ONLY"), "读不到"); }
+                    eq(1, d.asked);
                 }
             });
             g.test("没人点就等到时间，只弹一次窗；叫停马上停", () -> {

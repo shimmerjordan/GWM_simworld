@@ -2,10 +2,9 @@
 """把安装包装进模拟器，像在车上一样采集，再打开采集包，看该有的是不是都有。GitHub Actions 每次推送都跑，电脑上也能跑。
 
   python tools/smoke.py car      车机模拟器（安卓 9 车机版）。先构建 car-test 和 sim，再 python tools/emu.py start
-                                 安卓、车辆接口、ADB 都是真的，只有 QNX 是假的
+                                 安卓、车辆接口、ADB 和它的授权弹窗都是真的，只有 QNX 是假的
   python tools/smoke.py phone    手机模拟器，要能 root。先构建 car、phone 和 sim。两个应用都装上，在手机界面上点着做完一次
                                  模拟器里原来装着的这两个应用会先被卸掉
-  python tools/smoke.py ask      安卓 11 以上、带应用商店的手机模拟器。只试一件事：系统真的弹出“允许 USB 调试”，点了允许才读得到
 
 截图、日志和采集包放在 out/smoke/ 里。
 """
@@ -43,6 +42,7 @@ PHOTO = ('/9j/4QBCRXhpZgAASUkqAAgAAAACABIBAwABAAAABgAAADIBAgAUAAAAJgAAAAAAAAAyMD
          'EQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqi'
          'o6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/AMqiiivPPsAooooAzKKKK/QD4cKKKKANOiiivz8+4CiiigDMooor'
          '9APhwooooA//2Q==')
+ASKED = '屏幕上弹出了“允许 USB 调试”，勾上一律允许，点了允许'
 adb = emu.adb
 bad, told = [], []
 began = time.time()
@@ -89,17 +89,28 @@ def tap(x, y):
     sh(f'input tap {x} {y}')
 
 
+def allow(l):
+    """画面上（l 是 nodes() 的结果）要是系统的“允许 USB 调试”，就像人一样勾上“一律允许”，再点允许"""
+    at = lambda want: [(x, y) for t, x, y in l if re.fullmatch(want, t)]
+    ok = at('OK|Ok|ALLOW|Allow|允许|确定')
+    if not ok or not at(r'Allow USB debugging\?|(要)?允许 ?USB 调试吗？'):
+        return False
+    shot('允许USB调试')
+    for p in at('Always allow from this computer|一律允许.*')[:1] + ok[:1]:
+        tap(*p)
+        time.sleep(.6)
+    note(ASKED)
+    return True
+
+
 def seek(want, limit=30, scroll=''):
     """等画面上出现写着这些字的地方，要整个对上。scroll 是一边等一边往哪头翻：down、up。返回它们的位置"""
     r, end, n = re.compile(want), time.time() + limit, 0
     while True:
         l = nodes()
         # 车机应用和手机应用装在同一台模拟器上，ADB 的弹窗会盖住手机的画面，先替人点掉
-        yes = [(x, y) for t, x, y in l if re.fullmatch('OK|Ok|ALLOW|Allow|允许|确定', t)]
-        if yes and not r.fullmatch('Allow') and any(re.fullmatch(r'Allow USB debugging\?|(要)?允许 ?USB 调试吗？', t) for t, x, y in l):
-            note('屏幕上弹出了“允许 USB 调试”，点了允许')
-            tap(*yes[0])
-            time.sleep(1)
+        if allow(l):
+            l = nodes()
         got = [(x, y) for t, x, y in l if r.fullmatch(t)]
         if got or time.time() > end:
             return got
@@ -174,14 +185,15 @@ def follow(c, step=None, limit=600):
         if ph == 'idle':
             return s
         if s['adb'].startswith('等'):
+            time.sleep(1)
+            l = nodes()
+            if allow(l):
+                asked = 0
+                continue
             asked += 1
-            if asked == 1:
-                time.sleep(1.5)
-                shot('允许USB调试')
-            if press('OK|Ok|ALLOW|Allow|允许|确定', 4, must=False):
-                note('屏幕上弹出了“允许 USB 调试”，点了允许')
-            elif asked == 4:
-                say(False, '“允许 USB 调试”弹出来了', ' | '.join(t for t, x, y in nodes())[:900])
+            if asked == 6:
+                shot('没有弹窗')
+                say(False, '“允许 USB 调试”弹出来了', ' | '.join(t for t, x, y in l)[:900] + '\n' + sh('logcat -d -s UsbDebuggingManager adbd')[-1200:])
                 c.post('/api/capture', {'do': 'skip'} if ph == 'read' else {'do': 'read'})
         elif ph == 'steps' and step:
             step(c, s)
@@ -229,28 +241,19 @@ def finish(name):
 # ---------------------------------------------------------------- 车机
 
 
-def up(key=None):
-    """装上可调试版的车机应用，替它写好设置，打开。key 是它连 ADB 用的钥匙，不给就让它自己生成"""
+def car():
     f = apk('test-car-*.apk')
     me = sh('am get-current-user') or '0'
     note(f'安卓 {sh("getprop ro.build.version.release")}，{sh("getprop ro.build.type")} 版，当前用户 {me}，ro.adb.secure={sh("getprop ro.adb.secure")}')
     sh(f'pm uninstall {CAR}')
     say('Success' in adb('install', '-r', '-g', f, timeout=180, check=False), '装上车机应用')
-    for n, body in (('settings.json', paired()), ('adb.key', key)):
-        if body:
-            sh(f"run-as {CAR} --user {me} sh -c 'mkdir -p files/cockpit && echo {b64(body)} | base64 -d > files/cockpit/{n}'")
-    # 应用连自己这台机器的 5555，转一圈回到这台模拟器真正的 adbd。新系统的 adbd 自己就在听这个端口，不用转
-    adb('reverse', 'tcp:5555', f'tcp:{int(emu.SERIAL[-4:]) + 1}', check=False)
-    sh('logcat -c')
+    sh(f"run-as {CAR} --user {me} sh -c 'mkdir -p files/cockpit && echo {b64(paired())} | base64 -d > files/cockpit/settings.json'")
+    # 应用连自己这台机器的 5555，转一圈回到这台模拟器真正的 adbd。车机的 ADB 走网络，所以把端口也写上：
+    # 不写的话系统以为是插着线调试，一看没插线，“允许 USB 调试”刚弹出来就自己关了
+    adb('reverse', 'tcp:5555', f'tcp:{int(emu.SERIAL[-4:]) + 1}')
+    sh('setprop service.adb.tcp.port 5555; logcat -c')
     note(sh(f'am start -W -n {CAR}/.MainActivity').replace('\n', '，')[-200:])
-    return link()
-
-
-def car():
-    # 谷歌的车机模拟器没有 USB 设备接口，系统弹不出“允许 USB 调试”，只认开机时放进去的那把电脑钥匙，所以让应用用同一把。
-    # 真的弹窗由 ask 来试
-    pem = next(p for p in (Path.home() / '.android/adbkey', ROOT / 'emu/adbkey') if p.is_file())
-    c = up(''.join(l for l in pem.read_text().split('\n') if not l.startswith('---')))
+    c = link()
     c.do('tap', x=136 / 2736, y=584 / 980)
     time.sleep(1.5)
     shot('采集页')
@@ -272,6 +275,7 @@ def car():
     s = follow(c, step)
     shot('采完了')
     say(s['said'].startswith('已存好'), '停车采集存好了', s['said'])
+    say(told.count(ASKED) == 1, '系统弹出“允许 USB 调试”，点了允许', f'弹了 {told.count(ASKED)} 次')
     z = pack(c, s['packs'][0]['name'])
     info = json.loads(text(z, 'info.json'))
     say([x['did'] for x in info['steps']] == ['next'] * 37, '37 个动作都做完了', str([(x['id'], x['did']) for x in info['steps'] if x['did'] != 'next']))
@@ -299,24 +303,12 @@ def car():
     s = c.post('/api/capture', {'do': 'start', 'mode': 'extra', 'list': ['# 补采', 'qnx od -An -v -tx1 /opt/hmi/res/arrow.png', 'dir /system/media', 'prop 0x11600207', 'adb dumpsys display']})
     say(s['phase'] != 'idle', '开始补采', s['said'])
     s = follow(c)
+    say(told.count(ASKED) == 1, '勾过一律允许，再连就不问了：钥匙没换，签名也对', sh('logcat -d -s UsbDebuggingManager adbd')[-2000:])
     z = pack(c, s['packs'][0]['name'])
     has(z, ('extra/001.txt', r'89 50 4e 47', '补采 QNX 上的图片'), ('extra/002.txt', r'/system/media', '补采目录'), ('extra/003.txt', r'0x11600207 区域 0 = ', '补采车辆属性'),
         ('extra/004.txt', r'DISPLAY MANAGER', '补采 ADB 命令'))
     clean()
     return finish('车机自检')
-
-
-def ask():
-    host()
-    c = up()
-    s = c.post('/api/capture', {'do': 'start', 'mode': 'extra', 'list': ['adb getprop', 'adb dumpsys display']})
-    say(s['phase'] != 'idle', '开始补采', s['said'])
-    s = follow(c, limit=150)
-    say(any('点了允许' in x for x in told), '系统弹出了“允许 USB 调试”')
-    z = pack(c, s['packs'][0]['name'])
-    has(z, ('extra/001.txt', r'\[ro\.adb\.secure\]: \[1\]', '点了允许，读到系统属性'), ('extra/002.txt', r'DISPLAY MANAGER', '点了允许，读到显示设备'))
-    clean()
-    return finish('授权弹窗自检')
 
 
 # ---------------------------------------------------------------- 手机
@@ -429,7 +421,7 @@ def phone():
             say((j[k + 7] << 8 | j[k + 8], j[k + 5] << 8 | j[k + 6]) == (32, 64) and b'Exif' not in j, '照片转正了，照片信息没带进去', str(j[k:k + 10]))
             say('2026:12:28 09:30:00' in text(m, 'photos/list.txt'), '拍摄时间留下了', text(m, 'photos/list.txt'))
     shot('手机-采完了')
-    if press('分享', 20):
+    if press('分享', 40, scroll='down'):
         time.sleep(2.5)
         shot('手机-分享')
         say('ResolverActivity' in sh('dumpsys activity activities') or 'ChooserActivity' in sh('dumpsys activity activities'), '分享面板打开了')
@@ -452,7 +444,7 @@ def phone():
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
-    what = {'car': car, 'phone': phone, 'ask': ask}.get(' '.join(sys.argv[1:]))
+    what = {'car': car, 'phone': phone}.get(' '.join(sys.argv[1:]))
     if not what:
         raise SystemExit(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)

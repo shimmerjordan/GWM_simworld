@@ -2,9 +2,21 @@ package com.cockpitlab.core.cap;
 
 import java.io.File;
 import java.math.BigInteger;
+import java.security.GeneralSecurityException;
+import java.security.InvalidKeyException;
+import java.security.Key;
 import java.security.KeyFactory;
+import java.security.KeyFactorySpi;
 import java.security.KeyPair;
+import java.security.PrivateKey;
+import java.security.Provider;
+import java.security.PublicKey;
+import java.security.Security;
+import java.security.interfaces.RSAPrivateCrtKey;
+import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.security.spec.InvalidKeySpecException;
+import java.security.spec.KeySpec;
 import java.security.spec.RSAPublicKeySpec;
 import java.util.Base64;
 
@@ -18,6 +30,32 @@ public final class Peek {
     public static String ip(String s) { return Mask.ip(s); }
 
     public static KeyPair key(File f) throws Exception { return AdbKey.load(f); }
+
+    /** 像在安卓上那样把存着的钥匙读回来：给出的私钥只有模数和私钥指数，取不到公钥指数 */
+    public static KeyPair keyOnAndroid(File f) throws Exception {
+        Security.insertProviderAt(new Provider("LikeAndroid", "1", "") { { put("KeyFactory.RSA", LikeAndroid.class.getName()); } }, 1);
+        try { return AdbKey.load(f); } finally { Security.removeProvider("LikeAndroid"); }
+    }
+
+    public static final class LikeAndroid extends KeyFactorySpi {
+        private final KeyFactory real;
+
+        public LikeAndroid() throws GeneralSecurityException { real = KeyFactory.getInstance("RSA", "SunRsaSign"); }
+
+        @Override protected PrivateKey engineGeneratePrivate(KeySpec s) throws InvalidKeySpecException {
+            RSAPrivateCrtKey k = (RSAPrivateCrtKey) real.generatePrivate(s);
+            return new RSAPrivateKey() {
+                @Override public BigInteger getModulus() { return k.getModulus(); }
+                @Override public BigInteger getPrivateExponent() { return k.getPrivateExponent(); }
+                @Override public String getAlgorithm() { return "RSA"; }
+                @Override public String getFormat() { return k.getFormat(); }
+                @Override public byte[] getEncoded() { return k.getEncoded(); }
+            };
+        }
+        @Override protected PublicKey engineGeneratePublic(KeySpec s) throws InvalidKeySpecException { return real.generatePublic(s); }
+        @Override protected <T extends KeySpec> T engineGetKeySpec(Key k, Class<T> c) throws InvalidKeySpecException { return real.getKeySpec(k, c); }
+        @Override protected Key engineTranslateKey(Key k) throws InvalidKeyException { return real.translateKey(k); }
+    }
 
     /** 从官方公钥里取出模数，用我们的写法再写一遍 */
     public static String again() throws Exception {

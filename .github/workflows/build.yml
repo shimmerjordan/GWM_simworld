@@ -107,10 +107,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: 在安卓 9 手机上点着采集一遍, api: 28, target: google_apis, profile: pixel_3, run: phone}
-          - {name: 在安卓 16 手机上点着采集一遍, api: 36, target: google_apis, profile: pixel_7, run: phone}
-          # 谷歌的车机模拟器弹不出这个窗，安卓 11 起的手机模拟器才行
-          - {name: 在系统弹窗上点“允许 USB 调试”, api: 30, target: google_apis_playstore, profile: pixel_3, run: ask}
+          - {name: 在安卓 9 手机上点着采集一遍, api: 28, profile: pixel_3}
+          - {name: 在安卓 16 手机上点着采集一遍, api: 36, profile: pixel_7}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -124,12 +122,12 @@ jobs:
       - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d   # v2.38.0
         with:
           api-level: ${{ matrix.api }}
-          target: ${{ matrix.target }}
+          target: google_apis
           arch: x86_64
           profile: ${{ matrix.profile }}
           cores: 4
           ram-size: 4096M
-          script: python3 tools/smoke.py ${{ matrix.run }}
+          script: python3 tools/smoke.py phone
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with: {name: '自检-手机-${{ matrix.api }}', path: "out/smoke\n采集", retention-days: 7}

@@ -80,7 +80,7 @@ python tools/emu.py stop
 
 ```
 python tools/build.py              构建两个 APK 和桌面仿真器，产物在 dist/
-python tools/build.py test         跑全部测试（143 项）
+python tools/build.py test         跑全部测试（144 项）
 python tools/build.py test 主题    只跑名字匹配的几组
 python tools/look.py 采集包.zip     看采集包：读到了什么，每个动作让哪些日志变了
 ```
