@@ -99,7 +99,7 @@ python tools/look.py 采集包.zip     看采集包：读到了什么，每个�
 ### 准备工具链
 
 1. 从 https://adoptium.net 下载 JDK 17 的 zip，解压到 `toolchain/jdk/`。
-2. 从 https://developer.android.com/studio 页面底部下载 Command line tools，用里面的 `sdkmanager --sdk_root=toolchain/sdk` 安装 `platforms;android-28`、`platforms;android-35`、`build-tools;35.0.1`、`platform-tools`、`emulator`、`system-images;android-28;android-automotive-playstore;x86`。
+2. 从 https://developer.android.com/studio 页面底部下载 Command line tools，用里面的 `sdkmanager --sdk_root=toolchain/sdk` 安装 `platforms;android-28`、`platforms;android-35`、`build-tools;35.0.1`、`platform-tools`、`emulator`。安卓 9 的车机镜像在测试渠道里，单独装：`sdkmanager --sdk_root=toolchain/sdk --channel=1 "system-images;android-28;android-automotive-playstore;x86"`。
 3. 装 Python 3.10 以上。只有 `emu.py car` 需要额外执行 `pip install grpcio`。
 
 不想放进 `toolchain/` 也行，设好 `JAVA_HOME` 和 `ANDROID_HOME`，构建脚本会去那里找。

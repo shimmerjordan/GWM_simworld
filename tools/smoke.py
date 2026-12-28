@@ -92,7 +92,14 @@ def seek(want, limit=30, scroll=''):
     """等画面上出现写着这些字的地方，要整个对上。scroll 是一边等一边往哪头翻：down、up。返回它们的位置"""
     r, end, n = re.compile(want), time.time() + limit, 0
     while True:
-        got = [(x, y) for t, x, y in nodes() if r.fullmatch(t)]
+        l = nodes()
+        # 车机应用和手机应用装在同一台模拟器上，ADB 的弹窗会盖住手机的画面，先替人点掉
+        yes = [(x, y) for t, x, y in l if re.fullmatch('OK|Ok|ALLOW|Allow|允许|确定', t)]
+        if yes and not r.fullmatch('Allow') and any(re.fullmatch(r'Allow USB debugging\?|(要)?允许 ?USB 调试吗？', t) for t, x, y in l):
+            note('屏幕上弹出了“允许 USB 调试”，点了允许')
+            tap(*yes[0])
+            time.sleep(1)
+        got = [(x, y) for t, x, y in l if r.fullmatch(t)]
         if got or time.time() > end:
             return got
         n += 1
@@ -304,7 +311,7 @@ def phone():
     adb('wait-for-device')
     api = int(sh('getprop ro.build.version.sdk'))
     note(f'安卓 {sh("getprop ro.build.version.release")}（API {api}），{sh("id")}')
-    sh('wm size 1080x2340; wm density 440; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0')
+    sh('settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0')
     for p in (CAR, PHONE):
         sh(f'pm uninstall {p}')
     say('Success' in adb('install', '-r', '-g', apk('cockpit-car-*.apk'), timeout=180, check=False), '装上车机应用')
@@ -366,7 +373,11 @@ def phone():
     has(z, ('android/getprop.txt', r'ro\.build', '系统属性'), ('qnx/pidin-ar.txt', r'screen', 'QNX 进程表'))
     say(any(re.match(r'qnx/screen/\d+/dpy-', n) for n in z.namelist()), 'QNX 屏幕参数')
     items = {x['file']: x['note'] for x in json.loads(text(z, 'info.json'))['items']}
-    say('没有开 USB 调试' in (items.get('adb/') or ''), '没开 USB 调试时说清楚，不影响别的', str(items.get('adb/')))
+    if 'adb/getprop.txt' in items:
+        # 有的模拟器自己就开着 ADB，应用连上去读到了
+        has(z, ('adb/getprop.txt', r'\[ro\.build\.type\]', '从真的 adbd 读到了系统属性'), ('adb/display.txt', r'DISPLAY MANAGER', '从真的 adbd 读到了显示设备'))
+    else:
+        say('没有开 USB 调试' in (items.get('adb/') or ''), '没开 USB 调试时说清楚，不影响别的', str(items.get('adb/')))
 
     if press('加照片', 40, scroll='down'):
         time.sleep(3)

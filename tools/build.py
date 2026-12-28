@@ -163,6 +163,8 @@ def test(only):
     app = javac(fresh(w / 'app'), sources('sim/src', 'test/src'), ['--release', '17', '-cp', core])
     (ROOT / 'out/snap').mkdir(parents=True, exist_ok=True)
     (w / 'tmp').mkdir()
+    # 英文版 Windows 上，Java 收到的中文参数会变成问号，换成 \u91c7 这种写法就没事，正则认得
+    only = [re.sub(r'[^\x00-\x7f]', lambda m: f'\\u{ord(m[0]):04x}', x) for x in only]
     p = subprocess.run([java('java'), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', f'-Dtmp={w / "tmp"}', '-Djava.awt.headless=true', '-cp',
                         os.pathsep.join([str(core), str(app)]), 'com.cockpitlab.sim.T', *only], cwd=ROOT)
     shutil.rmtree(w / 'tmp', ignore_errors=True)

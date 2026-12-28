@@ -51,7 +51,9 @@ jobs:
       - uses: actions/setup-java@v6
         with: {distribution: temurin, java-version: 17}
       - name: 装安卓 SDK 里要用的几样
-        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.1' 'platforms;android-28' 'platforms;android-35' > sdk.txt 2>&1 || { tail -5 sdk.txt | sed 's/^/::error::/'; exit 1; }
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.1' 'platforms;android-28' 'platforms;android-35' > sdk.txt 2>&1 || {
+            tr '\r' '\n' < sdk.txt | grep -vE '^\[|^ *$' | tail -5 | sed 's/^/::error::/'; exit 1; }
       # 这里用的是临时签名，只给下面的模拟器用。正式的包由 tools/release.py 签
       - name: 打包
         run: |
@@ -81,8 +83,11 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: 装安卓 9 车机模拟器
         run: |
-          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools emulator 'build-tools;35.0.1' 'platforms;android-28' \
-            'system-images;android-28;android-automotive-playstore;x86' > sdk.txt 2>&1 || { tail -5 sdk.txt | sed 's/^/::error::/'; exit 1; }
+          sdk() { (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$@" > sdk.txt 2>&1 || {
+            tr '\r' '\n' < sdk.txt | grep -vE '^\[|^ *$' | tail -5 | sed 's/^/::error::/'; exit 1; }; }
+          sdk platform-tools emulator 'build-tools;35.0.1' 'platforms;android-28'
+          # 安卓 9 的车机镜像一直放在测试渠道里
+          sdk --channel=1 'system-images;android-28;android-automotive-playstore;x86'
       - name: 开机，接上仪表和 HUD 两块副屏
         run: |
           python3 tools/emu.py start --gpu swiftshader_indirect --mem 3072 --wait 600 2>&1 | tee log.txt || {
@@ -101,7 +106,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [28, 36]
+        include:
+          - {api: 28, profile: pixel_3}
+          - {api: 36, profile: pixel_7}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -117,6 +124,7 @@ jobs:
           api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
+          profile: ${{ matrix.profile }}
           cores: 4
           ram-size: 4096M
           script: python3 tools/smoke.py phone
