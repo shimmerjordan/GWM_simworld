@@ -11,6 +11,7 @@
 import base64
 import hashlib
 import html
+import http.client
 import io
 import json
 import os
@@ -19,6 +20,7 @@ import secrets
 import subprocess
 import sys
 import time
+import traceback
 import zipfile
 from pathlib import Path
 
@@ -169,14 +171,41 @@ def paired():
                        'peers': [{'name': '自检', 'hash': hashlib.sha256(TOKEN.encode()).hexdigest(), 'at': int(time.time() * 1000), 'dev': ME}]}, ensure_ascii=False)
 
 
+# 要接的线：从这里到车机应用的接口。车机那项还有一条，从应用到模拟器真正的 adbd
+WIRES = [('forward', 'tcp:47501', 'tcp:47401')]
+
+
+def wire():
+    adb('wait-for-device', timeout=120)
+    for w in WIRES:
+        adb(*w, check=False)
+
+
+class Wired(Car):
+    """隔着模拟器的 ADB 连车机应用。应用关掉它自己那条 ADB 连接时，模拟器偶尔会把这条也断掉，线就全没了，重接再试"""
+
+    def raw(self, method, *a, **kw):
+        end = time.time() + 60
+        while True:
+            try:
+                return super().raw(method, *a, **kw)
+            except (OSError, http.client.HTTPException) as e:
+                # 根本没连上的，什么请求都能再发。发出去没回音的，只有读的能再发
+                if time.time() > end or method != 'GET' and not isinstance(getattr(e, 'reason', None), ConnectionRefusedError):
+                    raise
+                time.sleep(1)
+                wire()
+                note(f'断了一下，重接了：{e!r}。adbd 的进程号 {sh("pidof adbd")}')
+
+
 def link(limit=90):
-    adb('forward', 'tcp:47501', 'tcp:47401')
+    wire()
     c, end, why = Car(AT, TOKEN), time.time() + limit, None
     while time.time() < end:
         try:
             c.get('/api/state')
             say(True, '车机应用起来了，手机接口能用')
-            return c
+            return Wired(AT, TOKEN)
         except Exception as e:  # 还没起来时什么错都可能有
             why = e
             time.sleep(1)
@@ -270,8 +299,9 @@ def car():
     put('settings.json', paired())
     # 应用连自己这台机器的 5555，转一圈回到这台模拟器真正的 adbd。车机的 ADB 走网络，所以把端口也写上：
     # 不写的话系统以为是插着线调试，一看没插线，“允许 USB 调试”刚弹出来就自己关了
-    adb('reverse', 'tcp:5555', f'tcp:{int(emu.SERIAL[-4:]) + 1}')
+    WIRES.append(('reverse', 'tcp:5555', f'tcp:{int(emu.SERIAL[-4:]) + 1}'))
     sh('setprop service.adb.tcp.port 5555; logcat -G 8M; logcat -c')
+    adbd = sh('pidof adbd')
     note(sh(f'am start -W -n {CAR}/.MainActivity').replace('\n', '，')[-200:])
     c = link()
     c.do('tap', x=136 / 2736, y=584 / 980)
@@ -338,6 +368,7 @@ def car():
     shot('存到下载目录')
     got = [f['name'] for f in c.get('/api/files', root='shared')['items']]
     say(name in got and c.pull('shared', name) == c.pull('captures', name), '车机上点“存到下载目录”，包就到了公共下载目录', str(got))
+    say(sh('pidof adbd') == adbd, '连了三次，系统的 adbd 一直没有重启', f'{adbd} -> {sh("pidof adbd")}')
     clean()
     return finish('车机自检')
 
@@ -508,6 +539,10 @@ if __name__ == '__main__':
     fake = qnx()
     try:
         code = what()
+    except Exception:
+        # 不登录看不到 Actions 的日志，所以脚本自己出的错也写成批注
+        say(False, '自检脚本没有出错', traceback.format_exc()[-2500:])
+        code = finish('自检中断')
     finally:
         fake.kill()
     sys.exit(code)
