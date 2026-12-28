@@ -26,6 +26,6 @@ jobs:
       - uses: actions/setup-java@v6
         with: {distribution: temurin, java-version: 17}
       - name: 装核对要用的工具
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.1' > /dev/null
+        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.1' > /dev/null
       - name: 核对，没问题就发布
         run: python3 tools/release.py publish

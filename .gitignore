@@ -2,7 +2,8 @@
 keys/
 *.jks
 *.keystore
-adbkey*
+adbkey
+adbkey.pub
 car.json
 
 # 车上采来的东西、日志：里面有车和人的信息

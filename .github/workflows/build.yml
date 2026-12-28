@@ -51,7 +51,7 @@ jobs:
       - uses: actions/setup-java@v6
         with: {distribution: temurin, java-version: 17}
       - name: 装安卓 SDK 里要用的几样
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.1' 'platforms;android-28' 'platforms;android-35' > sdk.txt 2>&1 || { tail -5 sdk.txt | sed 's/^/::error::/'; exit 1; }
+        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.1' 'platforms;android-28' 'platforms;android-35' > sdk.txt 2>&1 || { tail -5 sdk.txt | sed 's/^/::error::/'; exit 1; }
       # 这里用的是临时签名，只给下面的模拟器用。正式的包由 tools/release.py 签
       - name: 打包
         run: |
@@ -81,7 +81,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: 装安卓 9 车机模拟器
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools emulator 'build-tools;35.0.1' 'platforms;android-28' \
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools emulator 'build-tools;35.0.1' 'platforms;android-28' \
             'system-images;android-28;android-automotive-playstore;x86' > sdk.txt 2>&1 || { tail -5 sdk.txt | sed 's/^/::error::/'; exit 1; }
       - name: 开机，接上仪表和 HUD 两块副屏
         run: |
