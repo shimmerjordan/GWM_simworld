@@ -1,5 +1,6 @@
 package com.cockpitlab.sim;
 
+import com.cockpitlab.core.Cockpit;
 import com.cockpitlab.core.Platform;
 
 import javax.swing.JFrame;
@@ -14,7 +15,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/** 用法：java -jar 仿真器.jar [--home 工程目录] [--profile tank400] [--data 数据目录] */
+/**
+ * 用法：java -jar 仿真器.jar [--home 工程目录] [--profile tank400] [--data 数据目录] [--serve 端口]
+ * 带上 --serve 就不开窗口，只在那个端口等手机或 car.py 来连，配对码写在屏幕上。
+ */
 public final class SimMain {
     private static List<Profile> profiles;
     private static File data;
@@ -31,7 +35,21 @@ public final class SimMain {
         Profile p = profiles.stream().filter(x -> x.id.equals(want)).findFirst().orElse(profiles.get(0));
         ScheduledExecutorService feed = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "sim-can"); t.setDaemon(true); return t; });
         feed.scheduleAtFixedRate(() -> { Sim s = sim; if (s != null) s.feedOnce(); }, 100, 100, TimeUnit.MILLISECONDS);
-        SwingUtilities.invokeLater(() -> open(p));
+        String port = arg(a, "--serve", "");
+        if (port.isEmpty()) SwingUtilities.invokeLater(() -> open(p));
+        else serve(p, Integer.parseInt(port));
+    }
+
+    private static void serve(Profile p, int port) throws Exception {
+        Sim s = new Sim(new File(data, p.id), screens(p));
+        FakeQnx q = qnx();
+        if (q != null) s.qnx(q);
+        Cockpit c = s.start();
+        sim = s;
+        c.onUi(() -> { c.debug(false); c.prefs.set("port", port); c.debug(true); return null; });
+        System.out.println(c.debugOn() ? "配对码 " + c.pairing.open(c.pf.up()) : c.debugError());
+        System.out.flush();
+        Thread.currentThread().join();
     }
 
     private static String arg(String[] a, String k, String def) {

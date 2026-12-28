@@ -49,6 +49,9 @@ began = time.time()
 
 
 def say(ok, what, more=''):
+    """记一项结果。more 是没过时要看的话，也可以是一个没过时才去取它的函数"""
+    if not ok and callable(more):
+        more = more()
     print(f'{time.time() - began:6.0f}  {"通过" if ok else "失败"}  {what}' + (f'　{more}' if more and not ok else ''), flush=True)
     if not ok:
         bad.append(what)
@@ -83,6 +86,10 @@ def nodes():
         if len(b) == 4 and b[2] > b[0] and b[3] > b[1]:
             out += [(a[k], (b[0] + b[2]) // 2, (b[1] + b[3]) // 2) for k in ('text', 'content-desc') if a.get(k)]
     return out
+
+
+def screen():
+    return '画面上只有：' + ' | '.join(t for t, x, y in nodes())[:900]
 
 
 def tap(x, y):
@@ -127,17 +134,22 @@ def press(want, limit=30, must=True, scroll=''):
         time.sleep(.6)
     elif must:
         shot('没找到')
-        say(False, f'点“{want}”', '画面上只有：' + ' | '.join(t for t, x, y in nodes())[:900])
+        say(False, f'点“{want}”', screen)
     return bool(got)
 
 
 # ---------------------------------------------------------------- 准备
 
 
+def sim(main, *a, **kw):
+    """在电脑上跑仿真器里的一个程序"""
+    return subprocess.Popen([build.java('java'), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Djava.awt.headless=true', '-cp', str(ROOT / 'dist/cockpit-sim.jar'),
+                             f'com.cockpitlab.sim.{main}', *map(str, a)], **kw)
+
+
 def qnx():
     log = open(OUT / 'qnx.txt', 'wb')
-    return subprocess.Popen([build.java('java'), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-cp', str(ROOT / 'dist/cockpit-sim.jar'), 'com.cockpitlab.sim.FakeQnx'],
-                            stdout=log, stderr=log)
+    return sim('FakeQnx', stdout=log, stderr=log)
 
 
 def apk(name):
@@ -202,6 +214,13 @@ def follow(c, step=None, limit=600):
     return s
 
 
+def extra(c, *lines):
+    """照清单补采一次，返回打开的包"""
+    s = c.post('/api/capture', {'do': 'start', 'mode': 'extra', 'list': list(lines)})
+    say(s['phase'] != 'idle', '开始补采', s['said'])
+    return pack(c, follow(c, limit=120)['packs'][0]['name'])
+
+
 def pack(c, name):
     f = OUT / name
     f.write_bytes(c.pull('captures', name))
@@ -247,11 +266,12 @@ def car():
     note(f'安卓 {sh("getprop ro.build.version.release")}，{sh("getprop ro.build.type")} 版，当前用户 {me}，ro.adb.secure={sh("getprop ro.adb.secure")}')
     sh(f'pm uninstall {CAR}')
     say('Success' in adb('install', '-r', '-g', f, timeout=180, check=False), '装上车机应用')
-    sh(f"run-as {CAR} --user {me} sh -c 'mkdir -p files/cockpit && echo {b64(paired())} | base64 -d > files/cockpit/settings.json'")
+    put = lambda name, body: sh(f"run-as {CAR} --user {me} sh -c 'mkdir -p files/cockpit && echo {b64(body)} | base64 -d > files/cockpit/{name}'")
+    put('settings.json', paired())
     # 应用连自己这台机器的 5555，转一圈回到这台模拟器真正的 adbd。车机的 ADB 走网络，所以把端口也写上：
     # 不写的话系统以为是插着线调试，一看没插线，“允许 USB 调试”刚弹出来就自己关了
     adb('reverse', 'tcp:5555', f'tcp:{int(emu.SERIAL[-4:]) + 1}')
-    sh('setprop service.adb.tcp.port 5555; logcat -c')
+    sh('setprop service.adb.tcp.port 5555; logcat -G 8M; logcat -c')
     note(sh(f'am start -W -n {CAR}/.MainActivity').replace('\n', '，')[-200:])
     c = link()
     c.do('tap', x=136 / 2736, y=584 / 980)
@@ -300,13 +320,24 @@ def car():
     no = sh('getprop ro.serialno')
     say(not no or no not in t + text(z, 'android/getprop.txt') + (text(z, 'adb/getprop.txt') or ''), '序列号没有进包')
 
-    s = c.post('/api/capture', {'do': 'start', 'mode': 'extra', 'list': ['# 补采', 'qnx od -An -v -tx1 /opt/hmi/res/arrow.png', 'dir /system/media', 'prop 0x11600207', 'adb dumpsys display']})
-    say(s['phase'] != 'idle', '开始补采', s['said'])
-    s = follow(c)
-    say(told.count(ASKED) == 1, '勾过一律允许，再连就不问了：钥匙没换，签名也对', sh('logcat -d -s UsbDebuggingManager adbd')[-2000:])
-    z = pack(c, s['packs'][0]['name'])
+    z = extra(c, '# 补采', 'qnx od -An -v -tx1 /opt/hmi/res/arrow.png', 'dir /system/media', 'prop 0x11600207', 'adb dumpsys display')
     has(z, ('extra/001.txt', r'89 50 4e 47', '补采 QNX 上的图片'), ('extra/002.txt', r'/system/media', '补采目录'), ('extra/003.txt', r'0x11600207 区域 0 = ', '补采车辆属性'),
         ('extra/004.txt', r'DISPLAY MANAGER', '补采 ADB 命令'))
+    keys = re.findall(r'Received public key: (\S+)', sh('logcat -d -s UsbDebuggingManager'))
+    say(len(keys) == 2 and keys[0] == keys[1], '再连一次，用的还是原来那把钥匙', f'连了 {len(keys)} 次，用了 {len(set(keys))} 把')
+    # 系统认得的钥匙，签名对就直接放行，不弹窗。这台模拟器的系统存不下“一律允许”，但它开机时就认得电脑的钥匙，所以换上那一把来试
+    put('adb.key', ''.join(l for l in (Path.home() / '.android/adbkey').read_text().split('\n') if not l.startswith('---')))
+    n = told.count(ASKED)
+    has(extra(c, 'adb getprop'), ('extra/001.txt', r'ro\.build', '系统认得的钥匙也能读'))
+    say(told.count(ASKED) == n, '系统认得的钥匙，签名对，不再弹窗')
+
+    # 手机连不上时的退路：在车机上点最新那个包的“存到下载目录”
+    name = c.get('/api/capture')['packs'][0]['name']
+    c.do('tap', x=2136 / 2736, y=394 / 980)
+    time.sleep(2)
+    shot('存到下载目录')
+    got = [f['name'] for f in c.get('/api/files', root='shared')['items']]
+    say(name in got and c.pull('shared', name) == c.pull('captures', name), '车机上点“存到下载目录”，包就到了公共下载目录', str(got))
     clean()
     return finish('车机自检')
 
@@ -326,6 +357,29 @@ def host():
     emu.ENV['ANDROID_ADB_SERVER_PORT'] = os.environ.get('ANDROID_ADB_SERVER_PORT', '5037')
 
 
+def meet():
+    """头一次用手机：它自己搜到车机；再手动填地址、输配对码。车机应用的配对码画在屏上，脚本读不到，所以和电脑上不开窗口的仿真车机配"""
+    p = sim('SimMain', '--home', ROOT, '--data', OUT / 'sim', '--serve', '47402', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        pin = p.stdout.readline().decode('utf-8', 'replace').strip()
+        if not say(re.fullmatch(r'配对码 \d{6}', pin), '电脑上的仿真车机起来了', pin):
+            return
+        sh(f'am start -W -n {PHONE}/.MainActivity')
+        say(bool(seek('自检', 25)), '手机自己搜到了车机', screen)
+        shot('手机-连接')
+        press(r'192\.168\.1\.20')
+        sh('input text 10.0.2.2:47402')
+        press('连接')
+        if say(bool(seek('和 .+ 配对', 20)), '填了地址，问配对码', screen):
+            shot('手机-配对码')
+            sh('input text ' + pin[-6:])
+            say(bool(seek(r'10\.0\.2\.2.+车机版本.+', 20)), '输完配对码就连上了', screen)
+            shot('手机-配好了')
+    finally:
+        p.kill()
+        sh(f'am force-stop {PHONE}')
+
+
 def phone():
     host()
     adb('root', check=False)
@@ -340,15 +394,18 @@ def phone():
     # 手机应用不预先给权限，和用户自己装的一样，要的时候再弹窗问
     say('Success' in adb('install', '-r', apk('cockpit-phone-*.apk'), timeout=180, check=False), '装上手机应用')
     own(CAR, 'files/cockpit/settings.json', paired())
-    own(PHONE, 'shared_prefs/cars.xml', "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map><string name=\"dev\">" + ME + '</string><string name="list">'
-        + html.escape(json.dumps([{'id': ME, 'name': '自检', 'host': '127.0.0.1', 'port': 47401, 'token': TOKEN}], ensure_ascii=False)) + '</string></map>')
-    sh('mkdir -p /sdcard/Pictures; logcat -c')
-    (OUT / 'side.jpg').write_bytes(base64.b64decode(PHOTO))
-    adb('push', OUT / 'side.jpg', '/sdcard/Pictures/side.jpg')
-    sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/side.jpg; content call --uri content://media --method scan_volume --arg external_primary')
+    sh('logcat -G 8M; logcat -c')
     sh(f'am start -W -n {CAR}/.MainActivity')
     c = link()
     shot('车机')
+    meet()
+
+    own(PHONE, 'shared_prefs/cars.xml', "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map><string name=\"dev\">" + ME + '</string><string name="list">'
+        + html.escape(json.dumps([{'id': ME, 'name': '自检', 'host': '127.0.0.1', 'port': 47401, 'token': TOKEN}], ensure_ascii=False)) + '</string></map>')
+    sh('mkdir -p /sdcard/Pictures')
+    (OUT / 'side.jpg').write_bytes(base64.b64decode(PHOTO))
+    adb('push', OUT / 'side.jpg', '/sdcard/Pictures/side.jpg')
+    sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/side.jpg; content call --uri content://media --method scan_volume --arg external_primary')
     sh(f'am start -W -n {PHONE}/.MainActivity')
 
     if press('采集', 60):
@@ -411,7 +468,7 @@ def phone():
             press(r'(?i)(add|done|select)( *\(\d+\)| \d+.*)?|添加.*|完成', 30)
         else:
             press(r'side\.jpg', 30)
-        if say(bool(seek(r'(?s).*加了 1 张照片.*', 60)), '照片加进了采集包', ' | '.join(t for t, x, y in nodes())[:900]):
+        if say(bool(seek(r'(?s).*加了 1 张照片.*', 60)), '照片加进了采集包', screen):
             f = OUT / '带照片.zip'
             f.write_bytes(adb('exec-out', f'cat "{there[:-4]}_1张照片.zip"', raw=True, check=False))
             m = zipfile.ZipFile(io.BytesIO(f.read_bytes()))

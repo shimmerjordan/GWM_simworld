@@ -78,7 +78,7 @@ public final class Adb implements Closeable {
     }
 
     /**
-     * 连上并等人在屏幕上点“允许”。这台车机的授权只认当前这条连接，所以整个过程只连一次，等得起就一直等，绝不反复重连反复弹窗。
+     * 连上并等人在屏幕上点“允许”。每条新连接都可能要人再点一次，所以整个过程只连一次，等得起就一直等，绝不反复重连反复弹窗。
      * asked 在真的弹窗之后调用一次。
      */
     public static Adb open(String host, int port, KeyPair key, long wait, Qnx.Keep keep, Runnable asked) throws IOException {
