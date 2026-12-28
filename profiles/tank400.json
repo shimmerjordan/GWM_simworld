@@ -1,0 +1,12 @@
+{
+  "name": "坦克400 Hi4-T（2024）",
+  "note": "中控尺寸有实测依据。副屏的数量、编号和规格还没有人公开过，这里先借用同厂车型的参数，上车后以诊断报告为准。",
+  "screens": [
+    {"id": 0, "role": "center", "name": "中控", "w": 2736, "h": 980, "dpi": 160, "basis": "实测",
+     "source": "整屏 2880×1080，应用可用区 2736×980：车外喊话（github.com/shimmerjordan/car-megaphone）的实测，以及 github.com/yonah0704/car-outward-speaker"},
+    {"id": 2, "role": "cluster", "name": "HDMI 屏幕", "w": 1920, "h": 720, "dpi": 160, "basis": "假设",
+     "source": "借用猛龙的参数：github.com/shihabal3amri/DiPlay/issues/808"},
+    {"id": 3, "role": "hud", "name": "HDMI 屏幕", "w": 480, "h": 240, "dpi": 160, "basis": "假设",
+     "source": "借用猛龙的参数：github.com/shihabal3amri/DiPlay/issues/808"}
+  ]
+}

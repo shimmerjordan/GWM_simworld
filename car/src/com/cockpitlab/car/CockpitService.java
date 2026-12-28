@@ -1,0 +1,77 @@
+package com.cockpitlab.car;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+
+import com.cockpitlab.core.Cockpit;
+
+/** 前台服务：切到别的应用后，投出去的画面和手机调试还能继续。没事可做就自己退出。 */
+public final class CockpitService extends Service {
+    static final String AUTO = "auto", QUIT = "quit";
+    private static final String CH = "run";
+    /** 开机后等系统和仪表都稳定了再投 */
+    private static final long AUTO_DELAY = 20000;
+
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private Cockpit c;
+    private int idle;
+    private boolean autoPending;
+    private String shown = "";
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        NotificationChannel ch = new NotificationChannel(CH, "运行状态", NotificationManager.IMPORTANCE_LOW);
+        nm.createNotificationChannel(ch);
+        startForeground(1, note("已启动"));
+        c = App.of(this).cockpit();
+        h.postDelayed(check, 5000);
+    }
+
+    @Override public int onStartCommand(Intent i, int flags, int id) {
+        String a = i == null ? null : i.getAction();
+        if (QUIT.equals(a)) { finish(); return START_NOT_STICKY; }
+        if (AUTO.equals(a) && !autoPending) {
+            autoPending = true;
+            c.box.step("自动投屏", "车机刚开机，" + AUTO_DELAY / 1000 + " 秒后投");
+            h.postDelayed(() -> { autoPending = false; c.autoProject(); }, AUTO_DELAY);
+        }
+        return START_STICKY;
+    }
+
+    private Notification note(String text) {
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent quit = PendingIntent.getService(this, 1, new Intent(this, CockpitService.class).setAction(QUIT), PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_note).setContentTitle("座舱工坊").setContentText(text)
+                .setContentIntent(open).setOngoing(true).setShowWhen(false)
+                .addAction(new Notification.Action.Builder(null, "停止并退出", quit).build()).build();
+    }
+
+    private final Runnable check = new Runnable() {
+        @Override public void run() {
+            boolean live = c.anyLive(), dbg = c.debugOn(), front = App.of(CockpitService.this).platform().activity != null, cap = c.cap.busy();
+            String t = cap ? "正在采集" : live && dbg ? "正在投屏，手机调试开着" : live ? "正在投屏" : dbg ? "手机调试开着" : "待机";
+            if (!t.equals(shown)) { shown = t; getSystemService(NotificationManager.class).notify(1, note(t)); }
+            idle = live || dbg || front || autoPending || cap ? 0 : idle + 1;
+            if (idle >= 6) finish(); else h.postDelayed(this, 5000);
+        }
+    };
+
+    private void finish() {
+        h.removeCallbacksAndMessages(null);
+        MainActivity a = App.of(this).running() ? (MainActivity) App.of(this).platform().activity : null;
+        if (a != null) a.finish();
+        App.of(this).shutdown();
+        stopForeground(true);
+        stopSelf();
+    }
+}

@@ -1,0 +1,285 @@
+package com.cockpitlab.car;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Point;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.text.InputType;
+import android.util.DisplayMetrics;
+import android.view.Display;
+import android.widget.EditText;
+
+import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.Platform;
+import com.cockpitlab.core.cap.Capture;
+import com.cockpitlab.core.cap.Tape;
+import com.cockpitlab.core.json.Json;
+
+import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** 核心在真车机上的落脚点。 */
+final class AndroidPlatform implements Platform {
+    private final App app;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final DisplayManager dm;
+    private final Map<String, OutWindow> windows = new HashMap<String, OutWindow>();
+    private final String boot;
+    private final String version;
+    private final String installed;
+    private volatile List<Screen> screens;
+    private Cockpit cockpit;
+    private CarLink link;
+    private boolean asked;
+    /** 正在显示的中控界面，用来弹输入框 */
+    Activity activity;
+
+    private final DisplayManager.DisplayListener listener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) { note("接入", id); }
+        @Override public void onDisplayRemoved(int id) { note("断开", id); }
+        @Override public void onDisplayChanged(int id) { screens = null; }
+
+        private void note(String what, int id) {
+            screens = null;
+            if (cockpit != null) cockpit.box.info("显示屏", "屏 " + id + " " + what);
+        }
+    };
+
+    AndroidPlatform(App app) {
+        this.app = app;
+        dm = (DisplayManager) app.getSystemService(Context.DISPLAY_SERVICE);
+        dm.registerDisplayListener(listener, ui);
+        int n = Settings.Global.getInt(app.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        // 个别系统不提供开机次数，退而用开机时刻，取整到 10 分钟
+        boot = n >= 0 ? "n" + n : "t" + (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 600000;
+        String v = "?";
+        long at = 0;
+        try {
+            PackageInfo p = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
+            v = p.versionName;
+            at = p.lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) { /* 自己总是装着的 */ }
+        version = v;
+        installed = Long.toString(at, 36);
+    }
+
+    void attach(Cockpit c) { cockpit = c; }
+
+    void release() {
+        dm.unregisterDisplayListener(listener);
+        if (link != null) link.stop();
+        link = null;
+    }
+
+    boolean granted(String p) { return app.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
+
+    /** 点过“不再询问”的权限，再要系统也不会弹窗 */
+    private final Set<String> silent = new HashSet<String>();
+
+    boolean silent(String p) { return silent.contains(p); }
+
+    /** 用户刚回答完弹窗时调用。只有这时候才分得清“没问过”和“不再询问” */
+    void answered(String p) {
+        if (activity != null && !granted(p) && !activity.shouldShowRequestPermissionRationale(p)) silent.add(p);
+        else silent.remove(p);
+    }
+
+    @Override public File dir() { return new File(app.getFilesDir(), "cockpit"); }
+
+    @Override public File inbox() {
+        File f = app.getExternalFilesDir("inbox");
+        return f != null ? f : new File(app.getFilesDir(), "inbox");
+    }
+
+    @Override public File shared() {
+        return granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                ? Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) : null;
+    }
+
+    @Override public List<Screen> screens() {
+        List<Screen> s = screens;
+        if (s != null) return s;
+        s = new ArrayList<Screen>();
+        for (Display d : dm.getDisplays()) {
+            Point p = new Point();
+            d.getRealSize(p);
+            DisplayMetrics m = new DisplayMetrics();
+            d.getRealMetrics(m);
+            s.add(new Screen(d.getDisplayId(), d.getName(), p.x, p.y, m.densityDpi, d.getDisplayId() == Display.DEFAULT_DISPLAY,
+                    (d.getFlags() & Display.FLAG_PRESENTATION) != 0));
+        }
+        return screens = s;
+    }
+
+    @Override public String missing(Screen s, boolean overlay) {
+        if (!overlay || Settings.canDrawOverlays(app)) return null;
+        boolean ok = go(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + app.getPackageName())));
+        return ok ? "先在打开的页面里允许“显示在其他应用上层”，再回来投" : "没有悬浮窗权限，车机上也打不开设置页。用普通方式，或用 ADB 授权";
+    }
+
+    @Override public void open(final String out, Screen s, boolean overlay) {
+        Display d = dm.getDisplay(s.id);
+        if (d == null) throw new IllegalStateException("显示屏 " + s.id + " 已经不在了");
+        final long at = up();
+        windows.put(out, new OutWindow(app, d, out, cockpit, overlay, new OutWindow.Gone() {
+            @Override public void gone() {
+                cockpit.stopOut(out, "系统关掉了窗口");
+                cockpit.ui.toast(up() - at < 2000 ? "窗口刚打开就被系统关掉，换“悬浮窗方式”再试" : "系统关掉了窗口");
+            }
+        }));
+    }
+
+    @Override public void close(String out) {
+        OutWindow w = windows.remove(out);
+        if (w != null) w.close();
+    }
+
+    @Override public String trouble(String out) {
+        OutWindow w = windows.get(out);
+        return w == null ? null : w.trouble();
+    }
+
+    @Override public void runUi(Runnable r) { ui.post(r); }
+
+    @Override public byte[] render(int w, int h, boolean jpeg, Draw d) {
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        try {
+            if (jpeg) b.eraseColor(0xFF000000);
+            Canvas c = new Canvas(b);
+            d.draw(new AGfx().on(c), w, h);
+            ByteArrayOutputStream o = new ByteArrayOutputStream(w * h / 6);
+            b.compress(jpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG, 82, o);
+            return o.toByteArray();
+        } finally { b.recycle(); }
+    }
+
+    @Override public Map<String, Object> facts() {
+        Map<String, Object> m = Json.map("platform", "Android", "maker", Build.MANUFACTURER, "model", Build.MODEL, "device", Build.DEVICE,
+                "board", Build.BOARD, "hardware", Build.HARDWARE, "android", Build.VERSION.RELEASE, "sdk", Build.VERSION.SDK_INT,
+                "patch", Build.VERSION.SECURITY_PATCH, "build", Build.DISPLAY, "type", Build.TYPE,
+                "automotive", app.getPackageManager().hasSystemFeature("android.hardware.type.automotive"),
+                "overlay", Settings.canDrawOverlays(app), "uptimeSec", SystemClock.elapsedRealtime() / 1000);
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        ((ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mi);
+        m.put("memoryMB", mi.totalMem / 1048576);
+        m.put("freeMemoryMB", mi.availMem / 1048576);
+        List<Object> ds = new ArrayList<Object>();
+        for (Display d : dm.getDisplays()) {
+            DisplayMetrics x = new DisplayMetrics();
+            d.getRealMetrics(x);
+            ds.add(Json.map("id", d.getDisplayId(), "name", d.getName(), "w", x.widthPixels, "h", x.heightPixels, "dpi", x.densityDpi,
+                    "flags", d.getFlags(), "state", d.getState(), "fps", d.getRefreshRate()));
+        }
+        m.put("displays", ds);
+        List<Object> se = new ArrayList<Object>();
+        for (Sensor s : ((SensorManager) app.getSystemService(Context.SENSOR_SERVICE)).getSensorList(Sensor.TYPE_ALL))
+            se.add(s.getStringType() + " | " + s.getName());
+        m.put("sensors", se);
+        Map<String, Object> pm = Json.map();
+        pm.put(Manifest.permission.ACCESS_FINE_LOCATION, granted(Manifest.permission.ACCESS_FINE_LOCATION));
+        pm.put(Manifest.permission.WRITE_EXTERNAL_STORAGE, granted(Manifest.permission.WRITE_EXTERNAL_STORAGE));
+        for (String p : CAR) pm.put(p, granted(p));
+        m.put("permissions", pm);
+        if (link != null) m.put("carProperties", link.report());
+        List<Object> ws = new ArrayList<Object>();
+        for (OutWindow w : windows.values()) ws.add(w.stats());
+        m.put("windows", ws);
+        return m;
+    }
+
+    private boolean go(Intent i) {
+        try { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true; }
+        catch (RuntimeException e) {
+            // 车机常把系统设置页删掉，这里会是 ActivityNotFoundException 或 SecurityException
+            cockpit.box.warn("系统页面", i.getAction() + " 打不开：" + e.getMessage());
+            return false;
+        }
+    }
+
+    boolean open(Intent i) { return go(i); }
+
+    @Override public String install(File apk) throws Exception {
+        if (!app.getPackageManager().canRequestPackageInstalls()
+                && go(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.getPackageName()))))
+            return "先在车机屏幕上允许“安装未知应用”，再点一次安装";
+        Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(ApkProvider.uri(apk), "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (!go(i)) throw new IllegalStateException("这台车机没有开放系统安装界面，只能用 ADB 安装");
+        return "已在车机屏幕上打开安装界面，请到车上点确认";
+    }
+
+    @Override public void askText(String title, String initial, final TextBack back) {
+        Activity a = activity;
+        if (a == null) return;
+        final EditText e = new EditText(a);
+        e.setInputType(InputType.TYPE_CLASS_TEXT);
+        e.setText(initial);
+        e.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(a).setTitle(title).setView(e)
+                .setPositiveButton("确定", (d, w) -> back.text(e.getText().toString()))
+                .setNegativeButton("取消", null).show();
+    }
+
+    private static final String[] CAR = {"android.car.permission.CAR_SPEED", "android.car.permission.CAR_ENERGY", "android.car.permission.CAR_POWERTRAIN",
+            "android.car.permission.CAR_INFO", "android.car.permission.CAR_EXTERIOR_LIGHTS", "android.car.permission.CAR_ENGINE_DETAILED",
+            "android.car.permission.CAR_MILEAGE", "android.car.permission.CAR_EXTERIOR_ENVIRONMENT"};
+
+    @Override public void carLink(boolean on) {
+        if (link != null) link.stop();
+        link = null;
+        if (!on) { asked = false; return; }
+        link = new CarLink(app, cockpit, silent(CAR[0]));
+        link.start();
+        // 车速和电量要用户在弹窗里点允许。系统不肯给的不会弹窗，直接当拒绝
+        List<String> need = new ArrayList<String>();
+        for (String p : CAR) if (!granted(p)) need.add(p);
+        if (asked || activity == null || need.isEmpty()) return;
+        asked = true;
+        activity.requestPermissions(need.toArray(new String[0]), Sources.ASK_CAR);
+    }
+
+    // ------------------------------------------------------------ 采集
+
+    /** 在安卓模拟器里跑时，车外的 QNX 由电脑上的假 QNX 顶替 */
+    private static final boolean EMULATOR = Build.HARDWARE.contains("ranchu") || Build.HARDWARE.contains("goldfish");
+
+    @Override public String qnx() { return EMULATOR ? "10.0.2.2:18323" : "193.18.1.200:23"; }
+    @Override public int adbPort() { return 5555; }
+    @Override public void collect(Capture.Shelf s) { new Collect(app, this).all(s); }
+    @Override public Closeable watch(Tape t) { return new Watch(app, t); }
+    @Override public boolean extra(String line, Capture.Sheet s) throws Exception { return new Collect(app, this).extra(line, s); }
+
+    /** 直接结束进程：系统会立刻收走全部窗口，原车画面就回来了 */
+    @Override public void panic(String why) { Process.killProcess(Process.myPid()); }
+
+    @Override public String version() { return version; }
+    @Override public long wall() { return System.currentTimeMillis(); }
+    @Override public long up() { return SystemClock.elapsedRealtime(); }
+    @Override public String bootId() { return boot; }
+    @Override public String installId() { return installed; }
+}

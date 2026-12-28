@@ -1,0 +1,236 @@
+package com.cockpitlab.core.net;
+
+import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.cap.Capture;
+import com.cockpitlab.core.guard.Guard;
+import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.log.BlackBox;
+import com.cockpitlab.core.net.HttpServer.Halt;
+import com.cockpitlab.core.net.HttpServer.Req;
+import com.cockpitlab.core.net.HttpServer.Res;
+import com.cockpitlab.core.sig.Sig;
+import com.cockpitlab.core.theme.Theme;
+import com.cockpitlab.core.theme.ThemeStore;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/** 调试接口。除了打招呼和配对，其余都要口令。没有执行任意命令的接口。 */
+public final class DebugApi implements HttpServer.Handler {
+    private final Cockpit c;
+
+    public DebugApi(Cockpit c) { this.c = c; }
+
+    @Override public void handle(Req q, Res r) throws Exception {
+        String at = q.method + " " + q.path;
+        if (at.equals("GET /api/hello")) { r.json(c.hello()); return; }
+        if (at.equals("POST /api/pair")) {
+            Map<String, Object> m = q.json();
+            String name = Json.str(m, "name", "手机");
+            String token;
+            try { token = c.pairing.pair(Json.str(m, "pin", ""), name, Json.str(m, "dev", ""), c.pf.up(), c.pf.wall()); }
+            catch (Halt h) { c.box.warn("配对", q.peer.getHostAddress() + "：" + h.getMessage()); throw h; }
+            c.box.step("配对", name + " 已配对（" + q.peer.getHostAddress() + "）");
+            r.json(Json.map("token", token, "car", c.hello()));
+            return;
+        }
+        String auth = q.head.get("authorization");
+        String who = c.pairing.who(auth != null && auth.startsWith("Bearer ") ? auth.substring(7) : null, c.pf.up());
+        if (who == null) throw new Halt(401, "没有配对，或车机上已把这部手机移除");
+
+        if (at.equals("GET /api/state")) r.json(c.onUi(new Callable<Object>() {
+            @Override public Object call() { return c.state(); }
+        }));
+        else if (at.equals("GET /api/logs")) logs(q, r);
+        else if (at.equals("GET /api/shot")) shot(q, r);
+        else if (at.equals("GET /api/report")) r.json(report());
+        else if (at.equals("GET /api/report.zip")) r.bytes(200, "application/zip", zip());
+        else if (at.equals("GET /api/files")) r.json(Json.map("items", c.files.list(q.q("root", ""), q.q("path", ""))));
+        else if (at.equals("GET /api/stat")) {
+            if (q.query.containsKey("need")) accept(q.q("root", ""), q.q("path", ""), q.qn("need", 0));
+            r.json(c.files.stat(q.q("root", ""), q.q("path", "")));
+        }
+        else if (at.equals("GET /api/file")) c.files.send(c.files.resolve(q.q("root", ""), q.q("path", ""), false), q, r);
+        else if (at.equals("PUT /api/file")) put(q, r, who);
+        else if (at.equals("DELETE /api/file")) {
+            c.files.delete(q.q("root", ""), q.q("path", ""));
+            c.box.info("文件", who + " 删除了 " + q.q("path", ""));
+            reload(q.q("root", ""));
+            r.json(Json.map("ok", true));
+        } else if (at.equals("GET /api/capture")) r.json(c.cap.state());
+        else if (at.equals("POST /api/capture")) capture(q.json(), r, who);
+        else if (at.equals("POST /api/do")) act(q.json(), r, who);
+    }
+
+    /** 采集只读车上的东西，这里能让它做的也只有开始、走下一步、停、删自己存的包 */
+    private void capture(Map<String, Object> m, Res r, String who) throws Exception {
+        String what = Json.str(m, "do", ""), bad;
+        if (what.equals("start")) {
+            List<String> l = new ArrayList<String>();
+            for (Object o : Json.arr(m.get("list"))) l.add(String.valueOf(o));
+            final String mode = Json.str(m, "mode", "");
+            final List<String> list = l;
+            c.box.info("遥控", who + "：开始" + Capture.title(mode));
+            bad = c.onUi(new Callable<String>() { @Override public String call() { return c.cap.start(mode, list); } });
+        } else if (what.equals("note")) bad = c.cap.note(Json.str(m, "text", ""));
+        else if (what.equals("forgive")) { c.cap.forgive(); bad = null; }
+        else if (what.equals("delete")) {
+            File f = c.files.resolve("captures", Json.str(m, "name", ""), false);
+            bad = f.isFile() && c.cap.delete(f) ? null : "没有这个包";
+        } else bad = c.cap.act(what);
+        if (bad != null) throw new Halt(409, bad);
+        r.json(c.cap.state());
+    }
+
+    private void logs(Req q, Res r) throws Exception {
+        // 应用重启后序号从头开始，旧的序号要作废
+        long after = c.run.equals(q.q("run", c.run)) ? q.qn("after", 0) : 0, end = c.pf.up() + Math.min(8000, q.qn("wait", 0));
+        // 有新记录马上返回，没有就等一会儿，手机上看起来就是实时滚动
+        while (c.box.lastSeq() <= after && c.pf.up() < end) Thread.sleep(120);
+        List<Object> a = new ArrayList<Object>();
+        for (BlackBox.Line l : c.box.after(after, (int) Math.max(1, Math.min(500, q.qn("limit", 200))))) a.add(l.toMap());
+        r.json(Json.map("items", a, "seq", a.isEmpty() ? c.box.lastSeq() : ((Map<?, ?>) a.get(a.size() - 1)).get("seq"), "run", c.run));
+    }
+
+    private void shot(Req q, Res r) throws Exception {
+        String s = q.q("screen", Theme.CLUSTER);
+        if (!s.equals(Theme.CLUSTER) && !s.equals(Theme.HUD) && !s.equals(Theme.CENTER)) throw new Halt(400, "没有这块屏");
+        boolean jpeg = !"png".equals(q.q("type", "jpg"));
+        r.bytes(200, jpeg ? "image/jpeg" : "image/png", c.shot(s, (int) q.qn("w", 960), jpeg));
+    }
+
+    private Object report() throws Exception {
+        return c.onUi(new Callable<Object>() {
+            @Override public Object call() { return c.report(); }
+        });
+    }
+
+    /** 诊断包：报告加全部黑匣子日志 */
+    private byte[] zip() throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        ZipOutputStream z = new ZipOutputStream(b);
+        z.putNextEntry(new ZipEntry("report.json"));
+        z.write(Json.pretty(report()).getBytes("UTF-8"));
+        z.closeEntry();
+        c.box.flush();
+        for (File f : c.box.files()) {
+            z.putNextEntry(new ZipEntry("logs/" + f.getName()));
+            InputStream in = new FileInputStream(f);
+            try {
+                byte[] buf = new byte[16384];
+                for (int n; (n = in.read(buf)) > 0; ) z.write(buf, 0, n);
+            } finally { in.close(); }
+            z.closeEntry();
+        }
+        z.close();
+        return b.toByteArray();
+    }
+
+    /** 发内容之前就能判断的拒绝理由都在这里 */
+    private void accept(String root, String path, long size) throws Exception {
+        if (root.equals("images") && !ThemeStore.okImage(path)) throw new Halt(400, "主题图片只收 png、jpg，文件名不能带路径");
+        if (root.equals("themes")) {
+            if (!path.endsWith(".json") || !ThemeStore.okId(path.substring(0, path.length() - 5)))
+                throw new Halt(400, "主题文件名只能用字母、数字、横线，以 .json 结尾");
+            if (size > Theme.MAX_BYTES * 2L) throw new Halt(413, "主题文件太大");
+        }
+        c.files.check(root, path, size);
+    }
+
+    private void put(Req q, Res r, String who) throws Exception {
+        String root = q.q("root", ""), path = q.q("path", "");
+        accept(root, path, Math.max(0, q.qn("total", 0) - q.qn("offset", 0)));
+        if (root.equals("themes")) {
+            if (q.length > Theme.MAX_BYTES * 2L) throw new Halt(413, "主题文件太大");
+            // 先整个读进来检查，坏主题不落盘
+            String id = path.substring(0, path.length() - 5);
+            final Theme t;
+            try { t = Theme.fromJson(id, new String(q.bytes(), "UTF-8")); }
+            catch (Json.ParseError e) { throw new Halt(400, "主题有误：" + e.getMessage()); }
+            c.onUi(new Callable<Object>() {
+                @Override public Object call() throws Exception {
+                    c.themes.save(t);
+                    if (c.theme().id.equals(t.id)) c.useTheme(t.id);
+                    return null;
+                }
+            });
+            c.box.step("主题", who + " 传来主题 " + t.name);
+            r.json(Json.map("done", true, "id", t.id));
+            return;
+        }
+        Map<String, Object> m = c.files.put(root, path, q.qn("offset", 0), q.qn("total", -1), q.q("sha", ""), "1".equals(q.q("replace", "0")), q.body, q.length);
+        if (Json.bool(m, "done", false)) c.box.step("文件", who + " 传来 " + path + "，" + size(q.qn("total", 0)));
+        r.json(m);
+    }
+
+    private void reload(String root) throws Exception {
+        if (!root.equals("themes")) return;
+        c.onUi(new Callable<Object>() {
+            @Override public Object call() {
+                c.themes.reload();
+                if (c.themes.find(c.theme().id) == null) c.useTheme("rings");
+                return null;
+            }
+        });
+    }
+
+    public static String size(long n) {
+        if (n < 1024) return n + " B";
+        if (n < 1024 * 1024) return String.format("%.0f KB", n / 1024.0);
+        return String.format("%.1f MB", n / 1048576.0);
+    }
+
+    private void act(final Map<String, Object> m, Res r, final String who) throws Exception {
+        final String act = Json.str(m, "act", ""), out = Json.str(m, "out", "");
+        Object v = c.onUi(new Callable<Object>() {
+            @Override public Object call() throws Exception {
+                try { return run(m, act, out, who); }
+                catch (Guard.Refused e) { throw new Halt(409, e.getMessage(), Json.map("why", e.code)); }
+            }
+        });
+        r.json(v == null ? Json.map("ok", true) : v);
+    }
+
+    /** 日志里给人看的名字 */
+    private static String actName(String act) {
+        String[] a = {"pick", "选屏", "project", "投屏", "confirm", "画面正常，保留", "stop", "停止", "unlock", "解除锁定", "demo", "切换数据", "scene", "换场景",
+                "theme", "换主题", "install", "安装"};
+        for (int i = 0; i < a.length; i += 2) if (a[i].equals(act)) return a[i + 1];
+        return act;
+    }
+
+    private Object run(Map<String, Object> m, String act, String out, String who) throws Exception {
+        if (!act.equals("tap") && !act.equals("sig")) c.box.info("遥控", who + "：" + actName(act) + (out.isEmpty() ? "" : "，" + Cockpit.label(out)));
+        if (act.equals("pick")) c.pick(out, (int) Json.num(m, "display", -1));
+        else if (act.equals("project")) c.project(out, (int) Json.num(m, "display", -1), Json.bool(m, "parked", false));
+        else if (act.equals("confirm")) c.confirm(out);
+        else if (act.equals("stop")) c.stopOut(out, who + " 在手机上停止");
+        else if (act.equals("unlock")) c.unlock(out);
+        else if (act.equals("demo")) c.demo(Json.bool(m, "on", false));
+        else if (act.equals("scene")) { if (!c.demo.scene(Json.str(m, "id", ""), c.pf.up())) throw new Halt(400, "没有这个场景"); }
+        else if (act.equals("sig")) {
+            Sig s = Sig.of(Json.str(m, "key", ""));
+            if (s == null) throw new Halt(400, "没有这个信号");
+            if (!c.sig.isDemo()) throw new Halt(409, "先切到演示数据");
+            c.demo.manual(s, m.get("v"), c.pf.up());
+        } else if (act.equals("theme")) { if (!c.useTheme(Json.str(m, "id", ""))) throw new Halt(404, "没有这套主题"); }
+        else if (act.equals("tap")) c.ui.remoteTap((float) Json.num(m, "x", 0), (float) Json.num(m, "y", 0));
+        else if (act.equals("install")) {
+            File f = c.files.resolve(Json.str(m, "root", "inbox"), Json.str(m, "path", ""), false);
+            if (!f.isFile() || !f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) throw new Halt(404, "没有这个安装包");
+            if (Boolean.FALSE.equals(c.truth.parked(c.pf.up()))) throw new Halt(409, "先停好、挂 P 挡再装");
+            String t = c.pf.install(f);
+            c.box.step("安装", who + " 请求安装 " + f.getName() + "：" + t);
+            return Json.map("ok", true, "msg", t);
+        } else throw new Halt(400, "没有这个动作：" + act);
+        return null;
+    }
+}

@@ -1,0 +1,259 @@
+package com.cockpitlab.phone;
+
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.net.CarClient;
+import com.cockpitlab.core.theme.Theme;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 看两块屏现在画的是什么，投、保留、收回、换主题。 */
+final class ProjectPage extends Page {
+    private final Map<String, Out> outs = new HashMap<>();
+    private TextView warn;
+    private LinearLayout themes;
+    private String themeKey = "";
+    private Thread shots;
+
+    ProjectPage(MainActivity a) { super(a); }
+
+    /** 一路输出：仪表或 HUD */
+    private final class Out {
+        final String id;
+        final LinearLayout box = Kit.col(a), picks = Kit.row(a);
+        final HorizontalScrollView pickBar = new HorizontalScrollView(a);
+        final TextView state = Kit.text(a, "", 15, Kit.SUB, true), why = Kit.text(a, "", 14, Kit.SUB, false), one, two;
+        final ImageView img = new ImageView(a);
+        final FrameLayout frame = new FrameLayout(a);
+        final FrameLayout keep;
+        String pickKey = "";
+        int pick = -1;
+        /** 刚在手机上选了，车机还没回话 */
+        boolean picked;
+        float ratio;
+
+        Out(String id, String name, float shape) {
+            this.id = id;
+            ratio = shape;
+            LinearLayout h = Kit.row(a);
+            h.addView(Kit.title(a, name), Kit.share(0));
+            h.addView(state);
+            box.addView(h);
+            // 按屏幕本来的比例留位置，图还没到时页面也不跳
+            keep = new FrameLayout(a) {
+                @Override protected void onMeasure(int w, int hh) {
+                    super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(Math.round(View.MeasureSpec.getSize(w) / ratio), View.MeasureSpec.EXACTLY));
+                }
+            };
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            img.setBackgroundColor(0xFF000000);
+            img.setContentDescription(Theme.join(name, "画面预览"));
+            FrameLayout.LayoutParams in = new FrameLayout.LayoutParams(Kit.FULL, Kit.FULL);
+            in.setMargins(Kit.dp(2), Kit.dp(2), Kit.dp(2), Kit.dp(2));
+            keep.addView(img, in);
+            frame.addView(keep);
+            box.addView(frame, Kit.wide(8));
+            pickBar.setHorizontalScrollBarEnabled(false);
+            pickBar.addView(picks);
+            box.addView(pickBar, Kit.wide(10));
+            LinearLayout b = Kit.row(a);
+            one = Kit.button(a, "", Kit.HOT, null);
+            two = Kit.button(a, "", Kit.PLAIN, null);
+            b.addView(one, Kit.share(0));
+            b.addView(two, Kit.share(10));
+            box.addView(b, Kit.wide(10));
+            box.addView(why, Kit.wide(8));
+        }
+
+        void update(Map<String, Object> o, List<Object> screens) {
+            String st = Json.str(o, "state", "off"), lock = Json.str(o, "lock", "");
+            boolean trial = st.equals("trial"), on = st.equals("on"), locked = st.equals("locked"), live = trial || on;
+            int car = (int) Json.num(o, "pick", -1);
+            if (car == pick) picked = false;
+            if (!picked) pick = car;
+            Kit.set(state, trial ? "试投中，" + (int) Json.num(o, "left", 0) + " 秒后收回" : on ? "正在投 · 屏 " + (int) Json.num(o, "display", -1) : locked ? "已锁住" : "没有投");
+            state.setTextColor(live ? Kit.LIVE : locked ? Kit.RED : Kit.SUB);
+            frame.setBackgroundColor(live ? Kit.LIVE : Kit.LINE);
+
+            StringBuilder k = new StringBuilder(String.valueOf(pick));
+            boolean any = false, there = false;
+            for (Object x : screens) { Map<String, Object> s = Json.obj(x); if (!Json.bool(s, "main", false)) k.append('|').append(Json.num(s, "id", 0)).append(Json.str(s, "name", "")); }
+            if (!k.toString().equals(pickKey)) {
+                pickKey = k.toString();
+                picks.removeAllViews();
+                for (Object x : screens) {
+                    final Map<String, Object> s = Json.obj(x);
+                    if (Json.bool(s, "main", false)) continue;
+                    final int n = (int) Json.num(s, "id", -1), w = (int) Json.num(s, "w", 0), h = (int) Json.num(s, "h", 0);
+                    TextView t = Kit.text(a, "屏 " + n + "\n" + w + "×" + h + (Json.str(s, "name", "").startsWith("ActivityView") ? " 桌面小窗" : ""), 14, Kit.SUB, false);
+                    t.setPadding(Kit.dp(14), Kit.dp(8), Kit.dp(14), Kit.dp(8));
+                    t.setMinWidth(Kit.dp(96));
+                    Kit.chip(t, n == pick);
+                    t.setOnClickListener(v -> {
+                        pick = n;
+                        picked = true;
+                        link.act(e -> { picked = false; link.toast(Link.say(e)); a.changed(); }, "act", "pick", "out", id, "display", n);
+                        a.changed();
+                    });
+                    picks.addView(t, Kit.at(Kit.WRAP, Kit.FULL, 0, picks.getChildCount() == 0 ? 0 : 8, 0, 0, 0));
+                }
+            }
+            for (Object x : screens) {
+                Map<String, Object> s = Json.obj(x);
+                int n = (int) Json.num(s, "id", -1);
+                if (Json.bool(s, "main", false)) continue;
+                any = true;
+                there |= n == pick;
+                if (n == (live ? (int) Json.num(o, "display", -1) : car)) shape((float) (Json.num(s, "w", 0) / Json.num(s, "h", 1)));
+            }
+            Kit.show(pickBar, !live && any);
+
+            boolean safe = Json.bool(link.state, "safeMode", false), sure = Json.bool(o, "trusted", false) && pick == car;
+            if (locked) {
+                set(one, "解除锁定", Kit.PLAIN, true, v -> { link.act(null, "act", "unlock", "out", id); });
+                Kit.show(two, false);
+                note(lock, Kit.RED);
+            } else if (trial) {
+                set(one, "画面正常，保留", Kit.HOT, true, v -> link.act(null, "act", "confirm", "out", id));
+                set(two, "收回", Kit.PLAIN, true, v -> link.act(null, "act", "stop", "out", id));
+                note("看车上的屏幕，不是看这张图。原车的转向灯、故障灯被挡住了就点收回。", Kit.SUB);
+            } else if (on) {
+                set(one, "停止", Kit.PLAIN, true, v -> link.act(null, "act", "stop", "out", id));
+                Kit.show(two, false);
+                note("", Kit.SUB);
+            } else {
+                set(one, !any ? "车机没有开放副屏" : !there ? "先选一块屏" : sure ? Theme.join("投到", Json.str(o, "name", "")) : "试投 15 秒", Kit.HOT, there && !safe, v -> project(false));
+                Kit.show(two, false);
+                note(safe ? "车机在安全模式，到车机“记录”页解除后才能投。" : "", Kit.RED);
+            }
+        }
+
+        private void set(TextView t, String s, int kind, boolean on, View.OnClickListener go) {
+            Kit.show(t, true);
+            Kit.set(t, s);
+            Object was = t.getTag();
+            String now = kind + "" + on;
+            if (!now.equals(was)) { Kit.paint(t, kind, on); t.setTag(now); }
+            t.setOnClickListener(go);
+        }
+
+        private void note(String s, int color) {
+            Kit.set(why, s);
+            why.setTextColor(color);
+            Kit.show(why, !s.isEmpty());
+        }
+
+        void project(boolean parked) {
+            link.act(e -> {
+                if (e instanceof CarClient.ApiError && "ask".equals(Json.str(((CarClient.ApiError) e).body, "why", "")))
+                    new AlertDialog.Builder(a).setTitle("车停好、挂 P 挡了吗？").setMessage("车机读不到车速和挡位，要你来确认。第一次试投必须停着做。")
+                            .setPositiveButton("已停好，试投", (d, w) -> project(true)).setNegativeButton("取消", null).show();
+                else link.toast(Link.say(e));
+            }, "act", "project", "out", id, "display", pick, "parked", parked);
+        }
+
+        /** 预览框跟着真实屏幕的比例走 */
+        private void shape(float r) {
+            if (!(r > 0) || Math.abs(r - ratio) < 0.01f) return;
+            ratio = Math.max(0.8f, Math.min(6, r));
+            keep.requestLayout();
+        }
+    }
+
+    @Override View build() {
+        ScrollView s = new ScrollView(a);
+        LinearLayout p = Kit.page(s);
+        warn = Kit.text(a, "", 14, Kit.RED, false);
+        p.addView(warn, Kit.wide(0));
+        outs.put("cluster", new Out("cluster", "仪表", 1920 / 720f));
+        outs.put("hud", new Out("hud", "HUD", 2f));
+        p.addView(outs.get("cluster").box, Kit.wide(8));
+        p.addView(outs.get("hud").box, Kit.wide(28));
+
+        p.addView(Kit.title(a, "主题"), Kit.wide(28));
+        HorizontalScrollView hs = new HorizontalScrollView(a);
+        hs.setHorizontalScrollBarEnabled(false);
+        themes = Kit.row(a);
+        hs.addView(themes);
+        p.addView(hs, Kit.wide(10));
+
+        p.addView(Kit.title(a, "车机上的座舱工坊"), Kit.wide(28));
+        p.addView(Kit.text(a, "在手机上看它的界面，点哪里就等于在车机上点哪里。", 14, Kit.SUB, false), Kit.wide(4));
+        p.addView(Kit.button(a, "打开遥控", Kit.PLAIN, v -> a.startActivity(new Intent(a, RemoteActivity.class))), Kit.wide(10));
+        return s;
+    }
+
+    @Override void update() {
+        Map<String, Object> st = link.state;
+        List<Object> f = link.list("findings");
+        Kit.set(warn, f.isEmpty() ? "" : String.valueOf(f.get(0)));
+        Kit.show(warn, !f.isEmpty());
+        for (Object o : link.list("outs")) {
+            Out x = outs.get(Json.str(Json.obj(o), "id", ""));
+            if (x != null) x.update(Json.obj(o), link.list("screens"));
+        }
+        String now = Json.str(st, "theme", "");
+        StringBuilder k = new StringBuilder(now);
+        for (Object o : link.list("themes")) k.append('|').append(Json.str(Json.obj(o), "id", "")).append(Json.str(Json.obj(o), "name", ""));
+        if (k.toString().equals(themeKey)) return;
+        themeKey = k.toString();
+        themes.removeAllViews();
+        for (Object o : link.list("themes")) {
+            final String id = Json.str(Json.obj(o), "id", "");
+            TextView t = Kit.text(a, Json.str(Json.obj(o), "name", id), 16, Kit.SUB, true);
+            t.setGravity(Gravity.CENTER);
+            t.setMinHeight(Kit.dp(48));
+            t.setPadding(Kit.dp(18), 0, Kit.dp(18), 0);
+            Kit.chip(t, id.equals(now));
+            t.setOnClickListener(v -> link.act(null, "act", "theme", "id", id));
+            themes.addView(t, Kit.at(Kit.WRAP, Kit.WRAP, 0, themes.getChildCount() == 0 ? 0 : 8, 0, 0, 0));
+        }
+    }
+
+    // ------------------------------------------------------------ 预览图
+
+    @Override void show() {
+        final Thread t = new Thread(this::pull, "shots");
+        shots = t;
+        t.setDaemon(true);
+        t.start();
+    }
+
+    @Override void hide() { shots = null; }
+
+    private void pull() {
+        Thread me = Thread.currentThread();
+        int w = Math.min(960, a.getResources().getDisplayMetrics().widthPixels);
+        while (shots == me) {
+            long t = System.nanoTime();
+            CarClient c = link.client;
+            boolean ok = false;
+            if (c != null) for (final String id : new String[]{"cluster", "hud"}) {
+                if (shots != me) return;
+                try {
+                    byte[] b = c.bytes("/api/shot?screen=" + id + "&w=" + w + "&type=jpg");
+                    final Bitmap m = BitmapFactory.decodeByteArray(b, 0, b.length);
+                    ok = true;
+                    if (m != null) link.ui.post(() -> { if (shots == me) outs.get(id).img.setImageBitmap(m); });
+                } catch (java.io.IOException | RuntimeException e) { ok = false; }
+            }
+            // 一秒最多两张，不和车机抢资源
+            long left = (ok ? 500 : 1500) - (System.nanoTime() - t) / 1000000;
+            try { Thread.sleep(Math.max(80, left)); } catch (InterruptedException e) { return; }
+        }
+    }
+}

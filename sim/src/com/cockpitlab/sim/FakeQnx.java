@@ -1,0 +1,365 @@
+package com.cockpitlab.sim;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 假的 QNX：telnet 登录、文件树、屏幕服务的文字快照，还有跟着虚拟车变化的日志。
+ *
+ * 日志的程序名、写法、字段是照 2026-12-28 从实车导出的日志写的。实车日志里没见过的东西（刹车、灯光、动力模式……）
+ * 只用 SIM_ONLY 开头的行表示“这里变了”，等实车采集包回来再换成真的。文件树和屏幕参数也都是占位的。
+ */
+public final class FakeQnx implements Closeable {
+    private static final int LIMIT = 8;
+
+    private final ServerSocket server;
+    private final Map<String, String> files = new TreeMap<>();
+    private final Map<String, Double> car = new ConcurrentHashMap<>();
+    private final List<BlockingQueue<String>> tails = new CopyOnWriteArrayList<>();
+    private final List<String> ring = Collections.synchronizedList(new ArrayList<>());
+    private final AtomicInteger logins = new AtomicInteger();
+    private final Set<Socket> open = ConcurrentHashMap.newKeySet();
+    private volatile boolean closed;
+    private final boolean spam;
+
+    /** 收到过的全部命令，测试拿来核对有没有越界 */
+    final List<String> ran = new CopyOnWriteArrayList<>();
+    /** 同时在线最多到过几个 */
+    volatile int peak;
+
+    // ---- 故障开关
+    volatile boolean askPassword, mute, noNice, noScreen;
+    /** 别人占着的名额 */
+    volatile int others;
+    /** 收到这条命令就断线，用一次就清掉 */
+    volatile String dropOn;
+    /** 这条命令一直不结束，按 Ctrl+C 才停 */
+    volatile String hangOn;
+
+    /** 只听本机。安卓模拟器里的 10.0.2.2 就是电脑的本机地址，也连得上 */
+    public FakeQnx(int port, boolean spam) throws IOException {
+        this.spam = spam;
+        server = new ServerSocket();
+        server.setReuseAddress(true);
+        server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 16);
+        fill();
+        thread("fake-qnx", this::accept);
+        thread("fake-qnx-log", this::ticks);
+    }
+
+    public int port() { return server.getLocalPort(); }
+    public int logins() { return logins.get(); }
+
+    private static void thread(String name, Runnable r) {
+        Thread t = new Thread(r, name);
+        t.setDaemon(true);
+        t.start();
+    }
+
+    @Override public void close() {
+        closed = true;
+        try { server.close(); } catch (IOException e) { /* 退出时关不掉也没关系 */ }
+        dropAll();
+    }
+
+    /** 所有人都断线，像车机睡了一觉 */
+    void dropAll() { for (Socket s : open) try { s.close(); } catch (IOException e) { /* 已经断了 */ } }
+
+    private void accept() {
+        while (!closed) {
+            try {
+                Socket s = server.accept();
+                thread("fake-qnx-user", () -> { try { new Session(s).run(); } catch (IOException | InterruptedException e) { /* 对面断开 */ } });
+            } catch (IOException e) { if (closed) return; }
+        }
+    }
+
+    // ------------------------------------------------------------ 日志
+
+    private static String row(String proc, String buf, String text) {
+        return String.format("%s%31s%21s%7d  %s", new SimpleDateFormat("MMM dd HH:mm:ss.SSS", Locale.US).format(new Date()), proc, buf, 0, text);
+    }
+
+    private void log(String proc, String buf, String text) {
+        String l = row(proc, buf, text);
+        synchronized (ring) { ring.add(l); if (ring.size() > 4000) ring.remove(0); }
+        for (BlockingQueue<String> q : tails) q.offer(l);
+    }
+
+    private void ticks() {
+        for (int i = 0; !closed; i++) {
+            try { Thread.sleep(100); } catch (InterruptedException e) { return; }
+            if (spam) for (int k = 0; k < 3; k++) log("avasSvr.1753217", "slog", "[onBroadcast][507]onBroadcast msg_code:" + new int[]{38084352, 36779904, 10555376}[k] + ".");
+            if (i % 50 == 0) log("GAUGE.614475", "GAUGE", "ProcessNewEnergy energyPre.PowerPointer 100 energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent "
+                    + Math.round(get("soc")) + " energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254");
+            if (i % 300 == 0) log("avasSvr.1753217", "slog", String.format(Locale.US, "[writeData][358][AVAS-OTHER]receive mode:2, gear:%d, speed:%.3f, speedValid:1, engineRuning:%d, power mode:2, powermodValid:1",
+                    (int) get("gear"), get("speed"), get("rpm") > 0 ? 1 : 0));
+        }
+    }
+
+    private double get(String k) { Double v = car.get(k); return v == null ? 0 : v; }
+
+    /** 虚拟车上有东西变了。写法照实车日志；实车上还没见过的写成 SIM_ONLY */
+    public void put(String k, double v) {
+        Double old = car.put(k, v);
+        if (old == null ? v == 0 : old == v) return;
+        int n = (int) v;
+        switch (k) {
+            case "gear" -> {
+                log("WHUD.630864", "WHUD", "[whudkanziStruct.h][244] tt_gear=" + n + " 1 255 0");
+                log("ANIMAI.421952", "ANIMAI", "[onBroadcast][545]Received gear message,the gear state is 1 and the gear value is " + n + ", animation playing status:153");
+                log("safteTT.430145", "safteTT", "(onBroadcast:183) tt_gear =" + n + " 1 255 0");
+                log("SAFETY.340022", "SAFETY", "[OnDataChangedSafetyGear][2849]SafetyApplication::OnDataChangedSafetyGear, gear_vlaue : " + n + ", gear_status : 1, gear_shift_value : 255");
+            }
+            case "door", "belt" -> log("HMI.467015", "HMI", "[WarningPageCtr.cpp][364] doorWarn=" + (int) get("door") + " seatWarn=" + (int) get("belt") + " m_doorWarn=0 m_seatWarn=0 value=" + (get("door") > 0 ? 1 : 3));
+            case "turnL", "turnR" -> log("avasSvr.1753217", "slog", "[signalAdapter][1477]R_PBOX1_" + (k.equals("turnL") ? "L" : "R") + "TurnLmpSts_R_PBox value:" + n);
+            case "lock" -> log("HMI.467015", "HMI", "[PowerManager.cpp][102] lock cur=" + n + ",pre=" + (1 - n));
+            case "speed", "soc" -> { }
+            default -> log("sim.1", "sim", "SIM_ONLY " + k + "=" + n);
+        }
+    }
+
+    // ------------------------------------------------------------ 文件树
+
+    /** 每块屏一份快照。字段名参考 QNX 官方文档，数值来自车型配置 */
+    void screens(List<com.cockpitlab.core.Platform.Screen> s) {
+        synchronized (files) {
+            files.keySet().removeIf(k -> k.startsWith("/dev/screen/"));
+            files.put("/dev/screen/command", "");
+            files.put("/dev/screen/requests", "\0\1二进制，不该读");
+            for (com.cockpitlab.core.Platform.Screen x : s) {
+                files.put("/dev/screen/0/dpy-" + (x.id + 1), "display " + (x.id + 1) + "\n    id string = SIM_ONLY " + x.name + "\n    current mode = " + x.w + "x" + x.h + " @ 60 Hz\n    dpi = " + x.dpi + "\n");
+                files.put("/dev/screen/467015/win-" + (x.id + 1), "window " + (x.id + 1) + "\n    id string = SIM_ONLY\n    display = " + (x.id + 1) + "\n    destination rectangle = 0,0 " + x.w + "x" + x.h + "\n    order = 0\n");
+            }
+            files.put("/dev/screen/467015/str-1/str-1", "stream 1\n    format = rgba8888\n");
+            files.put("/dev/screen/467015/str-1/str-1-0.bmp", "BM\0\0");
+        }
+    }
+
+    private void fill() {
+        files.put("/etc/system/config/display_config.json", "{\n  \"note\": \"SIM_ONLY\",\n  \"cluster\": {\"w\": 1920, \"h\": 720}\n}\n");
+        files.put("/etc/hosts", "127.0.0.1 localhost\n193.18.1.200 qnx\n");
+        files.put("/etc/passwd", "root::0:0::/root:/bin/sh\n");
+        files.put("/usr/lib/graphics/sa8155/graphics.conf", "begin khronos\n  begin egl display 1\n    egl-dlls = SIM_ONLY\n  end egl display\nend khronos\n\nbegin winmgr\n  begin globals\n    alloc-config = SIM_ONLY\n  end globals\n"
+                + "  begin display 1\n    video-mode = 1920 x 720 @ 60\n  end display\n  begin display 2\n    video-mode = 480 x 240 @ 60\n  end display\nend winmgr\n");
+        files.put("/usr/bin/pidin", "\177ELF");
+        files.put("/opt/hmi/config/hud_layout.ini", "; SIM_ONLY\n[hud]\nwidth=480\nheight=240\nvin=LGWFF7A53SIM12345\n");
+        files.put("/opt/hmi/config/没有扩展名的不读", "x");
+        files.put("/opt/hmi/bin/HMI", "\177ELF");
+        files.put("/opt/hmi/res/arrow.png", "\211PNG\r\n\032\n SIM_ONLY\r\n\0\n");
+        files.put("/var/log/account.txt", "password=hunter22\n");
+        files.put("/pps/vehicle/status.txt", "@status\nsim_only::1");
+        files.put("/dev/ser1", "");
+        files.put("/proc/1/as", "");
+        for (int i = 0; i < 20; i++) log("HMI.467015", "HMI", "[SimBoot] SIM_ONLY boot line " + i);
+    }
+
+    private static final String[] PROCS = {"       1   1 procnto-smp-instr -v", "   36885   1 screen -c /usr/lib/graphics/sa8155/graphics.conf", "   49183   1 AudioEngine", "  430145   1 safteTT",
+            "  467015   1 /opt/hmi/bin/HMI --config=/opt/hmi/config/hud_layout.ini", "  614475   1 GAUGE", "  630864   1 WHUD", " 1753217   1 avasSvr", "   90001   1 telnetd"};
+
+    private static String ls(char type, long size, String name) {
+        return String.format("%s  1 root      root      %10d Dec 28 2026  %s", type == 'd' ? "drwxrwxr-x" : type == 'l' ? "lrwxrwxrwx" : "-rw-r--r--", size, name);
+    }
+
+    /** dir 下面一层的名字，值为 -1 表示目录 */
+    private Map<String, Long> under(String dir) {
+        String at = dir.endsWith("/") ? dir : dir + "/";
+        Map<String, Long> m = new TreeMap<>();
+        synchronized (files) {
+            for (Map.Entry<String, String> e : files.entrySet()) {
+                if (!e.getKey().startsWith(at)) continue;
+                String rest = e.getKey().substring(at.length());
+                int k = rest.indexOf('/');
+                if (k < 0) m.put(rest, (long) e.getValue().getBytes(StandardCharsets.UTF_8).length); else m.put(rest.substring(0, k), -1L);
+            }
+        }
+        return m;
+    }
+
+    private void list(String dir, boolean deep, List<String> out) {
+        String at = dir.length() > 1 && dir.endsWith("/") ? dir.substring(0, dir.length() - 1) : dir;
+        Map<String, Long> m = under(at);
+        if (deep) out.add(at + ":");
+        out.add("total " + m.size());
+        for (Map.Entry<String, Long> e : m.entrySet()) out.add(ls(e.getValue() < 0 ? 'd' : '-', Math.max(0, e.getValue()), e.getKey()));
+        if (deep) for (Map.Entry<String, Long> e : m.entrySet()) if (e.getValue() < 0) { out.add(""); list((at.equals("/") ? "" : at) + "/" + e.getKey(), true, out); }
+    }
+
+    // ------------------------------------------------------------ 一个登录
+
+    private final class Session {
+        final Socket s;
+        final InputStream in;
+        final OutputStream out;
+        final BlockingQueue<Integer> keys = new LinkedBlockingQueue<>();
+        volatile boolean intr, gone;
+        int code;
+
+        Session(Socket s) throws IOException { this.s = s; in = s.getInputStream(); out = s.getOutputStream(); }
+
+        void say(String t) throws IOException {
+            byte[] b = t.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8);
+            // 真的 telnet 会把 0xFF 写成两个
+            synchronized (out) { for (byte x : b) { if (x == (byte) 255) out.write(255); out.write(x); } out.flush(); }
+        }
+
+        void run() throws IOException, InterruptedException {
+            open.add(s);
+            boolean in8 = logins.incrementAndGet() + others <= LIMIT;
+            peak = Math.max(peak, logins.get() + others);
+            try {
+                if (!in8) { say("All network ports in use.\n"); return; }
+                // 协商：DO TTYPE、DO NAWS、WILL ECHO、WILL SGA，再来一段子协商
+                synchronized (out) { out.write(new byte[]{-1, -3, 24, -1, -3, 31, -1, -5, 1, -1, -5, 3, -1, -6, 24, 1, -1, -16}); out.flush(); }
+                if (mute) { Thread.sleep(60000); return; }
+                thread("fake-qnx-keys", this::read);
+                say("\nQNX Neutrino (sim) (ttyp0)\n\nlogin: ");
+                String who = line();
+                if (who == null) return;
+                if (askPassword) { say("Password:"); line(); say("\nLogin incorrect\n"); return; }
+                say("\n# ");
+                for (String l; (l = line()) != null; ) {
+                    intr = false;
+                    if (!exec(l)) return;
+                    say("# ");
+                }
+            } finally { gone = true; logins.decrementAndGet(); open.remove(s); s.close(); }
+        }
+
+        /** 收字节、去掉协商、回显、认 Ctrl+C */
+        void read() {
+            int st = 0;
+            try {
+                for (int c; (c = in.read()) >= 0; ) {
+                    if (st == 0 && c == 255) st = 1;
+                    else if (st == 1) st = c >= 251 ? 2 : 0;
+                    else if (st == 2) st = 0;
+                    else if (c == 3) { keys.clear(); intr = true; say("^C\n"); }
+                    else keys.add(c);
+                }
+            } catch (IOException e) { /* 对面断开 */ }
+            gone = true;
+        }
+
+        String line() throws InterruptedException, IOException {
+            StringBuilder b = new StringBuilder();
+            while (!gone || !keys.isEmpty()) {
+                Integer c = keys.poll(50, TimeUnit.MILLISECONDS);
+                if (c == null) continue;
+                if (c == '\n' || c == '\r') { say(b + "\n"); return b.toString(); }
+                // 终端一行最多 255 字节，再多就丢
+                if (b.length() < 255) b.append((char) (int) c);
+            }
+            return null;
+        }
+
+        /** 跑一行。分号隔开，按了 Ctrl+C 后面的都不跑。返回 false 表示退出登录 */
+        boolean exec(String l) throws IOException, InterruptedException {
+            for (String part : l.split(";")) {
+                if (intr) { code = 130; return true; }
+                String c = part.trim();
+                if (c.isEmpty()) continue;
+                if (c.equals("exit")) return false;
+                if (c.startsWith("echo ")) { say(c.substring(5).replace("\"", "").replace("$?", String.valueOf(code)) + "\n"); continue; }
+                if (c.endsWith(" 2>&1")) c = c.substring(0, c.length() - 5);
+                if (c.startsWith("nice -n 5 ")) {
+                    if (noNice) { say("sh: nice: cannot execute - No such file or directory\n"); code = 1; continue; }
+                    c = c.substring(10);
+                }
+                ran.add(c);
+                if (c.equals(dropOn)) { dropOn = null; s.close(); return false; }
+                if (c.equals(hangOn)) { while (!intr && !gone) Thread.sleep(20); continue; }
+                code = cmd(c);
+            }
+            return true;
+        }
+
+        void dump(List<String> l) throws IOException {
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < l.size(); i++) {
+                b.append(l.get(i)).append('\n');
+                if (b.length() > 8000 || i == l.size() - 1) { if (intr) return; say(b.toString()); b.setLength(0); }
+            }
+        }
+
+        int cmd(String c) throws IOException, InterruptedException {
+            if (c.equals("slog2info -W")) {
+                BlockingQueue<String> q = new LinkedBlockingQueue<>();
+                tails.add(q);
+                try {
+                    while (!intr && !gone) { String l = q.poll(50, TimeUnit.MILLISECONDS); if (l != null) say(l + "\n"); }
+                } finally { tails.remove(q); }
+                return 0;
+            }
+            List<String> o = new ArrayList<>();
+            int rc = 0;
+            if (c.equals("uname -a")) o.add("QNX sim 7.0.0 2026/01/01-00:00:00EST SA8155P_v3.0 aarch64le");
+            else if (c.equals("date")) o.add(new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy", Locale.US).format(new Date()));
+            else if (c.equals("slog2info")) synchronized (ring) { o.addAll(ring); }
+            else if (c.equals("slog2info -l")) { o.add("HMI.467015"); o.add("slog"); }
+            else if (c.equals("pidin ar")) { o.add("     pid Arguments"); o.addAll(List.of(PROCS)); }
+            else if (c.startsWith("pidin") || c.startsWith("mount") || c.startsWith("df") || c.startsWith("ifconfig") || c.startsWith("netstat")) o.add("SIM_ONLY " + c);
+            else if (c.startsWith("ls -l")) {
+                String p = c.substring(c.indexOf('/'));
+                if (noScreen && p.startsWith("/dev/screen") || under(p).isEmpty()) { o.add("ls: No such file or directory (" + p + ")"); rc = 1; }
+                else list(p, c.startsWith("ls -lR"), o);
+            } else if (c.startsWith("cat ")) {
+                String b;
+                synchronized (files) { b = files.get(c.substring(4)); }
+                if (b == null) { o.add("cat: " + c.substring(4) + ": No such file or directory"); rc = 1; }
+                // 结尾没有换行的文件，后面的记号会直接粘上来，和真的一样
+                else { say(b); return 0; }
+            } else if (c.startsWith("od -An -v -tx1 ")) {
+                String b;
+                synchronized (files) { b = files.get(c.substring(15)); }
+                if (b == null) { o.add("od: No such file or directory"); rc = 1; }
+                else {
+                    StringBuilder x = new StringBuilder();
+                    byte[] y = b.getBytes(StandardCharsets.UTF_8);
+                    for (int i = 0; i < y.length; i++) { x.append(String.format(" %02x", y[i])); if (i % 16 == 15 || i == y.length - 1) { o.add(x.toString()); x.setLength(0); } }
+                }
+            } else { o.add("sh: " + c + ": cannot execute - No such file or directory"); rc = 127; }
+            dump(o);
+            return rc;
+        }
+    }
+
+    /** 单独跑一个，给车机模拟器和 GitHub 上的测试用：java -cp 仿真器.jar com.cockpitlab.sim.FakeQnx 端口 */
+    public static void main(String[] a) throws Exception {
+        FakeQnx q = new FakeQnx(a.length > 0 ? Integer.parseInt(a[0]) : 18323, true);
+        q.screens(List.of(new com.cockpitlab.core.Platform.Screen(0, "cluster", 1920, 720, 160, false, true), new com.cockpitlab.core.Platform.Screen(1, "hud", 480, 240, 160, false, true)));
+        q.put("soc", 71);
+        System.out.println("假的 QNX 在 " + q.port() + " 端口");
+        Map<String, Integer> gear = new HashMap<>(Map.of("n", 0));
+        Set<String> told = new TreeSet<>();
+        while (true) {
+            Thread.sleep(5000);
+            q.put("gear", gear.merge("n", 1, Integer::sum) % 4);
+            for (String c : q.ran) if (told.add(c)) System.out.println("收到 " + c);
+        }
+    }
+}

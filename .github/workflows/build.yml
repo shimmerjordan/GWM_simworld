@@ -1,0 +1,125 @@
+name: 测试和打包
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONUTF8: 1
+
+jobs:
+  test:
+    name: 测试（${{ matrix.name }}）
+    # 排版按微软雅黑的字宽算，所以在 Windows 上跑
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: 采集, only: '采集.*'}
+          - {name: 其余, only: '(?!采集).*'}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: {distribution: temurin, java-version: 17}
+      - name: 跑测试
+        run: |
+          python tools/build.py test '${{ matrix.only }}' 2>&1 | tee log.txt || {
+            grep -A2 -E '✗|失败|Exception|error:' log.txt | head -24 | sed 's/^/::error::/'; exit 1; }
+          echo "::notice title=测试（${{ matrix.name }}）::$(tail -1 log.txt)"
+
+  build:
+    name: 打包
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: {distribution: temurin, java-version: 17}
+      - name: 装安卓 SDK 里要用的几样
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.1' 'platforms;android-28' 'platforms;android-35' > sdk.txt 2>&1 || { tail -5 sdk.txt | sed 's/^/::error::/'; exit 1; }
+      # 这里用的是临时签名，只给下面的模拟器用。正式的包由 tools/release.py 签
+      - name: 打包
+        run: |
+          python3 tools/build.py car phone sim car-test 2>&1 | tee log.txt || { grep -A3 -E '失败|error' log.txt | head -20 | sed 's/^/::error::/'; exit 1; }
+          echo "::notice title=打包::$(grep dist/ log.txt | paste -sd '；')"
+          cd dist && sha256sum * | tee SHA256.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: 安装包
+          path: dist
+          if-no-files-found: error
+
+  car:
+    name: 在车机模拟器里采集一遍
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: {distribution: temurin, java-version: 17}
+      - uses: actions/download-artifact@v8
+        with: {name: 安装包, path: dist}
+      - name: 打开 KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: 装安卓 9 车机模拟器
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools emulator 'build-tools;35.0.1' 'platforms;android-28' \
+            'system-images;android-28;android-automotive-playstore;x86' > sdk.txt 2>&1 || { tail -5 sdk.txt | sed 's/^/::error::/'; exit 1; }
+      - name: 开机，接上仪表和 HUD 两块副屏
+        run: |
+          python3 tools/emu.py start --gpu swiftshader_indirect --mem 3072 --wait 600 2>&1 | tee log.txt || {
+            { tail -5 log.txt; tail -15 emu/emulator.log; } | sed 's/^/::error::/'; exit 1; }
+      - name: 装上应用，采集，核对
+        run: python3 tools/smoke.py car
+      - if: '!cancelled()'
+        uses: actions/upload-artifact@v7
+        with: {name: 自检-车机, path: "out/smoke\n采集\nemu/emulator.log", retention-days: 7}
+
+  phone:
+    name: 在手机上点着采集一遍（API ${{ matrix.api }}）
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 36]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: {distribution: temurin, java-version: 17}
+      - uses: actions/download-artifact@v8
+        with: {name: 安装包, path: dist}
+      - name: 打开 KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d   # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          script: python3 tools/smoke.py phone
+      - if: '!cancelled()'
+        uses: actions/upload-artifact@v7
+        with: {name: '自检-手机-${{ matrix.api }}', path: "out/smoke\n采集", retention-days: 7}

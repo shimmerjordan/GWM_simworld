@@ -1,0 +1,485 @@
+package com.cockpitlab.sim;
+
+import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.net.CarClient;
+import com.cockpitlab.core.net.Discovery;
+import com.cockpitlab.core.net.FileBox;
+import com.cockpitlab.core.net.HttpServer;
+import com.cockpitlab.core.theme.Themes;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static com.cockpitlab.sim.T.*;
+
+final class NetTests {
+    static final AtomicInteger PORT = new AtomicInteger(48500);
+
+    static final class Rig {
+        final Sim s;
+        final Cockpit c;
+        final int port = PORT.getAndIncrement();
+        final CarClient cli;
+
+        Rig() throws Exception {
+            s = UiTests.sim();
+            c = s.app();
+            c.prefs.set("port", port);
+            c.onUi(() -> { c.debug(true); return null; });
+            yes(c.debugOn(), "调试服务没开：" + c.debugError());
+            cli = new CarClient("127.0.0.1", port, null, null);
+        }
+
+        Rig pair() throws Exception {
+            String pin = c.pairing.open(c.pf.up());
+            cli.pair(pin, "测试手机");
+            return this;
+        }
+
+        void stop() throws Exception { c.onUi(() -> { c.debug(false); return null; }); s.quit(); }
+    }
+
+    static CarClient.Source src(byte[] b) {
+        return new CarClient.Source() {
+            @Override public String name() { return "x"; }
+            @Override public long size() { return b.length; }
+            @Override public InputStream open() { return new ByteArrayInputStream(b); }
+        };
+    }
+
+    static byte[] rnd(int n) { byte[] b = new byte[n]; new Random(n).nextBytes(b); return b; }
+
+    static int code(T.Body b) { return fails(CarClient.ApiError.class, b).code; }
+
+    static String raw(int port, String req) throws Exception {
+        try (Socket k = new Socket("127.0.0.1", port)) {
+            k.setSoTimeout(4000);
+            k.getOutputStream().write(req.getBytes(StandardCharsets.ISO_8859_1));
+            k.getOutputStream().flush();
+            byte[] b = k.getInputStream().readNBytes(12);
+            return new String(b, StandardCharsets.ISO_8859_1);
+        }
+    }
+
+    static void add() {
+        SUITES.put("配对", g -> {
+            g.test("没配对什么都碰不到", () -> {
+                Rig r = new Rig();
+                eq("cockpitlab", r.cli.hello().get("app"));
+                for (String p : new String[]{"/api/state", "/api/logs", "/api/shot", "/api/report", "/api/report.zip", "/api/files?root=inbox", "/api/stat?root=inbox&path=a", "/api/file?root=logs&path=a", "/api/xyz"})
+                    eq(401, code(() -> r.cli.get(p)));
+                eq(401, code(() -> r.cli.post("/api/do", Json.map("act", "demo", "on", true))));
+                eq(401, code(() -> r.cli.delete("/api/file?root=inbox&path=a")));
+                eq(401, code(() -> new CarClient("127.0.0.1", r.port, "0".repeat(48), null).get("/api/state")));
+                r.stop();
+            });
+            g.test("没打开配对时猜不了", () -> {
+                Rig r = new Rig();
+                eq(403, code(() -> r.cli.pair("000000", "x")));
+                r.stop();
+            });
+            g.test("输错五次换码并锁 30 秒", () -> {
+                Rig r = new Rig();
+                String pin = r.c.pairing.open(r.c.pf.up());
+                String bad = pin.equals("111111") ? "222222" : "111111";
+                for (int i = 0; i < 4; i++) eq(403, code(() -> r.cli.pair(bad, "x")));
+                eq(429, code(() -> r.cli.pair(bad, "x")));
+                String now = r.c.pairing.pin(r.c.pf.up());
+                yes(!pin.equals(now), "配对码没换");
+                eq(429, code(() -> r.cli.pair(now, "x")));
+                r.s.machine.advance(31000);
+                r.cli.pair(r.c.pairing.pin(r.c.pf.up()), "x");
+                yes(r.cli.get("/api/state").containsKey("signals"), "配对后用不了");
+                r.stop();
+            });
+            g.test("配对码三分钟过期、只能用一次", () -> {
+                Rig r = new Rig();
+                String pin = r.c.pairing.open(r.c.pf.up());
+                r.s.machine.advance(181000);
+                eq(403, code(() -> r.cli.pair(pin, "x")));
+                String p2 = r.c.pairing.open(r.c.pf.up());
+                r.cli.pair(p2, "一号");
+                eq(403, code(() -> new CarClient("127.0.0.1", r.port, null, null).pair(p2, "二号")));
+                r.stop();
+            });
+            g.test("车机上移除手机后口令立即失效，设置里不存明文", () -> {
+                Rig r = new Rig().pair();
+                r.cli.get("/api/state");
+                yes(!Files.readString(new File(r.c.pf.dir(), "settings.json").toPath()).contains(r.cli.token()), "口令明文存盘了");
+                r.c.pairing.remove(0);
+                eq(401, code(() -> r.cli.get("/api/state")));
+                r.stop();
+            });
+            g.test("同一部手机重新配对只留一条，旧口令作废", () -> {
+                Rig r = new Rig();
+                CarClient a = new CarClient("127.0.0.1", r.port, null, null), b = new CarClient("127.0.0.1", r.port, null, null);
+                a.pair(r.c.pairing.open(r.c.pf.up()), "小米", "id-1");
+                b.pair(r.c.pairing.open(r.c.pf.up()), "小米", "id-1");
+                eq(1, r.c.pairing.peers().size());
+                eq(401, code(() -> a.get("/api/state")));
+                a.pair(r.c.pairing.open(r.c.pf.up()), "小米", "id-2");
+                eq(2, r.c.pairing.peers().size());
+                b.get("/api/state");
+                // 同名的两部手机，在线状态也要分得清
+                yes(r.c.pairing.online(r.c.pairing.peers().get(0), r.c.pf.up()), "刚来过却显示没连");
+                yes(!r.c.pairing.online(r.c.pairing.peers().get(1), r.c.pf.up() + 13000), "走了 13 秒还显示连着");
+                r.stop();
+            });
+            g.test("重启后配对还在", () -> {
+                Rig r = new Rig().pair();
+                r.s.reboot("测试");
+                r.s.start();
+                await("调试服务恢复", 3000, () -> r.s.app().debugOn());
+                yes(r.cli.get("/api/state").containsKey("outs"), "重启后要重新配对");
+                r.s.app().onUi(() -> { r.s.app().debug(false); return null; });
+                r.s.quit();
+            });
+            g.test("只放行局域网地址", () -> {
+                for (String a : new String[]{"192.168.1.5", "10.0.2.2", "172.20.10.2", "127.0.0.1", "169.254.3.4", "fe80::1", "fd00::1"})
+                    yes(HttpServer.localPeer(InetAddress.getByName(a)), "误拒 " + a);
+                for (String a : new String[]{"8.8.8.8", "172.32.0.1", "2001:4860::1", "100.200.1.1"})
+                    yes(!HttpServer.localPeer(InetAddress.getByName(a)), "放行了 " + a);
+            });
+        });
+
+        SUITES.put("采集接口", g -> {
+            g.test("没配对看不到也动不了", () -> {
+                Rig r = new Rig();
+                eq(401, code(() -> r.cli.get("/api/capture")));
+                eq(401, code(() -> r.cli.post("/api/capture", Json.map("do", "start", "mode", "park"))));
+                eq(401, code(() -> r.cli.get("/api/files?root=captures")));
+                yes(!r.c.cap.busy(), "没配对也开始了");
+                r.stop();
+            });
+            g.test("手机上开始、走两步、直接读参数，再把包下载回来、从车上删掉", () -> {
+                Rig r = new Rig().pair();
+                try (FakeQnx q = new FakeQnx(0, true)) {
+                    r.s.qnx(q);
+                    Map<String, Object> m = r.cli.post("/api/capture", Json.map("do", "start", "mode", "park"));
+                    eq("steps", m.get("phase"));
+                    eq("停车采集", m.get("title"));
+                    eq(409, code(() -> r.cli.post("/api/capture", Json.map("do", "start", "mode", "drive"))));
+                    eq("steps", r.cli.get("/api/state").get("capture"));
+                    await("第一步", 5000, () -> Json.obj(r.cli.get("/api/capture").get("step")).get("id").equals("still.a") && r.c.cap.lines('M') > 0);
+                    r.s.machine.advance(9000);
+                    await("第二步", 5000, () -> Json.obj(r.cli.get("/api/capture").get("step")).get("id").equals("brake.on"));
+                    r.s.machine.advance(400);
+                    r.cli.post("/api/capture", Json.map("do", "note", "text", "踩晚了一点"));
+                    r.cli.post("/api/capture", Json.map("do", "next"));
+                    await("记下了", 3000, () -> Json.bool(Json.obj(r.cli.get("/api/capture").get("step")), "settling", false));
+                    r.s.machine.advance(700);
+                    await("第三步", 5000, () -> Json.obj(r.cli.get("/api/capture").get("step")).get("id").equals("gear.r"));
+                    r.s.machine.advance(400);
+                    r.cli.post("/api/capture", Json.map("do", "read"));
+                    await("采完", 30000, () -> r.cli.get("/api/capture").get("phase").equals("idle"));
+                    m = r.cli.get("/api/capture");
+                    yes(Json.str(m, "said", "").startsWith("已存好"), String.valueOf(m.get("said")));
+                    Map<String, Object> p = Json.obj(Json.arr(m.get("packs")).get(0));
+                    String name = Json.str(p, "name", "");
+                    File to = new File(tmp(), name);
+                    r.cli.download("/api/file?root=captures&path=" + CarClient.enc(name), to, (long) Json.num(p, "size", 0), null);
+                    Map<String, String> z = CapTests.unzip(to);
+                    yes(z.get("timeline.txt").contains("note 踩晚了一点") && z.containsKey("qnx/pidin-ar.txt"), "包不对 " + z.keySet());
+                    // 手机不能往这里放东西，也不能借它删别处的
+                    eq(403, code(() -> r.cli.upload("captures", "a.zip", src(rnd(10)), false, null)));
+                    yes(code(() -> r.cli.post("/api/capture", Json.map("do", "delete", "name", "../settings.json"))) >= 400, "删到别处去了");
+                    yes(new File(r.c.pf.dir(), "settings.json").isFile(), "设置被删了");
+                    m = r.cli.post("/api/capture", Json.map("do", "delete", "name", name));
+                    eq(0, Json.arr(m.get("packs")).size());
+                    eq(409, code(() -> r.cli.post("/api/capture", Json.map("do", "delete", "name", name))));
+                }
+                r.stop();
+            });
+            g.test("乱填的都有回话，什么也不会发生", () -> {
+                Rig r = new Rig().pair();
+                for (Object[] x : new Object[][]{{"do", "start"}, {"do", "start", "mode", "x"}, {"do", "start", "mode", "extra"}, {"do", "start", "mode", "extra", "list", List.of("qnx reboot")}, {"do", "start", "mode", "extra", "list", "qnx date"},
+                        {"do", "next"}, {"do", "stop"}, {"do", ""}, {"do", "note", "text", "x"}, {}}) eq(409, code(() -> r.cli.post("/api/capture", Json.map(x))));
+                yes(!r.c.cap.busy(), "开始了");
+                r.stop();
+            });
+        });
+
+        SUITES.put("传文件", g -> {
+            g.test("上传、列表、下载一致", () -> {
+                Rig r = new Rig().pair();
+                byte[] b = rnd(3_000_017);
+                r.cli.upload("inbox", "子目录/歌 单&=+%.bin", src(b), false, null);
+                List<Object> l = Json.arr(r.cli.get("/api/files?root=inbox&path=" + CarClient.enc("子目录")).get("items"));
+                eq("歌 单&=+%.bin", Json.obj(l.get(0)).get("name"));
+                File to = new File(tmp(), "回来.bin");
+                r.cli.download("/api/file?root=inbox&path=" + CarClient.enc("子目录/歌 单&=+%.bin"), to, b.length, null);
+                yes(java.util.Arrays.equals(b, Files.readAllBytes(to.toPath())), "内容不一致");
+                r.stop();
+            });
+            g.test("被拒绝时手机能看到原因", () -> {
+                Rig r = new Rig().pair();
+                CarClient.ApiError e = fails(CarClient.ApiError.class, () -> r.cli.upload("logs", "a", src(rnd(9_000_000)), true, null));
+                yes(e.getMessage().contains("只读"), e.getMessage());
+                CarClient.Source huge = new CarClient.Source() {
+                    @Override public String name() { return "x"; }
+                    @Override public long size() { return 1L << 50; }
+                    @Override public InputStream open() { return new ByteArrayInputStream(new byte[9]); }
+                };
+                eq(507, code(() -> r.cli.upload("inbox", "新目录/huge", huge, false, null)));
+                // 绕过预检直接发，也要能收到拒绝理由
+                java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL("http://127.0.0.1:" + r.port + "/api/file?root=logs&path=a&offset=0&total=6000000").openConnection();
+                h.setRequestMethod("PUT");
+                h.setDoOutput(true);
+                h.setRequestProperty("Authorization", "Bearer " + r.cli.token());
+                h.setFixedLengthStreamingMode(6_000_000);
+                try (java.io.OutputStream o = h.getOutputStream()) { o.write(rnd(6_000_000)); }
+                eq(403, h.getResponseCode());
+                r.stop();
+            });
+            g.test("空文件也能传", () -> {
+                Rig r = new Rig().pair();
+                r.cli.upload("inbox", "empty", src(new byte[0]), false, null);
+                eq(0, new File(r.c.pf.inbox(), "empty").length());
+                yes(new File(r.c.pf.inbox(), "empty").isFile(), "没有落地");
+                r.stop();
+            });
+            g.test("传一半断线，再传从断点继续", () -> {
+                Rig r = new Rig().pair();
+                byte[] b = rnd(4_000_000);
+                fails(IOException.class, () -> r.cli.upload("inbox", "big.apk", src(b), false, new CarClient.Progress() {
+                    long d;
+                    @Override public void at(long done, long total) { d = done; }
+                    @Override public boolean cancelled() { return d > 1_500_000; }
+                }));
+                File part = new File(r.c.pf.inbox(), "big.apk.part");
+                await("半截文件留下", 3000, () -> part.length() > 1_000_000);
+                Thread.sleep(200);
+                long[] first = {-1};
+                r.cli.upload("inbox", "big.apk", src(b), false, new CarClient.Progress() {
+                    @Override public void at(long done, long total) { if (first[0] < 0) first[0] = done; }
+                    @Override public boolean cancelled() { return false; }
+                });
+                yes(first[0] > 1_000_000, "没有续传，从 " + first[0] + " 开始");
+                yes(java.util.Arrays.equals(b, Files.readAllBytes(new File(r.c.pf.inbox(), "big.apk").toPath())), "续传后内容不对");
+                yes(!part.exists(), "半截文件没清");
+                r.stop();
+            });
+            g.test("半截文件是别的内容时，校验会发现", () -> {
+                Rig r = new Rig().pair();
+                byte[] b = rnd(500_000);
+                r.c.pf.inbox().mkdirs();
+                Files.write(new File(r.c.pf.inbox(), "a.zip.part").toPath(), rnd(100_001));
+                CarClient.ApiError e = fails(CarClient.ApiError.class, () -> r.cli.upload("inbox", "a.zip", src(b), false, null));
+                eq(true, e.body.get("corrupt"));
+                yes(!new File(r.c.pf.inbox(), "a.zip").exists(), "坏文件落地了");
+                r.cli.upload("inbox", "a.zip", src(b), false, null);
+                r.stop();
+            });
+            g.test("同名文件不会悄悄覆盖", () -> {
+                Rig r = new Rig().pair();
+                r.cli.upload("inbox", "a", src(rnd(10)), false, null);
+                eq(true, fails(CarClient.ApiError.class, () -> r.cli.upload("inbox", "a", src(rnd(20)), false, null)).body.get("exists"));
+                eq(10, new File(r.c.pf.inbox(), "a").length());
+                r.cli.upload("inbox", "a", src(rnd(20)), true, null);
+                eq(20, new File(r.c.pf.inbox(), "a").length());
+                r.stop();
+            });
+            g.test("出不了允许的文件夹", () -> {
+                Rig r = new Rig().pair();
+                for (String p : new String[]{"../settings.json", "a/../../settings.json", "..", "./a", "a\\..\\b", "a\u0000b", "/../app/settings.json"}) {
+                    int c = code(() -> r.cli.get("/api/file?root=inbox&path=" + CarClient.enc(p)));
+                    yes(c == 400 || c == 403 || c == 404, p + " 返回 " + c);
+                    c = code(() -> r.cli.upload("inbox", p, src(rnd(5)), true, null));
+                    yes(c == 400 || c == 403, "写 " + p + " 返回 " + c);
+                }
+                eq(404, code(() -> r.cli.get("/api/files?root=app")));
+                eq(403, code(() -> r.cli.upload("logs", "a", src(rnd(5)), true, null)));
+                eq(403, code(() -> r.cli.delete("/api/file?root=logs&path=a")));
+                eq(400, code(() -> r.cli.delete("/api/file?root=inbox&path=")));
+                r.stop();
+            });
+            g.test("主题先检查再落盘，传完马上能用", () -> {
+                Rig r = new Rig().pair();
+                eq(400, code(() -> r.cli.upload("themes", "a.json", src("{坏".getBytes("UTF-8")), true, null)));
+                eq(400, code(() -> r.cli.upload("themes", "../a.json", src("{}".getBytes("UTF-8")), true, null)));
+                yes(r.c.themes.find("a") == null, "坏主题进来了");
+                byte[] t = Themes.builtin().get(1).copy("night", "夜路").toJson().getBytes("UTF-8");
+                r.cli.upload("themes", "night.json", src(t), true, null);
+                r.cli.post("/api/do", Json.map("act", "theme", "id", "night"));
+                eq("夜路", r.c.theme().name);
+                r.cli.delete("/api/file?root=themes&path=night.json");
+                eq("rings", r.c.theme().id);
+                eq(400, code(() -> r.cli.upload("images", "a.exe", src(rnd(5)), true, null)));
+                r.stop();
+            });
+            g.test("安装只认 apk，行驶中不装", () -> {
+                Rig r = new Rig().pair();
+                r.cli.upload("inbox", "a.txt", src(rnd(5)), false, null);
+                r.cli.upload("inbox", "b.apk", src(rnd(5)), false, null);
+                eq(404, code(() -> r.cli.post("/api/do", Json.map("act", "install", "path", "a.txt"))));
+                r.cli.post("/api/do", Json.map("act", "install", "path", "b.apk"));
+                eq("b.apk", r.s.machine.lastInstall);
+                r.s.set(com.cockpitlab.core.sig.Sig.SPEED, 50.0);
+                r.s.feedOnce();
+                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "install", "path", "b.apk"))));
+                r.stop();
+            });
+        });
+
+        SUITES.put("调试接口", g -> {
+            g.test("远程投屏走同样的保护", () -> {
+                Rig r = new Rig().pair();
+                r.cli.post("/api/do", Json.map("act", "project", "out", "cluster", "display", 2));
+                Map<String, Object> o = Json.obj(Json.arr(r.cli.get("/api/state").get("outs")).get(0));
+                eq("trial", o.get("state"));
+                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "project", "out", "hud", "display", 2))));
+                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "project", "out", "hud", "display", 0))));
+                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "project", "out", "nope", "display", 3))));
+                r.cli.post("/api/do", Json.map("act", "confirm", "out", "cluster"));
+                r.cli.post("/api/do", Json.map("act", "stop", "out", "cluster"));
+                eq(400, code(() -> r.cli.post("/api/do", Json.map("act", "shell", "cmd", "reboot"))));
+                r.stop();
+            });
+            g.test("手机上选屏，预览按那块屏的尺寸画", () -> {
+                Rig r = new Rig().pair();
+                for (int[] want : new int[][]{{3, 480, 240}, {2, 1920, 720}}) {
+                    r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", want[0]));
+                    eq((long) want[0], (long) Json.num(Json.obj(Json.arr(r.cli.get("/api/state").get("outs")).get(0)), "pick", -1));
+                    java.awt.image.BufferedImage b = javax.imageio.ImageIO.read(new ByteArrayInputStream(r.cli.bytes("/api/shot?screen=cluster&w=1920")));
+                    eq(want[1] + "×" + want[2], b.getWidth() + "×" + b.getHeight());
+                }
+                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", 0))));
+                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", 9))));
+                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "carlink", "display", 2))));
+                r.cli.post("/api/do", Json.map("act", "project", "out", "cluster", "display", 2));
+                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", 3))));
+                r.stop();
+            });
+            g.test("截图能解码，远程点按有效", () -> {
+                Rig r = new Rig().pair();
+                for (String s : new String[]{"cluster", "hud", "center"}) {
+                    java.awt.image.BufferedImage b = javax.imageio.ImageIO.read(new ByteArrayInputStream(r.cli.bytes("/api/shot?screen=" + s + "&w=900")));
+                    yes(b != null && b.getWidth() <= 900 && b.getWidth() > 400, s + " 截图不对");
+                }
+                eq(400, code(() -> r.cli.bytes("/api/shot?screen=x")));
+                // 左侧导航第四项“数据”
+                r.cli.post("/api/do", Json.map("act", "tap", "x", 100.0 / 2736, "y", 515.0 / 980));
+                eq("data", r.c.ui.page());
+                // 应用在后台时不会重画。连着点两下，第二下点的必须是新页面上的按钮
+                Probe data = r.c.onUi(() -> {
+                    Probe q = new Probe();
+                    r.c.ui.draw(q, 2736, 980);
+                    r.c.ui.go("project");
+                    r.c.ui.draw(new Probe(), 2736, 980);
+                    return q;
+                });
+                Probe.Txt to = data.find("演示");
+                r.cli.post("/api/do", Json.map("act", "tap", "x", 100.0 / 2736, "y", 515.0 / 980));
+                r.cli.post("/api/do", Json.map("act", "tap", "x", (to.x() + to.w() / 2) / 2736, "y", to.y() / 980));
+                yes(r.c.sig.isDemo(), "第二下点空了");
+                r.stop();
+            });
+            g.test("日志有新内容就马上返回", () -> {
+                Rig r = new Rig().pair();
+                long seq = (long) Json.num(r.cli.get("/api/logs?limit=5"), "seq", 0);
+                Thread t = new Thread(() -> { try { Thread.sleep(400); } catch (InterruptedException e) { return; } r.c.box.info("t", "新的一条"); });
+                t.start();
+                long t0 = System.nanoTime();
+                Map<String, Object> m = r.cli.get("/api/logs?after=" + seq + "&wait=6000");
+                long ms = (System.nanoTime() - t0) / 1000000;
+                yes(ms > 200 && ms < 3000, "等了 " + ms);
+                eq("新的一条", Json.obj(Json.arr(m.get("items")).get(0)).get("msg"));
+                r.stop();
+            });
+            g.test("应用重启后手机的日志能接上", () -> {
+                Rig r = new Rig().pair();
+                for (int i = 0; i < 400; i++) r.c.box.info("t", "旧" + i);
+                Map<String, Object> m = r.cli.get("/api/logs?limit=5");
+                r.s.crash("测试");
+                r.s.start();
+                await("调试服务恢复", 3000, () -> r.s.app().debugOn());
+                Map<String, Object> n = r.cli.get("/api/logs?after=" + (long) Json.num(m, "seq", 0) + "&run=" + m.get("run"));
+                yes(!m.get("run").equals(n.get("run")) && !Json.arr(n.get("items")).isEmpty(), "重启后日志断了");
+                r.s.app().onUi(() -> { r.s.app().debug(false); return null; });
+                r.s.quit();
+            });
+            g.test("诊断报告不带位置、路名和口令", () -> {
+                Rig r = new Rig().pair();
+                r.c.feedText(com.cockpitlab.core.sig.Sig.NAV_ROAD, "某某小区东路", "导航", 10);
+                r.c.feed(com.cockpitlab.core.sig.Sig.ODO, 18236, "车", 10);
+                byte[] z = r.cli.bytes("/api/report.zip");
+                java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(new ByteArrayInputStream(z));
+                StringBuilder all = new StringBuilder();
+                int n = 0;
+                while (in.getNextEntry() != null) { all.append(new String(in.readAllBytes(), "UTF-8")); n++; }
+                yes(n >= 2, "包里只有 " + n + " 个文件");
+                yes(all.indexOf("某某小区东路") < 0, "带了路名");
+                yes(all.indexOf("18236") < 0, "带了里程");
+                yes(all.indexOf(r.cli.token()) < 0 && all.indexOf("\"hash\"") < 0, "带了配对信息");
+                r.stop();
+            });
+            g.test("乱七八糟的请求不会把服务打挂", () -> {
+                Rig r = new Rig().pair();
+                String[] bad = {"GET\r\n\r\n", "GET /api/hello HTTP/9\r\n\r\n", "GET /%zz HTTP/1.1\r\n\r\n", "POST /api/pair HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
+                        "POST /api/pair HTTP/1.1\r\nContent-Length: -5\r\n\r\n", "POST /api/pair HTTP/1.1\r\nContent-Length: 3\r\n\r\n{x}"};
+                String[] want = {"400", "400", "400", "411", "400", "400"};
+                for (int i = 0; i < bad.length; i++) { String a = raw(r.port, bad[i]); yes(a.contains(want[i]), bad[i].trim() + " → " + a); }
+                // 二十个连上不说话的连接
+                Socket[] idle = new Socket[20];
+                for (int i = 0; i < idle.length; i++) idle[i] = new Socket("127.0.0.1", r.port);
+                for (Socket k : idle) k.close();
+                await("还能正常回应", 5000, () -> { try { return r.cli.hello() != null; } catch (IOException e) { return false; } });
+                r.stop();
+            });
+            g.test("别的连接占着不放，新连接照样马上有回应", () -> {
+                Rig r = new Rig().pair();
+                // 手机和电脑用完一个连接都会留着，等下次再用。四十个远超过同时能服务的数量
+                List<Socket> held = new ArrayList<>();
+                long worst = 0;
+                for (int i = 0; i < 40; i++) {
+                    Socket k = new Socket("127.0.0.1", r.port);
+                    held.add(k);
+                    k.setSoTimeout(3000);
+                    long t0 = System.nanoTime();
+                    k.getOutputStream().write("GET /api/hello HTTP/1.1\r\nHost: x\r\n\r\n".getBytes());
+                    int b;
+                    try { b = k.getInputStream().read(); } catch (IOException e) { throw new AssertionError("第 " + (i + 1) + " 个连接：" + e.getMessage()); }
+                    eq((int) 'H', b);
+                    worst = Math.max(worst, (System.nanoTime() - t0) / 1000000);
+                }
+                yes(worst < 1000, "最慢等了 " + worst + " 毫秒");
+                for (Socket k : held) k.close();
+                r.stop();
+            });
+            g.test("关掉后端口立刻释放", () -> {
+                Rig r = new Rig().pair();
+                r.c.onUi(() -> { r.c.debug(false); return null; });
+                fails(IOException.class, () -> r.cli.hello());
+                r.c.onUi(() -> { r.c.debug(true); return null; });
+                r.cli.hello();
+                r.stop();
+            });
+            g.test("广播能找到车机", () -> {
+                Rig r = new Rig();
+                List<Discovery.Found> f = Discovery.scan(1500, null);
+                yes(!f.isEmpty(), "没找到");
+                r.stop();
+            });
+            g.test("界面卡住时接口返回 503，不会一直挂着", () -> {
+                Rig r = new Rig().pair();
+                r.s.freezeUi(9000);
+                eq(503, code(() -> r.cli.get("/api/state")));
+                eq("cockpitlab", r.cli.hello().get("app"));
+                r.s.crash("测试完");
+            });
+            g.test("文件哈希", () -> eq("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", FileBox.sha256(new ByteArrayInputStream("abc".getBytes()))));
+        });
+    }
+}

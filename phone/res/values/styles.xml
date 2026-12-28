@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_bg">#16191C</color>
+    <color name="bg">#0F1113</color>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">#FF8B2B</item>
+        <item name="android:colorBackground">#1B1F23</item>
+        <item name="android:colorPrimary">#16191C</item>
+        <item name="android:colorPrimaryDark">#0F1113</item>
+        <item name="android:textColorPrimary">#F2EFE8</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">#16191C</item>
+        <item name="android:alertDialogTheme">@style/Dialog</item>
+    </style>
+    <style name="Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FF8B2B</item>
+        <item name="android:colorBackground">#1B1F23</item>
+        <item name="android:windowBackground">@drawable/dialog</item>
+        <item name="android:textColorPrimary">#F2EFE8</item>
+    </style>
+    <style name="FullTheme" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>
