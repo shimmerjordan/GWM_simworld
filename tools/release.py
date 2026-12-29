@@ -172,7 +172,7 @@ def publish():
             if diff:
                 die(f'{f.name} 和自检过的那一份不一样：{"、".join(diff[:8])}')
             print(f'{f.name}：签名和版本对，内容和自检过的一样')
-        text = notes(v) + f'\n\n**怎么用：** 车机装 `{name("car", v)}`，手机装 `{name("phone", v)}`，然后照着[采集](https://github.com/{repo}/blob/v{v}/docs/采集.md)做。'
+        text = notes(v) + f'\n\n**怎么用：** 车机装 `{name("car", v)}`，手机装 `{name("phone", v)}`。第一次投屏先看[上车测试](https://github.com/{repo}/blob/v{v}/docs/上车测试.md)，录数据看[采集](https://github.com/{repo}/blob/v{v}/docs/采集.md)。'
         run('gh', 'release', 'create', f'v{v}', *want, '--repo', repo, '--target', base, '--latest', '--title', f'座舱工坊 {v}', '--notes', text)
         # 发布页上不显示文件名，显示这句话，一看就知道该下哪个
         for x in json.loads(run('gh', 'api', f'repos/{repo}/releases/tags/v{v}'))['assets']:

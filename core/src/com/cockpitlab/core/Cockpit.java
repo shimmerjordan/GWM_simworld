@@ -412,7 +412,11 @@ public final class Cockpit {
         else source(QnxFeed.LABEL, "未连接。连接后只读读取油量、电量、车速、功率和挡位", "连 QNX", qnxOnRun);
     }
 
-    /** 安全策略：默认仅在应用位于前台时保持仪表/HUD 叠加，退到后台或关闭应用自动清空显存并收回 */
+    private volatile boolean away;
+    /** 离开应用时收回的屏，回到应用再投上 */
+    private final java.util.Set<String> left = new java.util.LinkedHashSet<String>();
+
+    /** 默认离开应用就收回仪表和 HUD 的画面，变回原厂 */
     public boolean foregroundOnly() { return prefs.bool("fgOnly", true); }
 
     public void foregroundOnly(boolean on) {
@@ -422,8 +426,32 @@ public final class Cockpit {
 
     /** 应用退到后台或关闭时由 Activity 调用 */
     public void onBackground() {
-        if (!foregroundOnly()) return;
-        for (Guard.Out o : guard.all()) if (live(o)) stopOut(o.name, "离开应用，已自动收回");
+        away = true;
+        leave();
+    }
+
+    /** 应用回到前台时由 Activity 调用，把离开时收回的投回去。倒车影像盖住中控也算离开，不能每次都让人重新点 */
+    public void onForeground() {
+        away = false;
+        List<String> l = new ArrayList<String>(left);
+        left.clear();
+        for (String o : l) again(guard.out(o));
+    }
+
+    private void leave() {
+        // 地图开在中控上，投地图的时候本应用必然在后台
+        if (!away || !foregroundOnly() || mapShown()) return;
+        for (Guard.Out o : guard.all()) {
+            if (!live(o)) continue;
+            if (o.state.equals(Guard.ON)) left.add(o.name);
+            stopOut(o.name, "离开应用，已自动收回");
+        }
+    }
+
+    private boolean mapShown() {
+        if (!mapOk) return false;
+        Map<String, Object> m = web();
+        return "map".equals(m.get("clusterNav")) || "map".equals(m.get("hudNav"));
     }
 
     private void linkSource() {
@@ -548,6 +576,7 @@ public final class Cockpit {
     public void restoreScreen(String out) {
         Guard.Out o = guard.out(out);
         if (o == null) return;
+        left.remove(out);
         if (live(o)) {
             stopOut(out, "恢复原厂屏幕");
             ui.toast("已清空缓冲，恢复原厂" + Theme.screenName(out));
@@ -572,15 +601,18 @@ public final class Cockpit {
         if (out.equals(Guard.LINK)) linkSource();
     }
 
-    /** 开机后自动投，只投确认过、没锁住、还在的那块屏 */
+    /** 开机后自动投 */
     public void autoProject() {
         if (!prefs.bool("auto", false) || guard.safeMode()) return;
-        for (Guard.Out o : guard.all()) {
-            Platform.Screen s = picked(o.name);
-            if (s == null || !o.state.equals(Guard.OFF) || !guard.trusted(o.name, s.sign())) continue;
-            try { project(o.name, s.id, false); }
-            catch (Guard.Refused r) { box.warn("自动投屏", r.getMessage()); }
-        }
+        for (Guard.Out o : guard.all()) again(o);
+    }
+
+    /** 不用人确认就投上：只投确认过、没锁住、还在的那块屏 */
+    private void again(Guard.Out o) {
+        Platform.Screen s = o == null || guard.safeMode() ? null : picked(o.name);
+        if (s == null || !o.state.equals(Guard.OFF) || !guard.trusted(o.name, s.sign())) return;
+        try { project(o.name, s.id, false); }
+        catch (Guard.Refused r) { box.warn("自动投屏", r.getMessage()); }
     }
 
     public float[] safe(String out) {
@@ -622,12 +654,14 @@ public final class Cockpit {
         mapOk = on;
         box.step("导航", on ? "开始取中控屏的画面" : "不再取中控屏的画面");
         live.settings(web());
+        if (!on) leave();
     }
 
-    /** 开机后自动投屏 */
+    /** 开机后自动投屏。这时本应用多半不在前台，所以离开就收回那一条也一起关掉 */
     public void auto(boolean on) {
         prefs.set("auto", on);
         box.step("投屏", on ? "开机后自动投屏" : "开机后不自动投屏");
+        if (on && foregroundOnly()) foregroundOnly(false);
     }
 
     /** 改设置。只收认识的名字和合适的类型；返回改完的全部设置 */

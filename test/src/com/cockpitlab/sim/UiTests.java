@@ -87,6 +87,16 @@ final class UiTests {
 
     static String state(Sim s, String out) { return s.app().guard.out(out).state; }
 
+    /** 离开应用、回到应用 */
+    static void go(Cockpit c, boolean front) throws Exception {
+        c.onUi(() -> { if (front) c.onForeground(); else c.onBackground(); return null; });
+    }
+
+    /** 开始取、不再取中控上的地图 */
+    static void map(Cockpit c, boolean on) throws Exception {
+        c.onUi(() -> { c.mapReady(on); return null; });
+    }
+
     static void add() {
         SUITES.put("界面流程", g -> {
             g.test("从选屏、试投、确认到停止", () -> {
@@ -112,6 +122,71 @@ final class UiTests {
                 // 未投屏时点“恢复原厂”也能主动清屏（清除可能残留的显存残影）
                 tap(s, "恢复原厂");
                 eq(2, s.machine.lastCleared);
+                s.quit();
+            });
+            g.test("离开应用就收回，回来自动投回去", () -> {
+                Sim s = sim();
+                Cockpit c = s.app();
+                tap(s, "屏 2");
+                tap(s, "试投 15 秒");
+                // 还没确认就离开：收回，回来也不自己投
+                go(c, false);
+                eq(Guard.OFF, state(s, "cluster"));
+                go(c, true);
+                eq(Guard.OFF, state(s, "cluster"));
+                tap(s, "试投 15 秒");
+                tap(s, "画面正常，保留");
+                go(c, false);
+                yes(s.platform().windows().isEmpty(), "离开后没收回");
+                go(c, true);
+                eq(Guard.ON, state(s, "cluster"));
+                eq(2, s.platform().windows().get("cluster"));
+                // 离开以后又在手机上点了恢复原厂：回来不再投
+                go(c, false);
+                c.onUi(() -> { c.restoreScreen("cluster"); return null; });
+                go(c, true);
+                eq(Guard.OFF, state(s, "cluster"));
+                s.quit();
+            });
+            g.test("投着地图时离开应用不收回，地图停了才收回", () -> {
+                Sim s = sim();
+                Cockpit c = s.app();
+                tap(s, "屏 2");
+                tap(s, "试投 15 秒");
+                tap(s, "画面正常，保留");
+                c.web(Json.map("clusterNav", "turn", "hudNav", "off"));
+                map(c, true);
+                go(c, false);
+                eq(Guard.OFF, state(s, "cluster"));
+                go(c, true);
+                c.web(Json.map("clusterNav", "map"));
+                go(c, false);
+                eq(Guard.ON, state(s, "cluster"));
+                map(c, false);
+                eq(Guard.OFF, state(s, "cluster"));
+                yes(c.foregroundOnly(), "车主的开关被改了");
+                go(c, true);
+                eq(Guard.ON, state(s, "cluster"));
+                // 在应用里停掉地图，画面不动
+                map(c, true);
+                map(c, false);
+                eq(Guard.ON, state(s, "cluster"));
+                s.quit();
+            });
+            g.test("打开开机自动投屏，离开应用就不再收回", () -> {
+                Sim s = sim();
+                Cockpit c = s.app();
+                tap(s, "屏 2");
+                tap(s, "试投 15 秒");
+                tap(s, "画面正常，保留");
+                yes(c.foregroundOnly(), "默认应为离开就收回");
+                c.onUi(() -> { c.auto(true); return null; });
+                yes(!c.foregroundOnly(), "没有一起关掉");
+                go(c, false);
+                eq(Guard.ON, state(s, "cluster"));
+                // 关掉自动投屏，不动另一个开关
+                c.onUi(() -> { c.auto(false); return null; });
+                yes(!c.foregroundOnly(), "关掉自动投屏时不该改它");
                 s.quit();
             });
             g.test("没人确认时窗口真的会关", () -> {

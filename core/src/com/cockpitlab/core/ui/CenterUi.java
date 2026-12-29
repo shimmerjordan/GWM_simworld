@@ -400,7 +400,7 @@ public final class CenterUi {
         }
         final boolean auto = c.prefs.bool("auto", false);
         toggle("开机自动投", any ? "只投确认过的屏" : "先确认过一块屏", x2, y + 224, side, auto, any || auto, new Runnable() {
-            @Override public void run() { c.prefs.set("auto", !auto); }
+            @Override public void run() { c.auto(!auto); }
         });
         final boolean over = c.prefs.bool("overlay", false);
         toggle("悬浮窗方式", "看不到画面时再开", x2, y + 336, side, over, !c.anyLive(), new Runnable() {

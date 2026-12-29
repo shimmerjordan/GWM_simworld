@@ -77,6 +77,7 @@ public final class MainActivity extends Activity {
         fit();
         App.of(this).wake(null);
         App.of(this).platform().activity = this;
+        if (App.of(this).running()) c.onForeground();
         // 正在采集：直接打开采集页，让车上的人看见到哪一步了
         if (tools == null && c.cap.busy()) { c.ui.go("capture"); tools(true); }
         if (tools != null) tools.invalidate(); else page.show(true);

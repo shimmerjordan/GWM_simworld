@@ -315,6 +315,15 @@ def pictures(c):
         j = c.raw('GET', f'/api/shot?screen={out}&w=1920&type=jpg')
         (OUT / f'{name}.jpg').write_bytes(j)
         say(len(j) > low, f'{name}的画面不是空的', f'{len(j)} 字节')
+        if out == 'cluster':
+            # 不按 Home：这个镜像没有地图应用，它的桌面第二次打开就崩，又退回我们这里
+            for go, want, what in (('-a android.settings.SETTINGS', 'off', '切到别的应用，仪表变回原厂'), (f'-n {CAR}/.MainActivity', 'on', '回到应用，仪表自动投回去')):
+                sh('am start ' + go)
+                state, end = '', time.time() + 15
+                while time.time() < end and state != want:
+                    time.sleep(1)
+                    state = next(o['state'] for o in c.get('/api/state')['outs'] if o['id'] == out)
+                say(state == want, what, state)
         c.do('stop', out=out)
         time.sleep(4)
         left = sh(f'ps -A -o ARGS | grep {CAR}:{out} | grep -v grep')

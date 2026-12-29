@@ -56,9 +56,7 @@ final class MapCast {
         }, ui);
         c.mapReady(true);
         for (String k : shows.keySet()) attach(k);
-        // 地图开在中控屏上，本应用就到后台去了，这时画面要留着
-        if (c.foregroundOnly()) { c.foregroundOnly(false); c.ui.toast("可以打开地图了。切到地图时，仪表和 HUD 的画面会留着"); }
-        else c.ui.toast("可以打开地图了");
+        c.ui.toast("可以打开地图了。投着地图时，切到别的应用画面也留着");
     }
 
     void stop() {

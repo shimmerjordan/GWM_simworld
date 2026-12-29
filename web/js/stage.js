@@ -28,7 +28,10 @@ function Stage(host, which, opt) {
     put(underV);
   }
   /* ---- 换主题、换设置 */
+  /* 刚投上和换主题时先藏起来（透出原厂画面），各层都画好了再亮，不让人看到半成品。图片或车模坏了，等 4 秒也要亮 */
+  let veil = 0; const light = () => { host.style.opacity = veil ? 0 : which === 'hud' && me.set.hudDim || 1; }, full = m => !(th.scene || th.photo) || me.scene ? m || !th.car || !me.box || !car || car.ready : false;
   me.use = function (id) {
+    if (!opt.now && (!th || id !== me.id)) { veil = performance.now(); host.style.transition = 'none'; light(); }
     const all = which === 'hud' ? HUDS : THEMES; th = me.th = all[id] || all[Object.keys(all)[0]]; me.id = th.id; ok = false; slowKey = ''; cam = null; propsOk = false; gf.clearRect(0, 0, W, H); gs.clearRect(0, 0, W, H);
     const t0 = th; me.scene = null; under(); if (th.scene) img(ART + th.id + '/' + (th.scene.src || 'scene.webp'), i => { if (th === t0) { me.scene = i; under(); } }); if (th.photo) img(me.set.photo ? 'photo?v=' + me.set.photo : ART + 'retro/scene.webp', i => { if (th === t0) { me.scene = i; under(); } });
     const paint = f => { gb.clearRect(0, 0, W, H); if (f) gb.drawImage(f, 0, 0, W, H); if (th.base) { gb.save(); th.base(gb, D, me); gb.restore(); } put(baseV); ok = true; me.repaint = () => paint(f); }; if (th.frame) img(ART + th.id + '/' + th.frame, i => { if (th === me.th && th.id === me.id) paint(i); }); else paint(null);
@@ -36,7 +39,7 @@ function Stage(host, which, opt) {
     if (document.fonts) document.fonts.ready.then(() => { P2.flush(); if (me.repaint) me.repaint(); slowKey = ''; });
   };
   const LOOK0 = car => 0; const base0 = {style: 'real', sky: '#8fa6bd', hor: '#d9e2ea', gnd: '#4a4d50', key: '#ffffff', keyDir: [-.45, .75, .35], box: 1.5, exposure: 1, ground: 1, g: [0, 0, 1, 0], c0: '#22262b', c1: '#ffffff', c2: '#33383e', fade: [6, 16, 1, 1], shadow: 1, reflect: 0, line: '#58e0ff', fill: 1, stripe: null, paint: null, outline: 0, glow: 1, beam: '#fff1da', bg: null, other: null}; Object.assign(LOOK0, base0);
-  me.config = function (s) { const p = JSON.stringify(me.set), n = JSON.stringify(s); if (p === n) return; me.set = s; if (which === 'hud') { host.style.transformOrigin = '50% 50%'; host.style.transform = 'translate(' + (s.hudX || 0) + 'px,' + (s.hudY || 0) + 'px) scale(' + (s.hudZoom || 1) + ')'; host.style.opacity = s.hudDim || 1; } const id = which === 'hud' ? s.hud : s.theme; if (id && id !== me.id || !th) me.use(id); else if (th) me.use(th.id); };
+  me.config = function (s) { const p = JSON.stringify(me.set), n = JSON.stringify(s); if (p === n) return; me.set = s; if (which === 'hud') { host.style.transformOrigin = '50% 50%'; host.style.transform = 'translate(' + (s.hudX || 0) + 'px,' + (s.hudY || 0) + 'px) scale(' + (s.hudZoom || 1) + ')'; light(); } const id = which === 'hud' ? s.hud : s.theme; if (id && id !== me.id || !th) me.use(id); else if (th) me.use(th.id); };
 
   /* ---- 镜头：行驶时跟在车后，停下来绕着看，开了哪扇门就转到哪边 */
   const SIDE = {doorFL: -2.25, doorRL: -.95, doorFR: 2.25, doorRR: .95, tail: .5, hood: 2.75};
@@ -72,6 +75,7 @@ function Stage(host, which, opt) {
     const D = Live.D, t0 = performance.now(); if (!th || !ok) return; const m = me.map(); if (which === 'hud') { const f = me.free(); if (f !== me.freeNow) { me.freeNow = f; me.use(th.id); return; } } if (!!m !== me.mapped) { me.mapped = !!m; glV.style.visibility = m ? 'hidden' : ''; under(); slowKey = ''; holeKey = ''; } hole(m);
     if (car && car.ready && !m && th.car && me.box) { drive3d(D.dt); put(glV); } const k = (th.key || P2.key)(D, me) + '|' + me.view + '|' + !!m; if (k !== slowKey || t0 - slowAt > 1000) { slowKey = k; slowAt = t0; gs.clearRect(0, 0, W, H); if (th.slow) { gs.save(); th.slow(gs, D, me); gs.restore(); } if (which === 'cluster') badge(gs); put(slowV); }
     if (fastV.each) fastV.each(fast); else { fast(gf); put(fastV); }
+    if (veil && (full(m) || t0 - veil > 4000)) { veil = 0; host.style.transition = 'opacity .3s'; light(); }
     frames++; busy += performance.now() - t0; if (t0 - ft > 1000) { me.fps = Math.round(frames * 1000 / (t0 - ft)); me.cost = busy / frames; frames = 0; busy = 0; if (ft && !document.hidden && me.set.auto !== false && car) { if (me.fps < 40 && q > .5) { q -= .1; size(); } else if (me.fps > 57 && q < 1) { q = Math.min(1, q + .05); size(); } } ft = t0; me.q = q; }
   };
   function badge(g) { if (D.demo) { P2.rr(g, 905, 652, 110, 24, 12); g.fillStyle = 'rgba(255,170,30,.92)'; g.fill(); P2.t(g, '演示数据', 960, 665, 15, '#231500'); } else if (!D.live && Live.mode) P2.t(g, '没有实车数据', 960, 662, 16, 'rgba(255,255,255,.6)'); }
