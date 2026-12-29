@@ -28,7 +28,7 @@ public final class VirtualCar {
     /** 人能动的东西，名字就是页面上控件的名字 */
     private final Map<String, Double> in = new TreeMap<>();
     private String scene = "city";
-    private double t, v, a, steer, yaw, x, y, heading = 90, odo = 12680.7, trip, kw, amps, volt = 368, fuelUse, temp = 14.5, blinkAt = -1;
+    private double t, v, a, steer, yaw, x, y, heading = 90, odo = 12680.7, trip, kw, push, amps, volt = 368, fuelUse, temp = 14.5, blinkAt = -1;
     private int gear = 1, eng, blink, edges;
     private boolean on = true, logOff;
 
@@ -168,6 +168,7 @@ public final class VirtualCar {
         double back = brk > 0 || pull == 0 ? -Math.min(58, MASS * Math.max(0, Math.min(2.2, brk * 9.2 + (v > 3 ? 0.3 + 0.2 * in("regen") : 0))) * v / 1000 * 0.62) : 0;
         double batt = 0.45 + (eng == 2 ? p * 0.35 - 4 : p) + back;
         kw += (batt - kw) * Math.min(1, dt / 0.25);
+        push += (p + back - push) * Math.min(1, dt / 0.25);
         volt = 344 + soc * 0.27 - kw * 0.09;
         amps = kw * 1000 / volt;
         in.put("soc", Math.max(0, Math.min(100, soc - kw * dt / 3600 / 37.1 * 100)));
@@ -361,7 +362,8 @@ public final class VirtualCar {
 
         // 电量、油量、里程、胎压
         long soc = Math.round(in("soc"));
-        if (fresh("soc", soc) || every("soc", 3)) log.log(GAUGE, "GAUGE", "ProcessNewEnergy energyPre.PowerPointer " + (int) (100 + kw / 2) + " energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent "
+        int ptr = (int) Math.max(0, Math.min(200, Math.round(100 + (push > 0 ? push / 2.4 : push / 0.58))));
+        if (fresh("soc", soc) | (every("ptr", 0.22) && fresh("ptr", ptr))) log.log(GAUGE, "GAUGE", "ProcessNewEnergy energyPre.PowerPointer " + ptr + " energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent "
                 + soc + " energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254 ");
         int fuel = (int) Math.round(in("fuel") * 10);
         if (fresh("fuel", fuel)) log.log(CLST, "CLST", "[dealSingleTankFuelData][850]single tank Fuel data : " + fuel + ", 0, 0, 124, 174");

@@ -10,11 +10,11 @@
     car: {box: [602, 122, 712, 450], look: {sky: '#7b88a8', hor: '#e9cfae', gnd: '#6b4a34', key: '#ffe0bd', keyDir: [-.75, .45, .35], box: .8, g: [5, 0, 1, 0], c0: '#b06d3c', c1: '#6b3d20', c2: '#d79a62', fade: [5, 34, .55, .96], shadow: 1, other: '#8b8378'},
       cam: {drive: {pitch: .15, dist: 15, at: [0, 1.0, -3], fov: .53, hor: .46}, park: {hor: .45}}},
     props: {gap: 6, far: 90, dense: .7, fog: '#e8b487', haze: .8, list: [{u: 0, v: 0, w: 256, h: 256, m: 1.5, x: [4.4, 16], flip: 1}, {u: 256, v: 0, w: 256, h: 256, m: .9, x: [3.6, 14], flip: 1}, {u: 512, v: 0, w: 256, h: 256, m: 2.6, x: [7, 22], flip: 1}, {u: 768, v: 0, w: 256, h: 256, m: .7, x: [3.4, 12], flip: 1}]},
-    base(g) {
+    base(g, D) {
       P2.segs(g, L[0], L[1], 172, 181, A0, pw(0), 14, .8, () => '#1d4b39'); P2.segs(g, L[0], L[1], 172, 181, pw(0), A1, 34, .8, (i, k) => k > .8 ? '#5a231b' : '#4b3417'); P2.segs(g, R[0], R[1], 172, 181, A0, A1, 50, .8, (i, k) => k > .6 ? '#5a231b' : '#4b3417');
       P2.ticks(g, L[0], L[1], 158, 169, A0, A1, 35, 1.4, 'rgba(255,255,255,.35)', 5); P2.ticks(g, L[0], L[1], 153, 169, A0, A1, 7, 3, TX); P2.ticks(g, R[0], R[1], 158, 169, A0, A1, 40, 1.4, 'rgba(255,255,255,.35)', 4); P2.ticks(g, R[0], R[1], 153, 169, A0, A1, 10, 3, TX);
-      P2.nums(g, L[0], L[1], 139, A0, A1, ['60', '30', '0', '30', '60', '90', '120', '150'], 21, i => i < 2 ? GR : i > 5 ? RD : TX); P2.nums(g, R[0], R[1], 139, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], 21, i => i > 5 ? '#ff8a72' : TX);
-      P2.t(g, '充电', 299, 489, 15, GR); P2.t(g, '电功率 kW', 383, 503, 15, DM); P2.t(g, '车速', 1531, 503, 15, DM);
+      P2.nums(g, L[0], L[1], 139, A0, A1, D.pw.marks, 21, i => i < 2 ? GR : i > 5 ? RD : TX); P2.nums(g, R[0], R[1], 139, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], 21, i => i > 5 ? '#ff8a72' : TX);
+      P2.t(g, D.pw.back, 299, 489, 15, GR); P2.t(g, D.pw.name + ' ' + D.pw.u, 383, 503, 15, DM); P2.t(g, '车速', 1531, 503, 15, DM);
     },
     slow(g, D, S) {
       const dim = D.live ? 1 : .55, m = S.mapped;
@@ -33,8 +33,8 @@
       else { P2.t(g, D.clock, 726, 620, 23, TX); P2.t(g, D.air, 806, 620, 19, DM, {max: 86}); P2.t(g, '总续航 ' + P2.n(D.range) + ' km', 957, 620, 22, TX); P2.t(g, D.acc.on ? '巡航 ' + P2.n(D.acc.set) : '海拔 ' + P2.n(D.alt) + ' m', 1150, 620, 20, D.acc.on ? GR : DM); }
     },
     fast(g, D, S) {
-      const p = D.pwrF, a = pw(p), z = pw(0), v = D.spdF; if (D.pwr != null) { if (p < 0) P2.segs(g, L[0], L[1], 172, 181, A0, z, 14, .8, (i, k) => A0 + (z - A0) * k >= a ? GR : 0); else P2.segs(g, L[0], L[1], 172, 181, z, A1, 34, .8, (i, k) => z + (A1 - z) * k <= a ? k > .8 ? RD : OR : 0); }
-      P2.segs(g, R[0], R[1], 172, 181, A0, A1, 50, .8, (i, k) => k * 200 <= v ? k > .6 ? RD : OR : 0); needle(g, 'ofL', L, D.pwr == null ? z : a, p < 0 ? GR : OR); needle(g, 'ofR', R, spd(v), D.over ? RD : OR); P2.big(g, 'ofS', D.kmh, 1531, 340, 78, D.over ? '#ff6a52' : '#ffffff', {max: 150}); if (D.pwr != null) P2.t(g, Math.round(p), 383, 442, 19, p < 0 ? GR : DM);
+      const p = D.pw.p, a = pw(p), z = pw(0), v = D.spdF; if (D.pw.on) { if (p < 0) P2.segs(g, L[0], L[1], 172, 181, A0, z, 14, .8, (i, k) => A0 + (z - A0) * k >= a ? GR : 0); else P2.segs(g, L[0], L[1], 172, 181, z, A1, 34, .8, (i, k) => z + (A1 - z) * k <= a ? k > .8 ? RD : OR : 0); }
+      P2.segs(g, R[0], R[1], 172, 181, A0, A1, 50, .8, (i, k) => k * 200 <= v ? k > .6 ? RD : OR : 0); needle(g, 'ofL', L, D.pw.on ? a : z, p < 0 ? GR : OR); needle(g, 'ofR', R, spd(v), D.over ? RD : OR); P2.big(g, 'ofS', D.kmh, 1531, 340, 78, D.over ? '#ff6a52' : '#ffffff', {max: 150}); if (D.pw.on) P2.t(g, D.pw.text, 383, 442, 19, p < 0 ? GR : DM);
       if (D.blink && D.turnL) P2.sig(g, 650, 157, 40, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1264, 157, 40, 1, GR); if (S.mapped) return;
       if (S.view !== 'drive') P2.tilt(g, D, {x: 957, y: 340, r: 205, dx: 252, col: '#ffffff', hot: OR}); if (!S.nav()) P2.compass(g, D, 957, 158, 340, '#ffffff', OR, {size: 17});
     }

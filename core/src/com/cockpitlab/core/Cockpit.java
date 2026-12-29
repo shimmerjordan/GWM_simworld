@@ -632,7 +632,7 @@ public final class Cockpit {
     // ------------------------------------------------------------ 网页画面的设置
 
     private static final Map<String, Object> WEB = Json.map("theme", "offroad", "hud", "clean", "clusterNav", "turn", "hudNav", "turn", "car", "tank400",
-            "mapPart", "mid", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false, "sharp", true);
+            "mapPart", "mid", "meter", "output", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false, "sharp", true);
 
     /** 现在的设置，没设过的用默认值。demo 是演示场景的名字，空串表示用实车数据 */
     public Map<String, Object> web() {

@@ -175,6 +175,36 @@ final class CoreTests {
                     yes(s.last(Sig.SPEED) != null, id + " 没有车速");
                 }
             });
+            g.test("原厂动力表的指针：出力、回收、无效、没动时保持", () -> {
+                Map<Sig, Double> got = new java.util.EnumMap<>(Sig.class);
+                QnxParser p = new QnxParser();
+                QnxParser.Sink sink = new QnxParser.Sink() {
+                    @Override public void num(Sig sig, double v) { got.put(sig, v); }
+                    @Override public void text(Sig sig, String v) { }
+                };
+                String a = "Dec 29 18:32:27.612 GAUGE.684106 GAUGE 0 ProcessNewEnergy energyPre.PowerPointer ", b = " energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent 94 energyPre.DriveHabit 100";
+                // 缓冲里的旧值先记着，连上以后再报
+                p.feed(a + 105 + b, 1000, true, sink);
+                yes(!got.containsKey(Sig.OUTPUT), "把缓冲里的旧值当成刚来的");
+                eq(94.0, got.get(Sig.SOC));
+                p.keepAlive(sink);
+                eq(5.0, got.get(Sig.OUTPUT));
+                for (int[] q : new int[][]{{111, 11}, {28, -72}, {100, 0}, {200, 100}, {0, -100}}) {
+                    p.feed(a + q[0] + b, 1000, false, sink);
+                    eq((double) q[1], got.get(Sig.OUTPUT));
+                }
+                // 充电时写 61438，是无效
+                got.clear();
+                p.feed(a + 61438 + b, 1000, false, sink);
+                p.keepAlive(sink);
+                yes(!got.containsKey(Sig.OUTPUT), "无效的也报了");
+                eq(94.0, got.get(Sig.SOC));
+                p.feed(a + 103 + b, 1000, false, sink);
+                p.reset();
+                got.clear();
+                p.keepAlive(sink);
+                yes(got.isEmpty(), "重连后还留着旧值");
+            });
             g.test("QNX 实车日志解析：油量、电量、车速、功率、9AT挡位、续航、里程", () -> {
                 SignalStore s = new SignalStore();
                 QnxParser p = new QnxParser();

@@ -276,6 +276,9 @@ final class LiveTests {
                 eq("cat", c.web().get("theme"));
                 eq("tank400", c.web().get("car"));
                 near(1.2, ((Number) c.web().get("hudZoom")).doubleValue(), 1e-9);
+                eq("output", c.web().get("meter"));
+                ask(api, "web", "set", Json.map("meter", "power"));
+                eq("power", c.web().get("meter"));
                 ask(api, "demo", "on", true, "scene", "trail");
                 eq("trail", c.web().get("demo"));
                 ask(api, "demo", "on", false);
@@ -349,7 +352,8 @@ final class LiveTests {
                 doit(at, "{\"do\":\"scene\",\"id\":\"highway\"}");
                 Map<String, Object> v = until(at, "车速上来", 25000, x -> num(x, "speed") > 20 && x.containsKey("gear") && x.containsKey("tgt") && x.containsKey("odo"));
                 yes(String.valueOf(((List<?>) v.get("gear")).get(0)).startsWith("D"), "挡位 " + v.get("gear"));
-                for (String k : new String[]{"power", "steer", "soc", "fuel", "odo", "volt", "eng", "hyb", "mode", "four", "tgt", "dFL"}) yes(v.containsKey(k), "没有 " + k);
+                for (String k : new String[]{"power", "output", "steer", "soc", "fuel", "odo", "volt", "eng", "hyb", "mode", "four", "tgt", "dFL"}) yes(v.containsKey(k), "没有 " + k);
+                until(at, "动力表动了", 15000, x -> num(x, "output") > 3);
             });
             g.test("日志卡住：车速改用定位的，积压的旧车速不顶替；放开后接回来", () -> {
                 doit(at, "{\"do\":\"cut\",\"on\":true}");

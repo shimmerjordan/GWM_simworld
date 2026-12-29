@@ -34,7 +34,7 @@ public final class QnxParser {
     private int curGear = -1;
     private double hvVolt = Double.NaN, packCurr = Double.NaN;
     private double lastFuel = Double.NaN, lastSoc = Double.NaN, lastRange = Double.NaN, lastOdo = Double.NaN;
-    private double lastSpeed = Double.NaN, lastPower = Double.NaN, lastIgn = Double.NaN;
+    private double lastSpeed = Double.NaN, lastPower = Double.NaN, lastOutput = Double.NaN, lastIgn = Double.NaN;
     private long espAt, speedAt;
     private int turn, lamps;
     private boolean hasTurn;
@@ -50,7 +50,7 @@ public final class QnxParser {
     public synchronized void reset() {
         lever = null;
         curGear = -1;
-        hvVolt = packCurr = lastFuel = lastSoc = lastRange = lastOdo = lastSpeed = lastPower = lastIgn = steer = Double.NaN;
+        hvVolt = packCurr = lastFuel = lastSoc = lastRange = lastOdo = lastSpeed = lastPower = lastOutput = lastIgn = steer = Double.NaN;
         espAt = speedAt = lampL = lampR = -100000;
         turn = lamps = doors = openings = 0;
         hoodAt = 0;
@@ -282,6 +282,15 @@ public final class QnxParser {
         }
     }
 
+    /**
+     * 原厂动力表的指针，发动机和电机都算在内。100 是零，往上是出力，往下是回收；充电时写 61438，表示无效。
+     * 指针动了才写一行，最快 0.2 秒一次。满刻度等于全车最大功率是推断。
+     */
+    private void output(double v, boolean history, Sink out) {
+        lastOutput = in(v, 0, 200) ? v - 100 : Double.NaN;
+        if (!history && !Double.isNaN(lastOutput)) out.num(Sig.OUTPUT, lastOutput);
+    }
+
     // ------------------------------------------------------------ avasSvr：低速提示音程序，车速最早从这里出来
 
     private boolean avas(String s, int p, long now, boolean history, Sink out) {
@@ -344,7 +353,9 @@ public final class QnxParser {
     // ------------------------------------------------------------ GAUGE、CLST、HUD、HMI、环视
 
     private boolean gauge(String s, int p, long now, boolean history, Sink out) {
-        double v = val(s, "PowerBattery_Percent ", p);
+        double v = val(s, "energyPre.PowerPointer ", p);
+        if (!Double.isNaN(v)) output(v, history, out);
+        v = val(s, "PowerBattery_Percent ", p);
         if (!Double.isNaN(v)) return soc(v, out);
         if (history || now - speedAt <= 1200) return false;
         v = val(s, "speedo.VehSpdReal ", p);
@@ -507,6 +518,7 @@ public final class QnxParser {
         if (!Double.isNaN(lastOdo)) out.num(Sig.ODO, lastOdo);
         if (!Double.isNaN(lastIgn)) out.num(Sig.IGNITION, lastIgn);
         if (!Double.isNaN(lastPower)) out.num(Sig.POWER, lastPower);
+        if (!Double.isNaN(lastOutput)) out.num(Sig.OUTPUT, lastOutput);
         if (lever != null) out.text(Sig.GEAR, gearText());
         if (hasTurn) out.num(Sig.TURN, turn);
         // 仅在确定停稳（0 km/h）时保活 0，避免等红灯/停车时车速闪烁成 --

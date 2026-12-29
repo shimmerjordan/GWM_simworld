@@ -5,10 +5,10 @@
   const spd = v => A0 + Math.min(200, v) / 200 * 270, pw = v => A0 + (Math.max(-60, Math.min(150, v)) + 60) / 210 * 270, glass = (g, x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fillStyle = 'rgba(8,12,18,.62)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2; g.stroke(); };
   Theme('photo', {
     name: '自选图片', tip: '用自己的照片做背景，在中控屏上选', color: '#7cd4ff', photo: 1, window: {x: 612, y: 128, w: 690, h: 452},
-    base(g) {
+    base(g, D) {
       g.fillStyle = P2.lg(g, 0, 0, 0, 150, ['rgba(0,0,0,.75)', 'rgba(0,0,0,.45)', 'rgba(0,0,0,0)']); g.fillRect(0, 0, 1920, 150); g.fillStyle = P2.lg(g, 0, 560, 0, 720, ['rgba(0,0,0,0)', 'rgba(0,0,0,.6)', 'rgba(0,0,0,.8)']); g.fillRect(0, 560, 1920, 160); for (const [x, y, r] of [[216, 568, 28], [1348, 128, 30], [1744, 268, 24], [1701, 521, 28]]) { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fillStyle = 'rgba(0,0,0,.6)'; g.fill(); }
       glass(g, L[0], L[1], 200); glass(g, R[0], R[1], 200); for (const [c, n, k, b] of [[L, 35, 5, 7], [R, 40, 4, 10]]) { P2.arc(g, c[0], c[1], 184, A0, A1, 12, 'rgba(255,255,255,.14)', 'round'); P2.ticks(g, c[0], c[1], 164, 171, A0, A1, n, 1.4, 'rgba(255,255,255,.45)', k); P2.ticks(g, c[0], c[1], 160, 171, A0, A1, b, 3, TX); }
-      P2.nums(g, L[0], L[1], 142, A0, A1, ['60', '30', '0', '30', '60', '90', '120', '150'], 21, i => i < 2 ? GR : TX); P2.nums(g, R[0], R[1], 142, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], 21, TX); P2.t(g, '电功率 kW', 383, 510, 16, DM); P2.t(g, 'km/h', 1531, 510, 18, DM);
+      P2.nums(g, L[0], L[1], 142, A0, A1, D.pw.marks, 21, i => i < 2 ? GR : TX); P2.nums(g, R[0], R[1], 142, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], 21, TX); P2.t(g, D.pw.name + ' ' + D.pw.u, 383, 510, 16, DM); P2.t(g, 'km/h', 1531, 510, 18, DM);
     },
     slow(g, D, S) {
       const o = {line: ['rgba(0,0,0,.5)', 4]}, q = D.gear; P2.t(g, q ? q + (D.gearN || '') : '--', 383, 330, 72, TX, {max: 150}); P2.t(g, D.mode || '', 383, 386, 22, TX, {max: 150}); P2.t(g, (D.four || '--') + ' · ' + (D.hyb || '--'), 383, 414, 18, DM, {max: 150}); if (D.limit) P2.limit(g, D.limit, 1531, 274, 22); P2.t(g, P2.n(D.odo) + ' km', 1531, 402, 19, DM, {max: 150}); P2.t(g, '本次 ' + P2.n(D.trip, 1), 1531, 428, 17, DM);
@@ -17,7 +17,7 @@
       if (D.warn.length) { P2.pill(g, 957, 618, 560, 38, 'rgba(160,20,10,.75)', null, 0, 10); P2.t(g, D.warn.slice(0, 3).join('   '), 957, 619, 23, TX, {max: 530}); } else P2.t(g, D.clock + '　　' + D.air + '　　总续航 ' + P2.n(D.range) + ' km', 957, 618, 23, TX, o); P2.tyres(g, D, 957, 552, {col: '#ffffff', size: 19, h: 30, line: 'rgba(255,255,255,.7)', bad: RD});
     },
     fast(g, D, S) {
-      const p = D.pwrF, a = D.pwr == null ? pw(0) : pw(p), v = D.spdF; if (Math.abs(a - pw(0)) > .5) P2.arc(g, L[0], L[1], 184, pw(0), a, 12, p < 0 ? GR : AC, 'round'); if (v > .5) P2.arc(g, R[0], R[1], 184, A0, spd(v), 12, D.over ? RD : AC, 'round'); P2.big(g, 'phS', D.kmh, 1531, 340, 86, D.over ? RD : '#ffffff', {max: 170}); P2.t(g, D.pwr == null ? '--' : Math.round(p), 383, 446, 22, p < 0 ? GR : DM); if (D.blink && D.turnL) P2.sig(g, 664, 164, 44, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1250, 164, 44, 1, GR);
+      const p = D.pw.p, a = pw(D.pw.on ? p : 0), v = D.spdF; if (Math.abs(a - pw(0)) > .5) P2.arc(g, L[0], L[1], 184, pw(0), a, 12, p < 0 ? GR : AC, 'round'); if (v > .5) P2.arc(g, R[0], R[1], 184, A0, spd(v), 12, D.over ? RD : AC, 'round'); P2.big(g, 'phS', D.kmh, 1531, 340, 86, D.over ? RD : '#ffffff', {max: 170}); P2.t(g, D.pw.text, 383, 446, 22, p < 0 ? GR : DM); if (D.blink && D.turnL) P2.sig(g, 664, 164, 44, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1250, 164, 44, 1, GR);
     }
   });
 })();

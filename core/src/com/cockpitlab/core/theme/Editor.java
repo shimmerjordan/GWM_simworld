@@ -200,7 +200,7 @@ public final class Editor {
             // 换信号时给一组能直接用的量程
             double hi = c.sig == Sig.SPEED ? 220 : c.sig == Sig.RPM ? 6000 : c.sig == Sig.POWER ? 300 : c.sig == Sig.RANGE ? 1000
                     : c.sig == Sig.ALTITUDE ? 5000 : c.sig == Sig.COOLANT ? 120 : c.sig == Sig.OUT_TEMP ? 50 : 100;
-            double lo = c.sig == Sig.POWER ? -100 : c.sig == Sig.OUT_TEMP ? -30 : 0;
+            double lo = c.sig == Sig.POWER || c.sig == Sig.OUTPUT ? -100 : c.sig == Sig.OUT_TEMP ? -30 : 0;
             c.range(lo, hi, (hi - lo) / 10);
         }
     }

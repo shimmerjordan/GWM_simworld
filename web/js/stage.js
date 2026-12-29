@@ -8,7 +8,7 @@ function Stage(host, which, opt) {
   opt = opt || {}; const W = which === 'hud' ? 480 : 1920, H = which === 'hud' ? 240 : 720, base = opt.base || '/', D = Live.D, me = {which, W, H, fps: 0, host, D, set: {}, view: 'drive', orbit: 0};
   const el = (t, c) => { const e = document.createElement(t); e.className = c; e.style.position = 'absolute'; e.style.left = e.style.top = '0'; host.appendChild(e); return e; }, cv = (c, w, h) => { const e = el('canvas', c); e.width = w || W; e.height = h || H; return e; };
   host.style.cssText += ';position:relative;width:' + W + 'px;height:' + H + 'px;overflow:hidden'; const underEl = cv('under', 16, 16), glEl = cv('gl', 16, 16), baseEl = cv('base'), slowEl = cv('slow'), fastEl = cv('fast'), underV = Soft.view(underEl, false, true), glV = Soft.view(glEl, true), baseV = Soft.view(baseEl), slowV = Soft.view(slowEl), fastV = Soft.view(fastEl), put = v => { if (v.push) v.push(); };
-  const gb = baseEl.getContext('2d'), gs = slowEl.getContext('2d'), gf = fastEl.getContext('2d'); let car = null, th = null, slowKey = '', slowAt = 0, ok = false, model = '', q = 1, frames = 0, ft = 0, busy = 0, cam = null, propsOk = false; const imgs = {};
+  const gb = baseEl.getContext('2d'), gs = slowEl.getContext('2d'), gf = fastEl.getContext('2d'); let car = null, th = null, slowKey = '', slowAt = 0, unit = '', ok = false, model = '', q = 1, frames = 0, ft = 0, busy = 0, cam = null, propsOk = false; const imgs = {};
   me.canvas = {base: baseEl, slow: slowEl, fast: fastEl, gl: glEl};
   const img = (src, f) => { if (imgs[src]) { if (imgs[src].ok) f(imgs[src]); else imgs[src].wait.push(f); return; } const i = new Image(); i.wait = [f]; imgs[src] = i; i.onload = () => { i.ok = true; i.wait.forEach(g => g(i)); }; i.onerror = () => { if (window.Bridge && Bridge.log) Bridge.log('图片打不开 ' + src); i.wait.forEach(g => g(null)); }; i.src = base + src; };
 
@@ -28,16 +28,17 @@ function Stage(host, which, opt) {
     put(underV);
   }
   /* ---- 换主题、换设置 */
-  /* 刚投上和换主题时先藏起来（透出原厂画面），各层都画好了再亮，不让人看到半成品。图片或车模坏了，等 4 秒也要亮 */
-  let veil = 0; const light = () => { host.style.opacity = veil ? 0 : which === 'hud' && me.set.hudDim || 1; }, full = m => !(th.scene || th.photo) || me.scene ? m || !th.car || !me.box || !car || car.ready : false;
+  /* 刚投上和换主题时先藏起来（透出原厂画面），图片、车模、字体都好了再亮，不让人看到半成品。哪样坏了，等 4 秒也要亮 */
+  let veil = 0; const light = () => { host.style.opacity = veil ? 0 : which === 'hud' && me.set.hudDim || 1; }, full = m => document.fonts && document.fonts.status === 'loading' ? false : !(th.scene || th.photo) || me.scene ? m || !th.car || !me.box || !car || car.ready : false;
   me.use = function (id) {
     if (!opt.now && (!th || id !== me.id)) { veil = performance.now(); host.style.transition = 'none'; light(); }
     const all = which === 'hud' ? HUDS : THEMES; th = me.th = all[id] || all[Object.keys(all)[0]]; me.id = th.id; ok = false; slowKey = ''; cam = null; propsOk = false; gf.clearRect(0, 0, W, H); gs.clearRect(0, 0, W, H);
     const t0 = th; me.scene = null; under(); if (th.scene) img(ART + th.id + '/' + (th.scene.src || 'scene.webp'), i => { if (th === t0) { me.scene = i; under(); } }); if (th.photo) img(me.set.photo ? 'photo?v=' + me.set.photo : ART + 'retro/scene.webp', i => { if (th === t0) { me.scene = i; under(); } });
-    const paint = f => { gb.clearRect(0, 0, W, H); if (f) gb.drawImage(f, 0, 0, W, H); if (th.base) { gb.save(); th.base(gb, D, me); gb.restore(); } put(baseV); ok = true; me.repaint = () => paint(f); }; if (th.frame) img(ART + th.id + '/' + th.frame, i => { if (th === me.th && th.id === me.id) paint(i); }); else paint(null);
+    const paint = f => { gb.clearRect(0, 0, W, H); if (f) gb.drawImage(f, 0, 0, W, H); if (th.base) { gb.save(); th.base(gb, D, me); gb.restore(); } put(baseV); ok = true; unit = D.pw.id; me.repaint = () => paint(f); }; if (th.frame) img(ART + th.id + '/' + th.frame, i => { if (th === me.th && th.id === me.id) paint(i); }); else paint(null);
     carOn(th.car && pick(th.car.box)); if (car && th.car) { Object.assign(car.look, LOOK0, {mats: {}}, th.car.look || {}); if (me.set.paint && !(th.car.look || {}).paint) car.look.paint = me.set.paint; car.props(null); if (th.props) img(ART + th.id + '/' + (th.props.src || 'props.webp'), i => { if (i && th === me.th && car) { car.props(th.props, i); propsOk = true; } }); }
-    if (document.fonts) document.fonts.ready.then(() => { P2.flush(); if (me.repaint) me.repaint(); slowKey = ''; });
   };
+  /* 字体用到了才装。装好以前写的字是系统字体，装好后重画一遍 */
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { P2.flush(); slowKey = ''; if (ok) me.repaint(); });
   const LOOK0 = car => 0; const base0 = {style: 'real', sky: '#8fa6bd', hor: '#d9e2ea', gnd: '#4a4d50', key: '#ffffff', keyDir: [-.45, .75, .35], box: 1.5, exposure: 1, ground: 1, g: [0, 0, 1, 0], c0: '#22262b', c1: '#ffffff', c2: '#33383e', fade: [6, 16, 1, 1], shadow: 1, reflect: 0, line: '#58e0ff', fill: 1, stripe: null, paint: null, outline: 0, glow: 1, beam: '#fff1da', bg: null, other: null}; Object.assign(LOOK0, base0);
   me.config = function (s) { const p = JSON.stringify(me.set), n = JSON.stringify(s); if (p === n) return; me.set = s; if (which === 'hud') { host.style.transformOrigin = '50% 50%'; host.style.transform = 'translate(' + (s.hudX || 0) + 'px,' + (s.hudY || 0) + 'px) scale(' + (s.hudZoom || 1) + ')'; light(); } const id = which === 'hud' ? s.hud : s.theme; if (id && id !== me.id || !th) me.use(id); else if (th) me.use(th.id); };
 
@@ -72,7 +73,7 @@ function Stage(host, which, opt) {
   let holeKey = ''; function hole(m) { let s = ''; if (m) { const k = which === 'hud' ? me.set.hudZoom || 1 : 1, dx = which === 'hud' ? me.set.hudX || 0 : 0, dy = which === 'hud' ? me.set.hudY || 0 : 0; s = JSON.stringify([Math.round((m.x - W / 2) * k + W / 2 + dx), Math.round((m.y - H / 2) * k + H / 2 + dy), Math.round(m.w * k), Math.round(m.h * k), me.set.mapPart || 'mid']); } if (s === holeKey) return; holeKey = s; if (window.Bridge && Bridge.hole) Bridge.hole(s); }
   const fast = g => { g.clearRect(0, 0, W, H); if (th.fast) { g.save(); th.fast(g, D, me); g.restore(); } };
   me.frame = function () {
-    const D = Live.D, t0 = performance.now(); if (!th || !ok) return; const m = me.map(); if (which === 'hud') { const f = me.free(); if (f !== me.freeNow) { me.freeNow = f; me.use(th.id); return; } } if (!!m !== me.mapped) { me.mapped = !!m; glV.style.visibility = m ? 'hidden' : ''; under(); slowKey = ''; holeKey = ''; } hole(m);
+    const D = Live.D, t0 = performance.now(); if (!th || !ok) return; if (unit !== D.pw.id) me.repaint(); const m = me.map(); if (which === 'hud') { const f = me.free(); if (f !== me.freeNow) { me.freeNow = f; me.use(th.id); return; } } if (!!m !== me.mapped) { me.mapped = !!m; glV.style.visibility = m ? 'hidden' : ''; under(); slowKey = ''; holeKey = ''; } hole(m);
     if (car && car.ready && !m && th.car && me.box) { drive3d(D.dt); put(glV); } const k = (th.key || P2.key)(D, me) + '|' + me.view + '|' + !!m; if (k !== slowKey || t0 - slowAt > 1000) { slowKey = k; slowAt = t0; gs.clearRect(0, 0, W, H); if (th.slow) { gs.save(); th.slow(gs, D, me); gs.restore(); } if (which === 'cluster') badge(gs); put(slowV); }
     if (fastV.each) fastV.each(fast); else { fast(gf); put(fastV); }
     if (veil && (full(m) || t0 - veil > 4000)) { veil = 0; host.style.transition = 'opacity .3s'; light(); }

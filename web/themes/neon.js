@@ -8,10 +8,10 @@
     car: {box: [600, 118, 714, 470], look: {sky: '#2a1466', hor: '#ff58c8', gnd: '#0a1430', key: '#7fe9ff', keyDir: [-.6, .6, .5], box: 1.1, exposure: 1.1, g: [1, 0, 1, 0], c0: '#070818', c1: '#4ff2ff', c2: '#33383e', fade: [5, 24, .6, .8], shadow: .8, reflect: .34, other: '#3b3f77', beam: '#bfefff', glow: 1.2},
       cam: {drive: {pitch: .13, dist: 15, at: [0, 1.0, -3], fov: .54, hor: .49}, park: {hor: .48}}},
     props: {gap: 10, far: 90, dense: .7, fog: '#6a2a9a', haze: .7, list: [{u: 0, v: 0, w: 256, h: 256, m: 5.4, x: [6.4, 9], flip: 1}, {u: 256, v: 0, w: 256, h: 256, m: 3.4, x: [7, 11], flip: 1}, {u: 512, v: 0, w: 256, h: 256, m: 3.2, x: [7, 11], flip: 1}, {u: 768, v: 0, w: 256, h: 256, m: 2.4, x: [6.4, 10], flip: 1}]},
-    base(g) {
+    base(g, D) {
       for (const [a, b] of [[262, 640], [668, 1246], [1274, 1652]]) { P2.rr(g, a + 7, 604, b - a - 14, 30, 8); g.fillStyle = 'rgba(5,4,20,.86)'; g.fill(); }
       P2.segs(g, L[0], L[1], 158, 184, A0, A1, 42, 1.6, () => 'rgba(80,120,255,.16)'); P2.segs(g, R[0], R[1], 158, 184, A0, A1, 40, 1.6, () => 'rgba(255,90,210,.14)');
-      P2.nums(g, L[0], L[1], 138, A0, A1, ['60', '30', '0', '30', '60', '90', '120', '150'], 15, i => i < 2 ? GR : TX, O); P2.nums(g, R[0], R[1], 138, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], 15, i => i > 5 ? '#ff9ad8' : TX, O); P2.t(g, 'kW', 383, 503, 17, DM, O); P2.t(g, 'km/h', 1531, 503, 17, DM, O);
+      P2.nums(g, L[0], L[1], 138, A0, A1, D.pw.marks, 15, i => i < 2 ? GR : TX, O); P2.nums(g, R[0], R[1], 138, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], 15, i => i > 5 ? '#ff9ad8' : TX, O); P2.t(g, D.pw.name + ' ' + D.pw.u, 383, 503, 15, DM, O); P2.t(g, 'km/h', 1531, 503, 17, DM, O);
     },
     slow(g, D, S) {
       const m = S.mapped, q = D.gear; P2.t(g, q ? q + (D.gearN || '') : '--', 383, 334, 56, TX, Object.assign({max: 150}, gl(q === 'R' ? RD : CY, 18))); P2.t(g, D.mode || '驾驶模式', 383, 382, 22, CY, {max: 150}); P2.t(g, (D.four || '--') + ' · ' + (D.hyb || '--'), 383, 408, 17, DM, {max: 150});
@@ -22,9 +22,9 @@
       if (D.warn.length) { P2.icon(g, 'warn', 716, 619, 21, RD, {glow: [RD, 10]}); P2.t(g, D.warn.slice(0, 3).join('   '), 957, 621, 21, '#ffc4d2', {max: 450}); } else { P2.t(g, D.clock, 724, 620, 19, TX, O); P2.t(g, '总续航 ' + P2.n(D.range) + ' km', 880, 620, 20, TX); P2.t(g, D.acc.on ? '巡航 ' + P2.n(D.acc.set) : P2.dir(D.heading) + ' ' + P2.n(D.heading) + '°', 1050, 620, 19, D.acc.on ? GR : CY); P2.t(g, D.air, 1182, 620, 18, DM); }
     },
     fast(g, D, S) {
-      const p = D.pwrF, a = D.pwr == null ? pw(0) : pw(p), z = pw(0), v = D.spdF, fade = (c, d) => (i, k) => P2.mix(c, d, k); if (p < 0) P2.segs(g, L[0], L[1], 158, 184, A0, A1, 42, 1.6, (i, k) => { const b = A0 + 270 * k; return b >= a && b <= z ? GR : 0; }); else P2.segs(g, L[0], L[1], 158, 184, A0, A1, 42, 1.6, (i, k) => { const b = A0 + 270 * k; return b >= z && b <= a ? P2.mix(CY, PK, Math.min(1, (k - .28) * 1.6)) : 0; });
+      const p = D.pw.p, a = pw(D.pw.on ? p : 0), z = pw(0), v = D.spdF, fade = (c, d) => (i, k) => P2.mix(c, d, k); if (p < 0) P2.segs(g, L[0], L[1], 158, 184, A0, A1, 42, 1.6, (i, k) => { const b = A0 + 270 * k; return b >= a && b <= z ? GR : 0; }); else P2.segs(g, L[0], L[1], 158, 184, A0, A1, 42, 1.6, (i, k) => { const b = A0 + 270 * k; return b >= z && b <= a ? P2.mix(CY, PK, Math.min(1, (k - .28) * 1.6)) : 0; });
       P2.segs(g, R[0], R[1], 158, 184, A0, A1, 40, 1.6, (i, k) => k * 200 <= v ? D.over ? RD : P2.mix(VI, PK, Math.min(1, k * 2)) : 0); const tip = (c, b, col, id) => P2.needle(g, id, c[0], c[1], b, 190, 60, col, q => { q.shadowColor = col; q.shadowBlur = 16; q.fillStyle = '#fff'; P2.rr(q, -2.4, -188, 4.8, 34, 2.4); q.fill(); q.fill(); }); tip(L, a, p < 0 ? GR : CY, 'neL'); tip(R, spd(v), D.over ? RD : PK, 'neR');
-      P2.big(g, 'neS', D.kmh, 1531, 344, 66, '#ffffff', Object.assign({max: 190}, gl(D.over ? RD : PK, 22))); P2.t(g, D.pwr == null ? '--' : Math.round(p), 383, 438, 18, p < 0 ? GR : TX, O); if (D.blink && D.turnL) P2.sig(g, 688, 158, 44, -1, GR, 18); if (D.blink && D.turnR) P2.sig(g, 1226, 158, 44, 1, GR, 18);
+      P2.big(g, 'neS', D.kmh, 1531, 344, 66, '#ffffff', Object.assign({max: 190}, gl(D.over ? RD : PK, 22))); P2.t(g, D.pw.text, 383, 438, 18, p < 0 ? GR : TX, O); if (D.blink && D.turnL) P2.sig(g, 688, 158, 44, -1, GR, 18); if (D.blink && D.turnR) P2.sig(g, 1226, 158, 44, 1, GR, 18);
       if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 356, r: 205, dx: 258, col: '#d9f8ff', hot: PK, f: F.tech});
     }
   });

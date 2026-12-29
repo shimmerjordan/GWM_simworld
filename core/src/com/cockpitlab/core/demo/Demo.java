@@ -67,6 +67,7 @@ public final class Demo {
         n(Sig.SPEED, v, now);
         x(Sig.GEAR, "D", now);
         n(Sig.POWER, hw ? 38 + 26 * Math.sin(t / 3) : stop ? 1.2 : 55 * Math.cos(t / 7) + 9, now);
+        n(Sig.OUTPUT, hw ? 13 + 9 * Math.sin(t / 3) : stop ? 0 : 24 * Math.cos(t / 7) + 3, now);
         n(Sig.RPM, stop ? 0 : 1350 + v * 14, now);
         n(Sig.SOC, 68 - (t / 90) % 40, now);
         n(Sig.FUEL, 54 - (t / 200) % 30, now);

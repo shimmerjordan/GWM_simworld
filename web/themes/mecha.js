@@ -27,7 +27,7 @@
       if (D.warn.length) { P2.icon(g, 'warn', 742, 619, 20, RD); P2.t(g, D.warn.slice(0, 3).join('   '), 957, 620, 21, '#ffc0b6', {max: 400}); } else { P2.t(g, '总续航', 752, 620, 17, DM); P2.t(g, P2.n(D.range) + ' km', 830, 620, 25, TX, T); P2.t(g, 'ODO', 926, 620, 16, DM, T); P2.t(g, P2.n(D.odo), 992, 620, 23, TX, T); P2.t(g, D.acc.on ? '巡航 ' + P2.n(D.acc.set) : D.clock, 1130, 620, 22, D.acc.on ? GR : TX, T); }
     },
     fast(g, D, S) {
-      const p = D.pwr == null ? 0 : D.pwrF; chan(g, LU, Math.max(0, p) / 150, 20, k => k > .75 ? RD : k > .5 ? AM : CY, OFF); chan(g, LD, Math.max(0, -p) / 60, 20, GR, OFF, true); P2.t(g, D.pwr == null ? '--' : Math.round(p), 378, 348, 36, p < 0 ? GR : TX, T); P2.t(g, 'kW', 378, 376, 15, DM, T);
+      const p = D.pw.on ? D.pw.p : 0; chan(g, LU, Math.max(0, p) / 150, 20, k => k > .75 ? RD : k > .5 ? AM : CY, OFF); chan(g, LD, Math.max(0, -p) / 60, 20, GR, OFF, true); P2.t(g, D.pw.text, 378, 348, 36, p < 0 ? GR : TX, T); P2.t(g, D.pw.u, 378, 376, 15, DM, T);
       P2.big(g, 'mcS', D.kmh, 957, 196, 104, D.over ? '#ff6a55' : '#eafcff', {f: F.tech, max: 230, glow: [D.over ? RD : CY, 22]}); if (!S.mapped) P2.t(g, 'km/h', 1096, 222, 20, CY, T);
       if (D.blink && D.turnL) P2.sig(g, 716, 190, 50, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1198, 190, 50, 1, GR); if (S.mapped) return;
       /* 扫描线和框角 */

@@ -9,9 +9,9 @@
     car: {box: [600, 146, 714, 420], look: {sky: '#8a86ad', hor: '#ffd2a0', gnd: '#8a6444', key: '#ffdcae', keyDir: [.6, .45, .5], box: .7, g: [1, 0, 1, 0], c0: '#6f6257', c1: '#fbf0d8', c2: '#33383e', fade: [8, 38, .5, .96], shadow: .9, other: '#7d8f8a', beam: '#ffe6b8'},
       cam: {drive: {pitch: .125, dist: 15, at: [0, 1.0, -3], fov: .54, hor: .5}, park: {hor: .49}}},
     props: {gap: 9, far: 90, dense: .7, fog: '#ffcf9c', haze: .55, list: [{u: 0, v: 0, w: 256, h: 256, m: 5.6, x: [7, 11], side: -1}, {u: 256, v: 0, w: 256, h: 256, m: 5.6, x: [7, 11], side: 1}, {u: 768, v: 0, w: 256, h: 256, m: 1.2, x: [6.6, 12], flip: 1}]},
-    base(g) {
+    base(g, D) {
       for (const [c, n, k, b] of [[L, 35, 5, 7], [R, 40, 4, 10]]) { P2.arc(g, c[0], c[1], 176, A0, A1, 1.4, BR); P2.ticks(g, c[0], c[1], 167, 176, A0, A1, n, 1.4, BR, k); P2.ticks(g, c[0], c[1], 160, 176, A0, A1, b, 3, BR); } P2.arc(g, L[0], L[1], 179, A0, pw(0), 4, GR); P2.arc(g, R[0], R[1], 179, spd(120), A1, 4, RD); P2.arc(g, L[0], L[1], 179, pw(110), A1, 4, RD);
-      P2.nums(g, L[0], L[1], 142, A0, A1, ['60', '30', '0', '30', '60', '90', '120', '150'], 21, i => i < 2 ? GR : BR, C); P2.nums(g, R[0], R[1], 142, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], 20, i => i > 5 ? RD : BR, C); P2.t(g, '充', 300, 488, 15, GR, S7); P2.t(g, 'kW', 383, 494, 18, BR, C); P2.t(g, 'km/h', 1531, 494, 18, BR, C);
+      P2.nums(g, L[0], L[1], 142, A0, A1, D.pw.marks, 21, i => i < 2 ? GR : BR, C); P2.nums(g, R[0], R[1], 142, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], 20, i => i > 5 ? RD : BR, C); P2.t(g, D.pw.back, 300, 488, 15, GR, S7); P2.t(g, D.pw.name + ' ' + D.pw.u, 383, 496, 15, BR, S7); P2.t(g, 'km/h', 1531, 494, 18, BR, C);
     },
     slow(g, D, S) {
       const m = S.mapped, q = D.gear; P2.t(g, q ? q + (D.gearN || '') : '--', 383, 328, 60, CR, {f: F.rom, max: 150}); P2.t(g, D.mode || '驾驶模式', 383, 378, 20, CR, {f: F.song, max: 140}); P2.t(g, (D.four || '--') + ' · ' + (D.hyb || '--'), 383, 404, 16, DM, {f: F.song, max: 150}); if (D.limit) P2.limit(g, D.limit, 1531, 277, 18);
@@ -23,7 +23,7 @@
       if (D.warn.length) { P2.icon(g, 'warn', 710, 618, 21, '#ff8a5a'); P2.t(g, D.warn.slice(0, 3).join('  '), 957, 620, 20, '#ffd2b0', {f: F.song, max: 470}); } else { P2.t(g, D.clock, 724, 620, 21, CR, C); P2.t(g, '总续航 ' + P2.n(D.range) + ' km', 880, 620, 19, CR, S7); P2.t(g, D.acc.on ? '巡航 ' + P2.n(D.acc.set) : '本次 ' + P2.n(D.trip, 1) + ' km', 1050, 620, 18, DM, S7); P2.t(g, D.air, 1184, 620, 18, CR, S7); }
     },
     fast(g, D, S) {
-      const p = D.pwrF, a = D.pwr == null ? pw(0) : pw(p); needle(g, 'reN', L, a); needle(g, 'reN', R, spd(D.spdF)); P2.big(g, 'reS', D.kmh, 1531, 338, 70, D.over ? '#ff7a5a' : '#fff4d8', {f: F.rom, max: 160}); P2.t(g, D.pwr == null ? '--' : Math.round(p), 383, 434, 20, p < 0 ? '#b6d47e' : CR, C);
+      const p = D.pw.p, a = pw(D.pw.on ? p : 0); needle(g, 'reN', L, a); needle(g, 'reN', R, spd(D.spdF)); P2.big(g, 'reS', D.kmh, 1531, 338, 70, D.over ? '#ff7a5a' : '#fff4d8', {f: F.rom, max: 160}); P2.t(g, D.pw.text, 383, 434, 20, p < 0 ? '#b6d47e' : CR, C);
       if (D.blink && D.turnL) P2.sig(g, 662, 178, 40, -1, '#7fd05a', 8); if (D.blink && D.turnR) P2.sig(g, 1252, 178, 40, 1, '#7fd05a', 8); if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 350, r: 200, dx: 256, col: '#fff4d8', hot: '#ffb347', f: F.song, size: 26});
     }
   });
