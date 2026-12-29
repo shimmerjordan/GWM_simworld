@@ -77,26 +77,61 @@ public final class Qnx implements Closeable {
     private int n;
     private String nice = "";
     private volatile boolean closed;
+    private final Slot slot;
 
-    private Qnx(Socket s) throws IOException {
+    private Qnx(Socket s, Slot slot) throws IOException {
         this.s = s;
+        this.slot = slot;
         in = s.getInputStream();
         out = s.getOutputStream();
+    }
+
+    /** 那边一共只有八个名额，我们最多占一个：上一个放掉了，下一个才登 */
+    private static final class Slot {
+        /** 断开以后，那边过一小会儿才真的放出名额 */
+        static final long FREE = 300, WAIT = 8000;
+        int used;
+        long freed = System.nanoTime() - FREE * 1000000;
+
+        synchronized void take(Keep keep) throws IOException {
+            long from = System.nanoTime();
+            // 等太久就不等了：宁可多占一个，也不能从此连不上
+            while (used > 0 && System.nanoTime() - from < WAIT * 1000000 || System.nanoTime() - freed < FREE * 1000000) {
+                if (!keep.on()) throw new IOException("已停止");
+                try { wait(20); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException("已停止"); }
+            }
+            used++;
+        }
+
+        synchronized void free() { used--; freed = System.nanoTime(); notifyAll(); }
+    }
+
+    private static final java.util.Map<String, Slot> SLOTS = new java.util.HashMap<String, Slot>();
+
+    private static Slot slot(String at) {
+        synchronized (SLOTS) {
+            Slot s = SLOTS.get(at);
+            if (s == null) SLOTS.put(at, s = new Slot());
+            return s;
+        }
     }
 
     /** 连上并登录。车机刚醒时头一两次常常连不上，所以试三次 */
     public static Qnx open(String host, int port, Keep keep) throws IOException {
         IOException last = null;
+        Slot slot = slot(host + ":" + port);
         for (int i = 0; i < 3 && keep.on(); i++) {
+            slot.take(keep);
             Socket s = new Socket();
             try {
                 s.setTcpNoDelay(true);
                 s.connect(new InetSocketAddress(host, port), 3000);
-                Qnx q = new Qnx(s);
+                Qnx q = new Qnx(s, slot);
                 q.login(keep);
                 return q;
             } catch (IOException e) {
                 close(s);
+                slot.free();
                 last = e;
                 if (e instanceof Refused) throw e;
             }
@@ -338,8 +373,7 @@ public final class Qnx implements Closeable {
 
     /** 退出登录，把名额还回去 */
     @Override public void close() {
-        if (closed) return;
-        closed = true;
+        synchronized (this) { if (closed) return; closed = true; }
         try {
             s.setSoTimeout(300);
             out.write(3);
@@ -349,6 +383,7 @@ public final class Qnx implements Closeable {
             while (System.nanoTime() < to && in.read(net) >= 0) { /* 等对面先关，免得名额挂在半关闭状态 */ }
         } catch (IOException e) { /* 本来就要断 */ }
         close(s);
+        slot.free();
     }
 
     // ------------------------------------------------------------ 编码

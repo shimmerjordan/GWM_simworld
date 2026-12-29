@@ -25,6 +25,7 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.webkit.WebView;
 import android.widget.EditText;
 
 import com.cockpitlab.core.Cockpit;
@@ -32,6 +33,7 @@ import com.cockpitlab.core.Platform;
 import com.cockpitlab.core.cap.Capture;
 import com.cockpitlab.core.cap.Tape;
 import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.theme.Theme;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -48,7 +50,11 @@ final class AndroidPlatform implements Platform {
     private final App app;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final DisplayManager dm;
-    private final Map<String, OutWindow> windows = new HashMap<String, OutWindow>();
+    private final Map<String, Shown> windows = new HashMap<String, Shown>();
+    private final Map<String, Shown> closing = new HashMap<String, Shown>();
+    /** 网页画面，手机要截图时在别的线程上找它 */
+    private final Map<String, WebOut> pages = new java.util.concurrent.ConcurrentHashMap<String, WebOut>();
+    MapCast cast;
     private final String boot;
     private final String version;
     private final String installed;
@@ -57,7 +63,7 @@ final class AndroidPlatform implements Platform {
     private CarLink link;
     private boolean asked;
     /** 正在显示的中控界面，用来弹输入框 */
-    Activity activity;
+    volatile Activity activity;
 
     private final DisplayManager.DisplayListener listener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { note("接入", id); }
@@ -66,6 +72,8 @@ final class AndroidPlatform implements Platform {
 
         private void note(String what, int id) {
             screens = null;
+            Display d = dm.getDisplay(id);
+            if (d != null && d.getName().startsWith(MapCast.NAME)) return;
             if (cockpit != null) cockpit.box.info("显示屏", "屏 " + id + " " + what);
         }
     };
@@ -88,9 +96,20 @@ final class AndroidPlatform implements Platform {
         installed = Long.toString(at, 36);
     }
 
-    void attach(Cockpit c) { cockpit = c; }
+    void attach(Cockpit c) { cockpit = c; cast = new MapCast(app, c); }
+
+    /** 画法：空的是自动，soft 是网页的兼容画法，old 是不用网页的旧版。对下一次投屏生效 */
+    void draw(String v) {
+        cockpit.prefs.set("draw", v);
+        cockpit.box.step("投屏", "画法换成" + (v.equals("old") ? "旧版" : v.equals("soft") ? "兼容" : "自动"));
+    }
+
+    String draw() { return cockpit.prefs.str("draw", ""); }
+
+    private boolean web() { return !draw().equals("old") && WebView.getCurrentWebViewPackage() != null; }
 
     void release() {
+        cast.stop();
         dm.unregisterDisplayListener(listener);
         if (link != null) link.stop();
         link = null;
@@ -126,6 +145,7 @@ final class AndroidPlatform implements Platform {
         if (s != null) return s;
         s = new ArrayList<Screen>();
         for (Display d : dm.getDisplays()) {
+            if (d.getName().startsWith(MapCast.NAME)) continue;
             Point p = new Point();
             d.getRealSize(p);
             DisplayMetrics m = new DisplayMetrics();
@@ -145,22 +165,85 @@ final class AndroidPlatform implements Platform {
     @Override public void open(final String out, Screen s, boolean overlay) {
         Display d = dm.getDisplay(s.id);
         if (d == null) throw new IllegalStateException("显示屏 " + s.id + " 已经不在了");
+        Shown old = windows.remove(out);
+        if (old != null) old.closeImmediate();
+        Shown pend = closing.remove(out);
+        if (pend != null) pend.closeImmediate();
         final long at = up();
-        windows.put(out, new OutWindow(app, d, out, cockpit, overlay, new OutWindow.Gone() {
+        Shown.Gone gone = new Shown.Gone() {
             @Override public void gone() {
-                cockpit.stopOut(out, "系统关掉了窗口");
-                cockpit.ui.toast(up() - at < 2000 ? "窗口刚打开就被系统关掉，换“悬浮窗方式”再试" : "系统关掉了窗口");
+                Shown w = windows.get(out);
+                String why = w == null ? null : w.trouble();
+                cockpit.stopOut(out, why != null ? why : "系统关掉了窗口");
+                cockpit.ui.toast(why != null ? why : up() - at < 2000 ? "窗口刚打开就被系统关掉，换“悬浮窗方式”再试" : "系统关掉了窗口");
             }
-        }));
+        };
+        if (!web()) { windows.put(out, new OutWindow(app, d, out, cockpit, overlay, gone)); return; }
+        WebOut w = new WebOut(app, cockpit, cast, d, out, overlay, draw().equals("soft"), gone), last = pages.put(out, w);
+        windows.put(out, w);
+        // 同一块屏用的是同一个进程名，上一个走干净了才能开新的
+        if (last != null && !last.ended()) last.then(w::start); else w.start();
     }
 
     @Override public void close(String out) {
-        OutWindow w = windows.remove(out);
-        if (w != null) w.close();
+        Shown w = windows.remove(out);
+        if (w != null) {
+            Shown prev = closing.put(out, w);
+            if (prev != null && prev != w) prev.closeImmediate();
+            w.close();
+        }
+    }
+
+    @Override public byte[] grab(String screen, int width) {
+        if (screen.equals(Theme.CENTER)) {
+            MainActivity a = page();
+            return a == null ? null : Shots.of(a.getWindow(), width);
+        }
+        WebOut w = pages.get(screen);
+        return w == null || w.ended() ? null : w.shot();
+    }
+
+    @Override public byte[] asset(String path) {
+        try (java.io.InputStream in = app.getAssets().open(path)) {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+            return o.toByteArray();
+        } catch (java.io.IOException e) { return null; }
+    }
+
+    /** 正显示着网页中控页的界面 */
+    private MainActivity page() {
+        Activity a = activity;
+        return a instanceof MainActivity && ((MainActivity) a).onPage() ? (MainActivity) a : null;
+    }
+
+    @Override public boolean tap(float fx, float fy) {
+        MainActivity a = page();
+        if (a != null) a.tap(fx, fy);
+        return a != null;
+    }
+
+    @Override public boolean tools(boolean on) {
+        Activity a = activity;
+        if (!(a instanceof MainActivity)) return false;
+        ((MainActivity) a).tools(on);
+        return true;
+    }
+
+    @Override public void clearDisplay(Screen s, boolean overlay) {
+        Display d = dm.getDisplay(s.id);
+        if (d == null) return;
+        try { OutWindow.clearOnce(app, d, "clear-" + s.id, overlay); }
+        catch (RuntimeException e) {
+            if (overlay) {
+                try { OutWindow.clearOnce(app, d, "clear-" + s.id, false); } catch (RuntimeException ignore) { }
+            }
+        }
     }
 
     @Override public String trouble(String out) {
-        OutWindow w = windows.get(out);
+        Shown w = windows.get(out);
         return w == null ? null : w.trouble();
     }
 
@@ -207,8 +290,10 @@ final class AndroidPlatform implements Platform {
         m.put("permissions", pm);
         if (link != null) m.put("carProperties", link.report());
         List<Object> ws = new ArrayList<Object>();
-        for (OutWindow w : windows.values()) ws.add(w.stats());
+        for (Shown w : windows.values()) ws.add(w.stats());
         m.put("windows", ws);
+        PackageInfo wv = WebView.getCurrentWebViewPackage();
+        m.put("webview", wv == null ? "没有" : wv.packageName + " " + wv.versionName);
         return m;
     }
 

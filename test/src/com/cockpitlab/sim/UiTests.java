@@ -103,6 +103,15 @@ final class UiTests {
                 yes(s.platform().windows().isEmpty(), "窗口没关");
                 tap(s, "投到仪表");
                 eq(Guard.ON, state(s, "cluster"));
+                // 默认仅前台投屏：应用退到后台时自动收回窗口，确保退出后原厂仪表恢复
+                yes(s.app().foregroundOnly(), "默认应为仅前台投屏");
+                yes(s.app().env("hud").transparent && !s.app().env("cluster").transparent, "HUD 默认应为透明底，仪表默认不透明");
+                s.app().onUi(() -> { s.app().onBackground(); return null; });
+                eq(Guard.OFF, state(s, "cluster"));
+                yes(s.platform().windows().isEmpty(), "退到后台后窗口没收回");
+                // 未投屏时点“恢复原厂”也能主动清屏（清除可能残留的显存残影）
+                tap(s, "恢复原厂");
+                eq(2, s.machine.lastCleared);
                 s.quit();
             });
             g.test("没人确认时窗口真的会关", () -> {

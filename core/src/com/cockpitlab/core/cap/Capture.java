@@ -180,6 +180,8 @@ public final class Capture {
         startUp = c.pf.up();
         stepUp = startUp;
         dir = new File(work, stamp(startWall));
+        // 采集开始前先让 QNX 实时数据流让出连接名额，避免触发 8 名额上限
+        c.qnxFeed.pause(true);
         worker = new Thread(new Runnable() {
             @Override public void run() {
                 try { work(); }
@@ -244,6 +246,7 @@ public final class Capture {
         phase = IDLE;
         nowApp = nowQnx = adb = qnx = "";
         if (!said.isEmpty()) c.box.step("采集", said);
+        c.qnxFeed.pause(false);
         notifyAll();
     }
 

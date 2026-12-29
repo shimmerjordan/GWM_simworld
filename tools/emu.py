@@ -125,7 +125,8 @@ def ask(line, timeout=10):
 
 def wanted(profile):
     p = json.loads((ROOT / f'profiles/{profile}.json').read_text(encoding='utf-8'))
-    return p['name'], [x for x in p['screens'] if x['role'] != 'center']
+    # 压在原厂仪表下面的那块也要造，编号才和真车一样，叫 under
+    return p['name'], [dict(x, role='under') if x.get('under') else x for x in p['screens'] if x['role'] != 'center']
 
 
 def tell(profile, got):

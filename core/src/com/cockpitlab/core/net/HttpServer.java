@@ -98,6 +98,14 @@ public final class HttpServer {
 
         public OutputStream raw() { return out; }
 
+        /** 一直开着、有东西就往外写的回复。写完这个连接就不再用了 */
+        public OutputStream stream(String type) throws IOException {
+            sent = close = true;
+            out.write(("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes("ISO-8859-1"));
+            out.flush();
+            return out;
+        }
+
         private static String reason(int c) {
             switch (c) {
                 case 200: return "OK";
@@ -150,17 +158,27 @@ public final class HttpServer {
     /** 正等着对方发下一个请求的连接，等得最久的排在最前面 */
     private final Set<Socket> idle = Collections.synchronizedSet(new LinkedHashSet<Socket>());
 
-    public HttpServer(Handler handler) { this.handler = handler; }
+    /** 只让本机连。仿真器给浏览器用的那一个就是 */
+    private final boolean only;
+    private final int most;
+
+    public HttpServer(Handler handler) { this(handler, false, 16); }
+
+    public HttpServer(Handler handler, boolean only, int most) {
+        this.handler = handler;
+        this.only = only;
+        this.most = most;
+    }
 
     /** port 为 0 时由系统分配，返回真正监听的端口 */
     public synchronized int start(int port) throws IOException {
         if (server != null) return server.getLocalPort();
         final ServerSocket s = new ServerSocket();
         s.setReuseAddress(true);
-        s.bind(new InetSocketAddress(port), 16);
+        s.bind(only ? new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port) : new InetSocketAddress(port), 64);
         server = s;
         // 不排队：手机会留着用过的连接，排在它们后面的“收回”会迟到十几秒
-        pool = new ThreadPoolExecutor(0, 16, 20, TimeUnit.SECONDS, new SynchronousQueue<Runnable>());
+        pool = new ThreadPoolExecutor(0, most, 20, TimeUnit.SECONDS, new SynchronousQueue<Runnable>());
         Thread t = new Thread(new Runnable() {
             @Override public void run() { accept(s); }
         }, "debug-accept");

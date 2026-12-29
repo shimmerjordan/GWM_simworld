@@ -79,7 +79,14 @@ public final class DebugApi implements HttpServer.Handler {
             final String mode = Json.str(m, "mode", "");
             final List<String> list = l;
             c.box.info("遥控", who + "：开始" + Capture.title(mode));
-            bad = c.onUi(new Callable<String>() { @Override public String call() { return c.cap.start(mode, list); } });
+            bad = c.onUi(new Callable<String>() {
+                @Override public String call() {
+                    String s = c.cap.start(mode, list);
+                    // 车上的人也要看得见采到哪一步了
+                    if (s == null) { c.ui.go("capture"); c.pf.tools(true); }
+                    return s;
+                }
+            });
         } else if (what.equals("note")) bad = c.cap.note(Json.str(m, "text", ""));
         else if (what.equals("forgive")) { c.cap.forgive(); bad = null; }
         else if (what.equals("delete")) {
@@ -188,7 +195,10 @@ public final class DebugApi implements HttpServer.Handler {
         return String.format("%.1f MB", n / 1048576.0);
     }
 
-    private void act(final Map<String, Object> m, Res r, final String who) throws Exception {
+    private void act(final Map<String, Object> m, Res r, final String who) throws Exception { r.json(act(m, who)); }
+
+    /** 做一件事。手机和车上的网页画面都从这里走 */
+    Object act(final Map<String, Object> m, final String who) throws Exception {
         final String act = Json.str(m, "act", ""), out = Json.str(m, "out", "");
         Object v = c.onUi(new Callable<Object>() {
             @Override public Object call() throws Exception {
@@ -196,13 +206,13 @@ public final class DebugApi implements HttpServer.Handler {
                 catch (Guard.Refused e) { throw new Halt(409, e.getMessage(), Json.map("why", e.code)); }
             }
         });
-        r.json(v == null ? Json.map("ok", true) : v);
+        return v == null ? Json.map("ok", true) : v;
     }
 
     /** 日志里给人看的名字 */
     private static String actName(String act) {
-        String[] a = {"pick", "选屏", "project", "投屏", "confirm", "画面正常，保留", "stop", "停止", "unlock", "解除锁定", "demo", "切换数据", "scene", "换场景",
-                "theme", "换主题", "install", "安装"};
+        String[] a = {"pick", "选屏", "project", "投屏", "confirm", "画面正常，保留", "stop", "停止", "restore", "恢复原厂", "unlock", "解除锁定", "demo", "切换数据", "scene", "换场景",
+                "theme", "换主题", "qnxlink", "QNX 实车数据", "web", "改画面设置", "fgonly", "仅前台投屏", "install", "安装"};
         for (int i = 0; i < a.length; i += 2) if (a[i].equals(act)) return a[i + 1];
         return act;
     }
@@ -213,6 +223,7 @@ public final class DebugApi implements HttpServer.Handler {
         else if (act.equals("project")) c.project(out, (int) Json.num(m, "display", -1), Json.bool(m, "parked", false));
         else if (act.equals("confirm")) c.confirm(out);
         else if (act.equals("stop")) c.stopOut(out, who + " 在手机上停止");
+        else if (act.equals("restore")) c.restoreScreen(out);
         else if (act.equals("unlock")) c.unlock(out);
         else if (act.equals("demo")) c.demo(Json.bool(m, "on", false));
         else if (act.equals("scene")) { if (!c.demo.scene(Json.str(m, "id", ""), c.pf.up())) throw new Halt(400, "没有这个场景"); }
@@ -222,7 +233,15 @@ public final class DebugApi implements HttpServer.Handler {
             if (!c.sig.isDemo()) throw new Halt(409, "先切到演示数据");
             c.demo.manual(s, m.get("v"), c.pf.up());
         } else if (act.equals("theme")) { if (!c.useTheme(Json.str(m, "id", ""))) throw new Halt(404, "没有这套主题"); }
-        else if (act.equals("tap")) c.ui.remoteTap((float) Json.num(m, "x", 0), (float) Json.num(m, "y", 0));
+        else if (act.equals("qnxlink")) c.qnxLink(Json.bool(m, "on", false));
+        else if (act.equals("fgonly")) c.foregroundOnly(Json.bool(m, "on", true));
+        else if (act.equals("web")) return c.web(Json.obj(m.get("set")));
+        else if (act.equals("tap")) {
+            float x = (float) Json.num(m, "x", 0), y = (float) Json.num(m, "y", 0);
+            if (!c.pf.tap(x, y)) c.ui.remoteTap(x, y);
+        } else if (act.equals("tools")) {
+            if (!c.pf.tools(Json.bool(m, "on", true))) throw new Halt(409, "座舱工坊没有在车机上打开");
+        }
         else if (act.equals("install")) {
             File f = c.files.resolve(Json.str(m, "root", "inbox"), Json.str(m, "path", ""), false);
             if (!f.isFile() || !f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) throw new Halt(404, "没有这个安装包");

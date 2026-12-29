@@ -30,6 +30,12 @@ KEYS = ROOT / 'keys'
 EXE = '.exe' if os.name == 'nt' else ''
 # 坦克400 上，非白名单应用连车厂的车辆服务会触发整机重启，所以成品里一个字都不许出现
 FORBIDDEN = [b'com.gwm.android.adapter', b'gwm_adapter', b'IGwmAdapterService']
+# 只在电脑上用的网页，不进安装包
+PC_PAGES = {'sim.html', 'garage.html', 'js/sim.js', 'js/factory.js', 'js/garage.js', 'js/glb.js'}
+# 车机自带的浏览器内核是 66 版，这些新写法它不认识，页面会整个打不开或者排乱
+TOO_NEW = [r'\?\.(?!\d)', r'\?\?', r'\.flat(Map)?\(', r'(?<!M4)\.at\(', r'\b(replaceAll|matchAll|fromEntries|roundRect|getTransform|allSettled|replaceChildren|structuredClone)\(',
+           r'\b(createConicGradient|OffscreenCanvas|queueMicrotask|globalThis)\b', r'\|\|=|&&=', r'\d_\d{3}\b', r'\b(conic-gradient|backdrop-filter|accent-color|color-mix|dvh)\b',
+           r'\baspect-ratio\s*:', r'[{;\s]inset\s*:', r'[:\s(](min|max|clamp)\([^)]*(px|vw|vh|%)', r':(is|where|focus-visible)\b']
 
 
 def java(tool):
@@ -80,10 +86,36 @@ def keystore():
     return ks, pw
 
 
+def signers(w, module):
+    """签名用的参数。keys/old 里放着车机应用以前用过的另一把签名：两把一起签，装着旧签名那一版的车机也能直接升级，安卓 9 起认"""
+    ks, pw = keystore()
+    now, old = ['--ks', ks, '--ks-pass', f'file:{pw}'], KEYS / 'old/cockpitlab.jks'
+    if module != 'car' or not old.is_file():
+        return now
+    was = ['--ks', old, '--ks-pass', f'file:{old.parent / "password.txt"}']
+    run([java('java'), '-jar', BT / 'lib/apksigner.jar', 'rotate', '--out', w / 'lineage', '--old-signer', *was, '--new-signer', *now])
+    return [*was, '--next-signer', *now, '--lineage', w / 'lineage', '--rotation-min-sdk-version', '28', '--v3-signing-enabled', 'true']
+
+
 def inside(f):
     """安装包里每个文件的内容，签名不算。两台电脑打出来的包，比这个就知道一不一样"""
     with zipfile.ZipFile(f) as z:
         return {i.filename: (i.CRC, i.file_size) for i in z.infolist() if not i.filename.startswith('META-INF/')}
+
+
+def pages():
+    """车机上要用的网页文件，顺便查一遍有没有它不认识的写法"""
+    web = ROOT / 'web'
+    out = [p for p in sorted(web.rglob('*')) if p.is_file() and p.relative_to(web).as_posix() not in PC_PAGES]
+    for p in out:
+        if p.suffix not in ('.js', '.html', '.css'):
+            continue
+        text = p.read_text(encoding='utf-8')
+        for r in TOO_NEW:
+            m = re.search(r, text)
+            if m:
+                raise RuntimeError(f'{p.relative_to(ROOT).as_posix()} 里有车机不认识的写法：…{text[max(0, m.start() - 40):m.end() + 20]}…')
+    return out
 
 
 def apk(name, module, api, min_api, title, debug=False):
@@ -115,12 +147,16 @@ def apk(name, module, api, min_api, title, debug=False):
             z.write(d, d.name)
         for f in sorted((ROOT / 'assets/fonts').iterdir()):
             z.write(f, f'assets/fonts/{f.name}')
+        for f in sorted((ROOT / 'web/art/thumb').iterdir()) if module == 'phone' else []:
+            z.write(f, f'assets/thumb/{f.name}', zipfile.ZIP_STORED)
+        for f in pages() if module == 'car' else []:
+            # 已经压过的不再压，读起来快
+            z.write(f, f'assets/{f.relative_to(ROOT).as_posix()}', zipfile.ZIP_STORED if f.suffix in ('.webp', '.woff2') else None)
     run([BT / f'zipalign{EXE}', '-f', '-p', '4', w / 'base.apk', w / 'aligned.apk'])
-    ks, pw = keystore()
     ver = re.search(r'versionName="([^"]+)"', (ROOT / module / 'AndroidManifest.xml').read_text(encoding='utf-8')).group(1)
     DIST.mkdir(exist_ok=True)
     out = DIST / f'{title}-{ver}.apk'
-    run([java('java'), '-jar', BT / 'lib/apksigner.jar', 'sign', '--ks', ks, '--ks-pass', f'file:{pw}', '--v1-signing-enabled', 'true',
+    run([java('java'), '-jar', BT / 'lib/apksigner.jar', 'sign', *signers(w, module), '--v1-signing-enabled', 'true',
          '--v2-signing-enabled', 'true', '--min-sdk-version', min_api, '--out', out, w / 'aligned.apk'])
     run([java('java'), '-jar', BT / 'lib/apksigner.jar', 'verify', '--min-sdk-version', min_api, out])
     for x in DIST.glob('*.idsig'):
@@ -153,10 +189,16 @@ def sim():
         for base in (core, app):
             for p in base.rglob('*.class'):
                 z.write(p, p.relative_to(base).as_posix())
+        # 只拿到这一个文件也能跑
+        for d in ('web', 'profiles', 'assets'):
+            for p in sorted((ROOT / d).rglob('*')):
+                if p.is_file():
+                    z.write(p, p.relative_to(ROOT).as_posix())
     return f'{out.relative_to(ROOT)}  {out.stat().st_size / 1024:.0f} KB  {time.time() - t:.1f} 秒'
 
 
 def test(only):
+    pages()
     # 每组条件用自己的目录，几组可以同时跑
     w = fresh(OUT / ('test' + (f'-{zlib.crc32(" ".join(only).encode()):08x}' if only else '')))
     core = javac(fresh(w / 'core'), sources('core/src'), ['--release', '8'])

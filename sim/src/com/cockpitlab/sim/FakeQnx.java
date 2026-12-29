@@ -1,6 +1,7 @@
 package com.cockpitlab.sim;
 
 import java.io.Closeable;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -10,8 +11,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -40,7 +41,9 @@ public final class FakeQnx implements Closeable {
     private final Map<String, String> files = new TreeMap<>();
     private final Map<String, Double> car = new ConcurrentHashMap<>();
     private final List<BlockingQueue<String>> tails = new CopyOnWriteArrayList<>();
-    private final List<String> ring = Collections.synchronizedList(new ArrayList<>());
+    /** 每个程序的日志各存各的，和真车一样：话多的程序冲不掉话少的 */
+    private final Map<String, ArrayDeque<Row>> rings = new HashMap<>();
+    private long rows;
     private final AtomicInteger logins = new AtomicInteger();
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
@@ -100,19 +103,68 @@ public final class FakeQnx implements Closeable {
 
     // ------------------------------------------------------------ 日志
 
+    private record Row(long n, String text) { }
+
+    private static final ThreadLocal<SimpleDateFormat> STAMP = ThreadLocal.withInitial(() -> new SimpleDateFormat("MMM dd HH:mm:ss.SSS", Locale.US));
+
+    /** 程序名、缓冲区名各占一栏，右对齐 */
     private static String row(String proc, String buf, String text) {
-        return String.format("%s%31s%21s%7d  %s", new SimpleDateFormat("MMM dd HH:mm:ss.SSS", Locale.US).format(new Date()), proc, buf, 0, text);
+        StringBuilder b = new StringBuilder(STAMP.get().format(new Date()));
+        for (int i = proc.length(); i < 31; i++) b.append(' ');
+        b.append(proc);
+        for (int i = buf.length(); i < 21; i++) b.append(' ');
+        return b.append(buf).append("      0  ").append(text).toString();
     }
 
-    private void log(String proc, String buf, String text) {
-        String l = row(proc, buf, text);
-        synchronized (ring) { ring.add(l); if (ring.size() > 4000) ring.remove(0); }
+    /** 写一行日志 */
+    void log(String proc, String buf, String text) { push(proc, row(proc, buf, text)); }
+
+    private void push(String proc, String l) {
+        synchronized (rings) {
+            ArrayDeque<Row> q = rings.computeIfAbsent(proc, k -> new ArrayDeque<>());
+            q.add(new Row(rows++, l));
+            if (q.size() > 1500) q.poll();
+        }
         for (BlockingQueue<String> q : tails) q.offer(l);
     }
+
+    /** 放一行录下来的实车日志：时刻换成现在。live 为 false 时只进缓冲，不实时往外送 */
+    void replay(String l, boolean live) {
+        if (l.length() < 20) return;
+        String t = STAMP.get().format(new Date()) + l.substring(19), proc = t.substring(19).trim();
+        int k = proc.indexOf(' ');
+        if (k < 0) return;
+        proc = proc.substring(0, k);
+        if (live) { push(proc, t); return; }
+        synchronized (rings) {
+            ArrayDeque<Row> q = rings.computeIfAbsent(proc, x -> new ArrayDeque<>());
+            q.add(new Row(rows++, l));
+            if (q.size() > 1500) q.poll();
+        }
+    }
+
+    /** 清空日志缓冲，像车机刚醒来 */
+    void wipe() { synchronized (rings) { rings.clear(); } }
+
+    private List<String> history() {
+        List<Row> a = new ArrayList<>();
+        synchronized (rings) { for (ArrayDeque<Row> q : rings.values()) a.addAll(q); }
+        a.sort(java.util.Comparator.comparingLong(Row::n));
+        List<String> o = new ArrayList<>(a.size());
+        for (Row r : a) o.add(r.text);
+        return o;
+    }
+
+    /** 卡住不往外送，日志在里面越积越多 */
+    volatile boolean stall;
+
+    /** 自己不再定时写东西，全由虚拟车来写 */
+    volatile boolean driven;
 
     private void ticks() {
         for (int i = 0; !closed; i++) {
             try { Thread.sleep(100); } catch (InterruptedException e) { return; }
+            if (driven) continue;
             if (spam) for (int k = 0; k < 3; k++) log("avasSvr.1753217", "slog", "[onBroadcast][507]onBroadcast msg_code:" + new int[]{38084352, 36779904, 10555376}[k] + ".");
             if (i % 50 == 0) log("GAUGE.614475", "GAUGE", "ProcessNewEnergy energyPre.PowerPointer 100 energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent "
                     + Math.round(get("soc")) + " energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254");
@@ -223,8 +275,10 @@ public final class FakeQnx implements Closeable {
 
         void say(String t) throws IOException {
             byte[] b = t.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8);
-            // 真的 telnet 会把 0xFF 写成两个
-            synchronized (out) { for (byte x : b) { if (x == (byte) 255) out.write(255); out.write(x); } out.flush(); }
+            // 真的 telnet 会把 0xFF 写成两个。整段一起写：一个字节一个字节写，一秒八百行跟不上
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(b.length + 16);
+            for (byte x : b) { if (x == (byte) 255) o.write(255); o.write(x); }
+            synchronized (out) { out.write(o.toByteArray()); out.flush(); }
         }
 
         void run() throws IOException, InterruptedException {
@@ -311,7 +365,14 @@ public final class FakeQnx implements Closeable {
                 BlockingQueue<String> q = new LinkedBlockingQueue<>();
                 tails.add(q);
                 try {
-                    while (!intr && !gone) { String l = q.poll(50, TimeUnit.MILLISECONDS); if (l != null) say(l + "\n"); }
+                    while (!intr && !gone) {
+                        String l = q.poll(50, TimeUnit.MILLISECONDS);
+                        if (l == null) continue;
+                        StringBuilder b = new StringBuilder(l).append('\n');
+                        for (int i = 0; i < 200 && (l = q.poll()) != null; i++) b.append(l).append('\n');
+                        while (stall && !intr && !gone) Thread.sleep(20);
+                        say(b.toString());
+                    }
                 } finally { tails.remove(q); }
                 return 0;
             }
@@ -319,7 +380,7 @@ public final class FakeQnx implements Closeable {
             int rc = 0;
             if (c.equals("uname -a")) o.add("QNX sim 7.0.0 2026/01/01-00:00:00EST SA8155P_v3.0 aarch64le");
             else if (c.equals("date")) o.add(new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy", Locale.US).format(new Date()));
-            else if (c.equals("slog2info")) synchronized (ring) { o.addAll(ring); }
+            else if (c.equals("slog2info")) o.addAll(history());
             else if (c.equals("slog2info -l")) { o.add("HMI.467015"); o.add("slog"); }
             else if (c.equals("pidin ar")) { o.add("     pid Arguments"); o.addAll(List.of(PROCS)); }
             else if (c.startsWith("pidin") || c.startsWith("mount") || c.startsWith("df") || c.startsWith("ifconfig") || c.startsWith("netstat")) o.add("SIM_ONLY " + c);
@@ -348,12 +409,16 @@ public final class FakeQnx implements Closeable {
         }
     }
 
-    /** 单独跑一个，给车机模拟器和 GitHub 上的测试用：java -cp 仿真器.jar com.cockpitlab.sim.FakeQnx 端口 */
+    /** 单独跑一个，给安卓模拟器和 GitHub 上的测试用：java -cp 仿真器.jar com.cockpitlab.sim.FakeQnx 端口 [采集包里的 timeline.txt [从第几秒]] */
     public static void main(String[] a) throws Exception {
         FakeQnx q = new FakeQnx(a.length > 0 ? Integer.parseInt(a[0]) : 18323, true);
         q.screens(List.of(new com.cockpitlab.core.Platform.Screen(0, "cluster", 1920, 720, 160, false, true), new com.cockpitlab.core.Platform.Screen(1, "hud", 480, 240, 160, false, true)));
         q.put("soc", 71);
-        System.out.println("假的 QNX 在 " + q.port() + " 端口");
+        System.out.println("假的 QNX 在 " + q.port() + " 端口" + (a.length > 1 ? "，重放 " + a[1] : ""));
+        if (a.length > 1) {
+            q.driven = true;
+            new Replay(q, new File(a[1]), a.length > 2 ? Double.parseDouble(a[2]) : 0, null);
+        }
         Map<String, Integer> gear = new HashMap<>(Map.of("n", 0));
         Set<String> told = new TreeSet<>();
         while (true) {

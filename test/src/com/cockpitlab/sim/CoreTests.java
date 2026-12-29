@@ -8,6 +8,7 @@ import com.cockpitlab.core.guard.Guard;
 import com.cockpitlab.core.guard.Prefs;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.log.BlackBox;
+import com.cockpitlab.core.sig.QnxParser;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.SignalStore;
 import com.cockpitlab.core.sig.Tilt;
@@ -173,6 +174,54 @@ final class CoreTests {
                     eq(0, s.rejected());
                     yes(s.last(Sig.SPEED) != null, id + " 没有车速");
                 }
+            });
+            g.test("QNX 实车日志解析：油量、电量、车速、功率、9AT挡位、续航、里程", () -> {
+                SignalStore s = new SignalStore();
+                QnxParser p = new QnxParser();
+                QnxParser.Sink sink = new QnxParser.Sink() {
+                    @Override public void num(Sig sig, double v) { s.put(sig, v, QnxParser.SRC, QnxParser.PRIO, 5000); }
+                    @Override public void text(Sig sig, String v) { s.putText(sig, v, QnxParser.SRC, QnxParser.PRIO, 5000); }
+                };
+                // 启动历史缓冲：读油量/电量/续航/里程，不把历史非零车速当当前车速
+                p.feed("Dec 29 18:31:10.069 avasSvr.1757312 slog 0 [signalAdapter][82]ESP_FD2_VehSpd value:22.5", 5000, true, sink);
+                yes(s.last(Sig.SPEED) == null, "历史缓冲里的非零车速不该直接当当前车速");
+                p.feed("Dec 29 18:32:11.855 CLST.471108 CLST 0 [dealSingleTankFuelData][850]single tank Fuel data : 733, 0, 0, 124, 174", 5000, true, sink);
+                p.feed("Dec 29 18:31:11.537 GAUGE.684106 GAUGE 0 ProcessNewEnergy energyPre.PowerPointer 100 energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent 94", 5000, true, sink);
+                p.feed("Dec 29 18:30:43.255 HMI.471110 HMI 0 [AlwaysOnCtrl.cpp][1216] TC dte 533", 5000, true, sink);
+                p.feed("Dec 29 18:31:29.267 PRO.1654907 PRO 0 broadcast 7012373,0 12680.700000 ;", 5000, true, sink);
+                near(73.3, s.num(Sig.FUEL, 5000), 0.01);
+                near(94.0, s.num(Sig.SOC, 5000), 0.01);
+                near(533.0, s.num(Sig.RANGE, 5000), 0.01);
+                near(12680.7, s.num(Sig.ODO, 5000), 0.01);
+
+                // 实时流：车速、高压电压+电流→功率、9AT挡位、转向灯
+                p.feed("Dec 29 18:31:48.992 PRO.1654907 PRO 0 broadcast 3342356,0 20.30625 ;", 5000, false, sink);
+                p.feed("Dec 29 18:31:48.992 PRO.1654907 PRO 0 broadcast 7340033,0 363.75 ;", 5000, false, sink);
+                p.feed("Dec 29 18:31:48.992 PRO.1654907 PRO 0 broadcast 3997716,0 48.8 ;", 5000, false, sink);
+                p.feed("Dec 29 18:31:07.207 PRO.1654907 PRO 0 broadcast 4259857,0 5 ;", 5000, false, sink);
+                p.feed("Dec 29 18:31:07.807 PRO.1654907 PRO 0 broadcast 4259841,0 3 ;", 5000, false, sink);
+                p.feed("Dec 29 18:31:07.900 CLST.471108 CLST 0 [onTurnLampBroadcast][196]TurnLamp left:1, right:0", 5000, false, sink);
+                near(20.30625, s.num(Sig.SPEED, 5000), 0.001);
+                near(363.75 * 48.8 / 1000.0, s.num(Sig.POWER, 5000), 0.05);
+                eq("D3", s.text(Sig.GEAR, 5000));
+                near(2.0, s.num(Sig.TURN, 5000), 0.01);
+
+                // 手动模式 M2 与动能回收负功率
+                p.feed("Dec 29 18:32:05.673 PRO.1654907 PRO 0 broadcast 4259857,0 8 ;", 5000, false, sink);
+                p.feed("Dec 29 18:32:05.700 PRO.1654907 PRO 0 broadcast 4259841,0 2 ;", 5000, false, sink);
+                p.feed("Dec 29 18:32:05.800 PRO.1654907 PRO 0 broadcast 3997716,0 -4.8 ;", 5000, false, sink);
+                eq("M2", s.text(Sig.GEAR, 5000));
+                near(363.75 * -4.8 / 1000.0, s.num(Sig.POWER, 5000), 0.05);
+
+                // 安全红线：keepAlive 绝不给行驶中的非零车速续命
+                QnxParser.Sink late = new QnxParser.Sink() {
+                    @Override public void num(Sig sig, double v) { s.put(sig, v, QnxParser.SRC, QnxParser.PRIO, 9000); }
+                    @Override public void text(Sig sig, String v) { s.putText(sig, v, QnxParser.SRC, QnxParser.PRIO, 9000); }
+                };
+                p.keepAlive(late);
+                yes(Double.isNaN(s.num(Sig.SPEED, 9000)), "行驶中非零车速不该被 keepAlive 续命");
+                near(73.3, s.num(Sig.FUEL, 9000), 0.01);
+                near(94.0, s.num(Sig.SOC, 9000), 0.01);
             });
         });
 

@@ -275,7 +275,7 @@ public final class Painter {
         String[] all = {"P", "R", "N", "D"};
         float cell = w.w / 4;
         for (int i = 0; i < 4; i++) {
-            boolean on = cur != null && cur.startsWith(all[i]);
+            boolean on = cur != null && (cur.startsWith(all[i]) || (i == 3 && cur.startsWith("M")));
             float cx = w.x + cell * (i + 0.5f), size = w.h * (on ? 0.92f : 0.62f);
             g.text(on ? cur : all[i], cx, w.y + w.h * 0.5f + size * 0.36f, size, Gfx.DIGIT, 1,
                     on ? w.accent : alpha(w.color, 0.30f));

@@ -3,6 +3,8 @@ package com.cockpitlab.car;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
+import android.webkit.WebView;
 
 import com.cockpitlab.core.Cockpit;
 
@@ -16,6 +18,12 @@ public final class App extends Application {
 
     @Override public void onCreate() {
         super.onCreate();
+        // 几个进程都用网页内核，各存各的，不能共用一个文件夹
+        if (Build.VERSION.SDK_INT >= 28) {
+            String p = getProcessName();
+            int k = p.indexOf(':');
+            if (k > 0) WebView.setDataDirectorySuffix(p.substring(k + 1));
+        }
         final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             try {

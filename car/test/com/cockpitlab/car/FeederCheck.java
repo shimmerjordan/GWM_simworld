@@ -74,6 +74,18 @@ public final class FeederCheck {
         f.join(1000);
         ok("退出", !f.isAlive());
 
+        // 清空并退出：把缓冲刷成全透明再回调
+        ImageReader rc = reader(2);
+        Feeder fc = new Feeder("clear");
+        fc.start();
+        fc.surface(rc.getSurface());
+        frame(fc, 0xFFFF0000);
+        ok("清空前画面为不透明红", idle(fc, 1000) && pixel(rc) == 0xFF0000);
+        final boolean[] done = {false};
+        fc.clearAndQuit(3, new Runnable() { @Override public void run() { done[0] = true; } });
+        fc.join(2000);
+        ok("清空并退出：线程结束且回调执行、缓冲归零透明", !fc.isAlive() && done[0] && pixel(rc) == 0);
+
         // 一块从不取画面的屏。不能用 ImageReader：应用自己收图时系统会丢帧，不会让发送的一方等
         final SurfaceTexture dead = new SurfaceTexture(0, true);
         dead.setDefaultBufferSize(480, 240);

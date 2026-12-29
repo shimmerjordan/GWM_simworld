@@ -1,0 +1,249 @@
+package com.cockpitlab.sim;
+
+import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.net.Garage;
+import com.cockpitlab.core.net.HttpServer;
+import com.cockpitlab.core.net.HttpServer.Halt;
+import com.cockpitlab.core.net.HttpServer.Req;
+import com.cockpitlab.core.net.HttpServer.Res;
+import com.cockpitlab.core.net.PageApi;
+import com.cockpitlab.core.sig.Live;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * 浏览器里的仿真器。车、日志、应用核心都在这边跑，浏览器只画：
+ * 三块屏用的就是车上那几个网页，原厂的几层由 sim.html 画在它们上面和下面。
+ * 只有本机能连。
+ */
+public final class WebSim implements HttpServer.Handler {
+    private final Sim sim;
+    final VirtualCar car;
+    private final FakeQnx qnx;
+    private final File web, caps;
+    private final HttpServer http = new HttpServer(this, true, 64);
+    private volatile Cockpit known;
+    private volatile PageApi api;
+    private volatile Replay replay;
+    private int port;
+    /** 现在开着几个页面，最近一次有人用是什么时候 */
+    private final java.util.concurrent.atomic.AtomicInteger open = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile boolean seen;
+    private volatile long used = System.nanoTime();
+
+    /** web 是网页目录；caps 是实车采集包解开后的目录，可以没有 */
+    WebSim(Sim sim, FakeQnx qnx, File web, File caps) {
+        this.sim = sim;
+        this.qnx = qnx;
+        this.web = web;
+        this.caps = caps;
+        car = new VirtualCar(qnx);
+    }
+
+    int start(int want) throws IOException {
+        port = http.start(want);
+        Thread t = new Thread(() -> {
+            long last = System.nanoTime();
+            while (true) {
+                try { Thread.sleep(10); } catch (InterruptedException e) { return; }
+                long now = System.nanoTime();
+                double dt = Math.min(0.1, (now - last) / 1e9);
+                last = now;
+                try {
+                    Cockpit c = sim.app();
+                    if (replay == null) { car.step(dt); if (c != null) car.android(c); }
+                    sim.pump();
+                } catch (RuntimeException e) { e.printStackTrace(); }
+            }
+        }, "sim-car");
+        t.setDaemon(true);
+        t.start();
+        return port;
+    }
+
+    /** 打开过，现在页面全关了，而且关了有这么多秒 */
+    boolean left(int sec) { return seen && open.get() == 0 && System.nanoTime() - used > sec * 1_000_000_000L; }
+
+    String url() { return "http://127.0.0.1:" + port + "/web/sim.html"; }
+
+    private PageApi api() throws Halt {
+        Cockpit c = sim.app();
+        if (c == null) throw new Halt(503, "应用没有在运行");
+        if (c != known) { api = new PageApi(c); Garage g = new Garage(c); api.extra((a, m) -> extra(c, g, a, m)); known = c; }
+        return api;
+    }
+
+    /** 车机上由安卓做的事，这里意思一下 */
+    private static Object extra(Cockpit c, Garage g, String act, Map<String, Object> m) throws Exception {
+        return switch (act) {
+            case "facts" -> Json.map("nav", Json.map("turn", "仿真：虚拟车一直在发转向信息"));
+            case "mapAsk" -> { c.mapReady(true); yield Json.map("ok", true); }
+            case "mapStop" -> { c.mapReady(false); yield Json.map("ok", true); }
+            case "tools" -> throw new Halt(409, "采集和调试只在车机上有");
+            default -> g.act(act, m);
+        };
+    }
+
+    // ------------------------------------------------------------ HTTP
+
+    @Override public void handle(Req q, Res r) throws Exception {
+        // 别的网站不能借浏览器的手来动它
+        String host = q.head.getOrDefault("host", ""), from = q.head.get("origin");
+        if (!host.equals("127.0.0.1:" + port) && !host.equals("localhost:" + port) || from != null && !from.equals("http://" + host)) throw new Halt(403, "只给本机的仿真页面用");
+        String at = q.method + " " + q.path;
+        used = System.nanoTime();
+        switch (at) {
+            case "GET /", "GET /favicon.ico" -> r.head(at.endsWith("/") ? 302 : 404, "text/plain", 0, "Location: /web/sim.html\r\n");
+            case "GET /live" -> hold(() -> live(q.qn("after", 0), r.stream("text/event-stream; charset=utf-8")));
+            case "GET /sim/live" -> hold(() -> truth(r.stream("text/event-stream; charset=utf-8")));
+            // 不看车的页面也接一条，让这边知道还有人在用
+            case "GET /sim/here" -> hold(() -> { OutputStream o = r.stream("text/event-stream; charset=utf-8"); while (true) { say(o, ":\n\n"); Thread.sleep(2000); } });
+            case "GET /sim/hello" -> r.json(Json.map("sim", "tank400"));
+            case "POST /call" -> r.bytes(200, "application/json; charset=utf-8", api().call(new String(q.bytes(), "UTF-8")).getBytes("UTF-8"));
+            case "POST /sim/do" -> r.json(act(q.json()));
+            case "GET /photo" -> file(r, new File(Garage.dir(app()), "photo"));
+            default -> {
+                if (!q.method.equals("GET")) return;
+                if (q.path.startsWith("/web/")) asset(r, q.path.substring(5));
+                else if (q.path.startsWith("/cars/")) file(r, safe(Garage.dir(app()), q.path.substring(1)));
+            }
+        }
+    }
+
+    private interface Job { void run() throws Exception; }
+
+    private void hold(Job j) throws Exception {
+        seen = true;
+        open.incrementAndGet();
+        try { j.run(); } finally { used = System.nanoTime(); open.decrementAndGet(); }
+    }
+
+    private Cockpit app() throws Halt {
+        Cockpit c = sim.app();
+        if (c == null) throw new Halt(503, "应用没有在运行");
+        return c;
+    }
+
+    private static File safe(File dir, String path) throws Halt {
+        if (path.contains("..") || path.contains("\\") || path.contains(":")) throw new Halt(400, "路径不对");
+        return new File(dir, path);
+    }
+
+    static String type(String n) {
+        int k = n.lastIndexOf('.');
+        return switch (k < 0 ? "" : n.substring(k + 1)) {
+            case "html" -> "text/html; charset=utf-8";
+            case "js" -> "text/javascript; charset=utf-8";
+            case "css" -> "text/css; charset=utf-8";
+            case "json" -> "application/json; charset=utf-8";
+            case "webp" -> "image/webp";
+            case "png" -> "image/png";
+            case "jpg" -> "image/jpeg";
+            case "woff2" -> "font/woff2";
+            default -> "application/octet-stream";
+        };
+    }
+
+    private static void file(Res r, File f) throws IOException, Halt {
+        if (!f.isFile()) throw new Halt(404, "没有这个文件");
+        r.bytes(200, type(f.getName()), Files.readAllBytes(f.toPath()));
+    }
+
+    private void asset(Res r, String path) throws IOException, Halt {
+        file(r, safe(web, path));
+    }
+
+    /** 应用给画面的数据，有变化马上推。应用重启后自动接上新的 */
+    private void live(long after, OutputStream out) throws IOException, InterruptedException {
+        Live l = null;
+        long link = 0, beat = System.nanoTime();
+        while (true) {
+            Cockpit c = sim.app();
+            if (c == null) { Thread.sleep(50); if (System.nanoTime() - beat > 1e9) { beat = System.nanoTime(); say(out, ":\n\n"); } continue; }
+            if (c.live != l) { if (l != null) after = 0; l = c.live; link = 0; }
+            l.await(after, 15);
+            long now = c.pf.up();
+            String s = l.diff(after, now, link);
+            if (s.isEmpty()) { if (System.nanoTime() - beat > 1e9) { beat = System.nanoTime(); say(out, ":\n\n"); } continue; }
+            Map<String, Object> m = Json.parseObj(s);
+            after = (long) Json.num(m, "seq", 0);
+            link = (long) Json.num(m, "link", 0);
+            beat = System.nanoTime();
+            say(out, "data: " + s + "\n\n");
+            Thread.sleep(6);
+        }
+    }
+
+    private static void say(OutputStream out, String s) throws IOException { out.write(s.getBytes("UTF-8")); out.flush(); }
+
+    /** 虚拟车的真实状态和应用的窗口，给原厂那几层用 */
+    private void truth(OutputStream out) throws IOException, InterruptedException {
+        while (true) {
+            Map<String, Object> m = car.truth();
+            Cockpit c = sim.app();
+            SimPlatform p = sim.platform();
+            m.put("app", c != null);
+            m.put("why", sim.status);
+            m.put("windows", p == null || c == null ? List.of() : new ArrayList<Object>(new TreeMap<>(p.windows()).keySet()));
+            List<Object> hidden = new ArrayList<>();
+            if (p != null) p.windows().forEach((o, id) -> { if (sim.under.contains(id)) hidden.add(o); });
+            m.put("hidden", hidden);
+            m.put("jam", sim.machine.jammed());
+            m.put("frozen", new ArrayList<Object>(sim.machine.frozen));
+            m.put("logins", qnx.logins());
+            Replay x = replay;
+            if (x != null) m.put("replay", x.state());
+            say(out, "data: " + Json.write(m) + "\n\n");
+            Thread.sleep(33);
+        }
+    }
+
+    private Object act(Map<String, Object> m) throws Exception {
+        if (m.containsKey("set")) for (Map.Entry<String, Object> e : Json.obj(m.get("set")).entrySet()) if (e.getValue() instanceof Number n) car.set(e.getKey(), n.doubleValue());
+        String d = Json.str(m, "do", "");
+        switch (d) {
+            case "scene" -> { stopReplay(); car.scene(Json.str(m, "id", "")); }
+            case "route" -> { return VirtualCar.route(Json.str(m, "id", "")); }
+            case "cut" -> car.cut(Json.bool(m, "on", true));
+            case "drop" -> qnx.dropAll();
+            case "wipe" -> qnx.wipe();
+            case "crash" -> sim.crash("仿真：应用突然没了");
+            case "reboot" -> sim.reboot("仿真：车机重启");
+            case "jam" -> sim.machine.jam((int) Json.num(m, "display", -1));
+            case "caps" -> { return caps(); }
+            case "replay" -> {
+                stopReplay();
+                String id = Json.str(m, "id", "");
+                File f = null;
+                // 只认列出来的
+                for (Object o : caps()) if (id.equals(Json.str(Json.obj(o), "id", ""))) f = new File(new File(caps, id), "timeline.txt");
+                if (f == null) throw new Halt(404, "没有这个采集");
+                replay = new Replay(qnx, f, Json.num(m, "from", 0), (k, v, src) -> { Cockpit c = sim.app(); if (c != null) c.feed(k, v, src, 5); });
+                // 定位、导航、音乐都是虚拟车编的，重放时不能混进来
+                Cockpit c = sim.app();
+                if (c != null) for (String s : VirtualCar.PHONE) c.dropSource(s);
+            }
+            case "stopReplay" -> stopReplay();
+            default -> { }
+        }
+        return Json.map("ok", true);
+    }
+
+    private void stopReplay() { Replay r = replay; replay = null; if (r != null) r.stop = true; }
+
+    private List<Object> caps() {
+        List<Object> l = new ArrayList<>();
+        // 没录到车上日志的，时间线只有几行，不列
+        File[] d = caps == null ? null : caps.listFiles(f -> new File(f, "timeline.txt").length() > 50000);
+        if (d != null) for (File f : d) l.add(Json.map("id", f.getName(), "mb", new File(f, "timeline.txt").length() >> 20));
+        return l;
+    }
+}

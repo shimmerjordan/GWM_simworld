@@ -1,6 +1,7 @@
 package com.cockpitlab.sim;
 
 import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.Platform;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
 import com.cockpitlab.core.net.Discovery;
@@ -362,7 +363,7 @@ final class NetTests {
                 for (int[] want : new int[][]{{3, 480, 240}, {2, 1920, 720}}) {
                     r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", want[0]));
                     eq((long) want[0], (long) Json.num(Json.obj(Json.arr(r.cli.get("/api/state").get("outs")).get(0)), "pick", -1));
-                    java.awt.image.BufferedImage b = javax.imageio.ImageIO.read(new ByteArrayInputStream(r.cli.bytes("/api/shot?screen=cluster&w=1920")));
+                    java.awt.image.BufferedImage b = javax.imageio.ImageIO.read(new ByteArrayInputStream(r.cli.bytes("/api/shot?screen=cluster&w=1920&type=png")));
                     eq(want[1] + "×" + want[2], b.getWidth() + "×" + b.getHeight());
                 }
                 eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", 0))));
@@ -372,10 +373,58 @@ final class NetTests {
                 eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", 3))));
                 r.stop();
             });
+            g.test("没手动选屏时自动选：一样大的两块取编号大的，手动选的优先", () -> {
+                Rig r = new Rig().pair();
+                // 坦克 400 实车上的样子：屏 1 在原厂仪表下面，屏 2 在上面
+                Platform.Screen main = new Platform.Screen(0, "中控", 2736, 980, 160, true, true);
+                Platform.Screen under = new Platform.Screen(1, "HDMI 屏幕", 1920, 720, 213, false, true), over = new Platform.Screen(2, "HDMI 屏幕", 1920, 720, 213, false, true);
+                Platform.Screen hud = new Platform.Screen(3, "HDMI 屏幕", 480, 240, 71, false, true), dumb = new Platform.Screen(7, "录屏", 1920, 720, 160, false, false);
+                r.s.machine.screens(List.of(main, under, over, hud, dumb));
+                eq(2, r.c.target("cluster").id);
+                eq(3, r.c.target("hud").id);
+                List<Object> outs = Json.arr(r.cli.get("/api/state").get("outs"));
+                eq(2L, (long) Json.num(Json.obj(outs.get(0)), "pick", -1));
+                eq(3L, (long) Json.num(Json.obj(outs.get(1)), "pick", -1));
+                r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", 1));
+                eq(1, r.c.target("cluster").id);
+                r.s.machine.screens(List.of(main, dumb));
+                eq(7, r.c.target("cluster").id);
+                eq(null, r.c.target("hud"));
+                r.stop();
+            });
+            g.test("手机能换网页画面的主题：名单和中控页一致，没在投时给样图，旧版画法时不给名单", () -> {
+                Rig r = new Rig().pair();
+                String js = Files.readString(new File("web/js/center.js").toPath());
+                Map<String, Object> looks = Json.obj(r.cli.get("/api/state").get("looks"));
+                for (String[] q : new String[][]{{"theme", "const THEMES = [", ""}, {"hud", "const HUDS = [", "hud-"}}) {
+                    int i = js.indexOf(q[1]), n = 0;
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\['(\\w+)', '([^']+)', '").matcher(js.substring(i, js.indexOf("]];", i) + 3));
+                    for (Object o : Json.arr(looks.get(q[0]))) {
+                        yes(m.find(), "中控页里少了 " + o);
+                        eq(m.group(1) + " " + m.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
+                        yes(new File("web/art/thumb/" + q[2] + m.group(1) + ".webp").length() > 1000, "没有样图 " + m.group(1));
+                        n++;
+                    }
+                    yes(n > 5 && !m.find(), q[0] + " 名单不全");
+                }
+                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("theme", "cat", "hudNav", "map")));
+                Map<String, Object> web = Json.obj(r.cli.get("/api/state").get("web"));
+                eq("cat map turn", Json.str(web, "theme", "") + " " + Json.str(web, "hudNav", "") + " " + Json.str(web, "clusterNav", ""));
+                yes(java.util.Arrays.equals(Files.readAllBytes(new File("web/art/thumb/cat.webp").toPath()), r.cli.bytes("/api/shot?screen=cluster&type=jpg")), "没在投时不是样图");
+                r.c.prefs.set("draw", "old");
+                eq(null, r.cli.get("/api/state").get("looks"));
+                eq(0xFF, r.cli.bytes("/api/shot?screen=cluster&type=jpg")[0] & 0xFF);
+                r.stop();
+            });
+            g.test("应用没在车机屏幕上时，打不开采集页，也说得出原因", () -> {
+                Rig r = new Rig().pair();
+                yes(fails(CarClient.ApiError.class, () -> r.cli.post("/api/do", Json.map("act", "tools", "on", true))).getMessage().contains("没有在车机上打开"), "没说原因");
+                r.stop();
+            });
             g.test("截图能解码，远程点按有效", () -> {
                 Rig r = new Rig().pair();
                 for (String s : new String[]{"cluster", "hud", "center"}) {
-                    java.awt.image.BufferedImage b = javax.imageio.ImageIO.read(new ByteArrayInputStream(r.cli.bytes("/api/shot?screen=" + s + "&w=900")));
+                    java.awt.image.BufferedImage b = javax.imageio.ImageIO.read(new ByteArrayInputStream(r.cli.bytes("/api/shot?screen=" + s + "&w=900&type=png")));
                     yes(b != null && b.getWidth() <= 900 && b.getWidth() > 400, s + " 截图不对");
                 }
                 eq(400, code(() -> r.cli.bytes("/api/shot?screen=x")));

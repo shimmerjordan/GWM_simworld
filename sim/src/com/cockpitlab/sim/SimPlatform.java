@@ -33,6 +33,10 @@ public final class SimPlatform implements Platform {
         volatile long bootAt = System.nanoTime();
         /** 下一次开窗直接失败 */
         public volatile boolean failOpen;
+        /** 最近一次主动清屏恢复原厂的屏号 */
+        public volatile int lastCleared = -1;
+        /** 应用突然没了以后，还停着最后一帧的屏。真机上合成器会一直留着它 */
+        final java.util.Set<Integer> frozen = ConcurrentHashMap.newKeySet();
         /** 不再取画面的那块屏，-1 表示都正常 */
         private volatile int jammed = -1;
         private volatile long jammedAt;
@@ -79,6 +83,7 @@ public final class SimPlatform implements Platform {
     /** 进程没了：窗口消失，界面线程不再干活 */
     public void kill() {
         dead = true;
+        m.frozen.addAll(windows.values());
         windows.clear();
         ui.shutdownNow();
     }
@@ -94,11 +99,14 @@ public final class SimPlatform implements Platform {
         if (m.failOpen) throw new IllegalStateException("仿真故障：系统拒绝创建窗口");
         if (m.screens.stream().noneMatch(x -> x.id == s.id)) throw new IllegalArgumentException("显示屏 " + s.id + " 不存在");
         windows.put(out, s.id);
+        m.frozen.remove(s.id);
     }
 
     @Override public String missing(Screen s, boolean overlay) { return null; }
 
     @Override public void close(String out) { windows.remove(out); }
+
+    @Override public void clearDisplay(Screen s, boolean overlay) { m.lastCleared = s.id; m.frozen.remove(s.id); }
 
     @Override public String trouble(String out) {
         Integer d = windows.get(out);
@@ -132,6 +140,14 @@ public final class SimPlatform implements Platform {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         if (!ImageIO.write(b, jpeg ? "jpg" : "png", out)) throw new IllegalStateException("编码失败");
         return out.toByteArray();
+    }
+
+    /** 网页、车型档案这些文件在哪 */
+    static volatile File home = new File(".");
+
+    @Override public byte[] asset(String path) {
+        try { return java.nio.file.Files.readAllBytes(new File(home, path).toPath()); }
+        catch (java.io.IOException e) { return null; }
     }
 
     @Override public Map<String, Object> facts() {
@@ -173,7 +189,7 @@ public final class SimPlatform implements Platform {
     }
 
     @Override public void panic(String why) { m.onPanic.accept(why); }
-    @Override public String version() { return "0.2.0"; }
+    @Override public String version() { return "0.3.0"; }
     @Override public long wall() { return System.currentTimeMillis() + m.skew; }
     @Override public long up() { return (System.nanoTime() - m.bootAt) / 1000000 + m.skew + 60000; }
     @Override public String bootId() { return "boot-" + boot; }

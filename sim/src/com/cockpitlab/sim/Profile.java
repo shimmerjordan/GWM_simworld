@@ -18,6 +18,8 @@ final class Profile {
         String role;
         /** 这一条是实测、别人实测，还是假设 */
         String basis;
+        /** 压在原厂画面下面，投上去也看不见 */
+        boolean under;
     }
 
     String id, name, note;
@@ -34,6 +36,7 @@ final class Profile {
             Panel k = new Panel();
             k.role = Json.str(s, "role", "center");
             k.basis = Json.str(s, "basis", "假设");
+            k.under = Json.bool(s, "under", false);
             k.screen = new Platform.Screen((int) Json.num(s, "id", 0), Json.str(s, "name", "屏"), (int) Json.num(s, "w", 1920),
                     (int) Json.num(s, "h", 720), (int) Json.num(s, "dpi", 160), k.role.equals("center"), !k.role.equals("center"));
             p.panels.add(k);
@@ -53,7 +56,7 @@ final class Profile {
     }
 
     Panel first(String role) {
-        for (Panel p : panels) if (p.role.equals(role)) return p;
+        for (Panel p : panels) if (p.role.equals(role) && !p.under) return p;
         return null;
     }
 }

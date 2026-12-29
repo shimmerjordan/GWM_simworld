@@ -1,0 +1,108 @@
+/* 数据客户端：把车上来的原始数值变成每一帧要画的样子。
+   车机里由 Bridge.pull 取，电脑仿真器里由 /live 推过来，没有连上时可以用内置的演示。 */
+'use strict';
+const Live = (function () {
+  /* 实车的值和演示的值分开放，来回切换不会串 */
+  const real = {}, fake = {}; let raw = real, linked = 0; const me = {seq: 0, get raw() { return raw; }, link: 0, mode: '', rate: 0};
+  /* 这些值断流后多久作废（毫秒）。没列出来的，只要日志还在走就一直有效 */
+  const AGE = {speed: 2000, shown: 2000, power: 2500, accel: 1500, tgt: 700, lane: 700, turn: 2500, pitch: 1500, roll: 1500, heading: 8000, altitude: 15000, sats: 15000, navIcon: 20000, navDist: 20000, navRoad: 20000, navCur: 20000,
+    navLeft: 20000, navTime: 20000, limit: 20000, camDist: 20000, title: 1e9, artist: 1e9, gear: 4000};
+  /* 停车断电后还能照着上次的数显示，画淡一点 */
+  const KEEP = {fuel: 1, soc: 1, odo: 1, ev: 1, dte: 1, range: 1, kwh: 1, trip: 1, tp0: 1, tp1: 1, tp2: 1, tp3: 1, tt0: 1, tt1: 1, tt2: 1, tt3: 1};
+  let off = 0, cnt = 0, cntAt = 0;
+  const clock = () => performance.now() + off;
+  me.now = clock;
+  me.apply = function (m) {
+    if (!m) return;
+    if (m.run && m.run !== me.run) { for (const k in real) delete real[k]; me.run = m.run; off = 0; }
+    /* 时钟差取最小的一次，避免偶尔的延迟把数据算旧 */
+    const o = m.now - performance.now(); off = off && Math.abs(o - off) < 400 ? Math.max(off - .02, Math.min(o, off + 5)) : o;
+    me.seq = m.seq; if (m.link != null) { linked = m.link; if (!me.demoOn) me.link = linked; } if (m.clear) for (const k in real) delete real[k];
+    for (const k in m.v) { real[k] = m.v[k]; cnt++; }
+    if (m.set) { me.set = m.set; const s = m.set.demo || ''; if (s ? !me.demoOn || s !== me.scene : me.demoOn) me.demo(!!s, s); }
+    const t = performance.now(); if (t - cntAt > 1000) { me.rate = cnt * 1000 / (t - cntAt); cnt = 0; cntAt = t; }
+  };
+  /* 连接方式 */
+  me.connect = function (url) {
+    if (window.Bridge && Bridge.pull) { me.mode = 'car'; me.pull = () => { const s = Bridge.pull(me.seq); if (s) me.apply(JSON.parse(s)); }; return; }
+    me.mode = 'web'; me.pull = () => {};
+    /* 仿真页面里几块屏共用一条连接：浏览器对同一个地址最多开六条 */
+    let up = null; try { up = parent !== window && parent.Feed; } catch (e) { up = null; } if (up) { up.join(me.apply, location.pathname + location.search); return; }
+    const go = () => { const e = new EventSource((url || '/live') + '?after=' + me.seq); e.onmessage = x => me.apply(JSON.parse(x.data)); e.onerror = () => { e.close(); setTimeout(go, 800); }; }; go();
+  };
+  me.has = k => !!raw[k];
+  me.get = function (k) { const v = raw[k]; if (!v || !v[1]) return null; const age = clock() - v[1], a = AGE[k]; if (a ? age > a : v[2] !== 1 && clock() - me.link > 6000) return null; return v[0]; };
+  me.old = function (k) { const v = me.get(k); if (v != null) return v; const r = raw[k]; return KEEP[k] && r ? r[0] : null; };
+
+  /* ---------------------------------------------------------------- 每一帧的状态 */
+  const D = me.D = {t: 0, dt: 0, spd: null, spdF: 0, real: 0, pwr: null, pwrF: 0, gear: null, gearN: 0, run: 0, bend: 0, steerF: 0, doors: {doorFL: 0, doorFR: 0, doorRL: 0, doorRR: 0, tail: 0, hood: 0}, open: {doorFL: 0, doorFR: 0, doorRL: 0, doorRR: 0, tail: 0, hood: 0},
+    lamp: {drl: 0, low: 0, high: 0, turnL: 0, turnR: 0, tail: 0, brake: 0, back: 0}, tyre: [{}, {}, {}, {}], cars: [], lane: {l: 1, r: 1, curve: 0, w: 3.6}, nav: {}, acc: {}, pitchF: 0, rollF: 0, g: [0, 0], blink: 0, warn: []};
+  const MODES = {std: '标准', eco: '经济', sport: '运动', snow: '雪地', mud: '泥地', sand: '沙地', all: '全地形', low: '4L 低速', rock: '岩石', tow: '拖挂'}, HYB = ['混动', '纯电', '智能'], FOUR = {2: '2H', 3: '4H', 4: '4L'};
+  let last = 0, est = 0, acc = 0, estAt = 0, seenAt = 0, seenV = 0, hd = null;
+  const near = (a, b, t, dt) => b + (a - b) * Math.exp(-dt / t);
+  me.frame = function () {
+    if (me.pull) me.pull(); if (me.demoOn) demo();
+    const t = performance.now() / 1000, dt = me.step || Math.min(.1, last ? t - last : .016), g = me.get, o = me.old; last = t; D.t = t; D.dt = dt; const now = clock();
+    /* 车速：每来一个新值就校正，两次之间按加速度往前推，最多推 0.25 秒 */
+    const s = raw.speed; D.live = now - me.link < 6000 || me.demoOn;
+    if (s && now - s[1] <= AGE.speed) {
+      if (s[1] !== seenAt) { const h = (s[1] - seenAt) / 1000; if (h > 0 && h < .6) { acc = acc * .6 + (s[0] - seenV) / h * .4; acc = Math.max(-45, Math.min(30, acc)); } else acc = 0; seenAt = s[1]; seenV = s[0]; }
+      const go = Math.max(0, seenV + acc * Math.min(.25, (now - seenAt) / 1000) * .8); est = estAt ? near(est, go, .06, dt) : go; if (seenV === 0 && est < .4) est = 0; estAt = t; D.real = est;
+      /* 原厂表显 = 1.03 × 实际 + 1.25；原厂自己算好的数还新鲜就直接用它的整数 */
+      const f = est < .3 ? 0 : est * 1.03 + 1.25, sh = g('shown'); D.spdF = f; let n = Math.floor(f + .5);
+      if (D.spd != null && Math.abs(f - D.spd) < .62) n = D.spd; if (sh != null && now - raw.shown[1] < 450 && Math.abs(sh - f) < 2.5) n = Math.round(sh); D.spd = n;
+    } else { D.spd = null; D.real = 0; est = near(est, 0, .3, dt); D.spdF = est < .3 ? 0 : est * 1.03 + 1.25; estAt = 0; acc = 0; }
+    D.run += D.real / 3.6 * dt; const p = g('power'); D.pwr = p; D.pwrF = near(D.pwrF, p == null ? 0 : p, .12, dt);
+    /* 纵向加速度由车速算：日志里那一项一秒只有两次 */
+    if (s && now - seenAt > 500) acc = 0; D.g[0] = near(D.g[0], acc / 3.6 / 9.81, .18, dt); D.g[1] = near(D.g[1], D.real > 2 ? Math.max(-1, Math.min(1, D.real * D.real / 12.96 * Math.tan(D.steerF / 15.5 * Math.PI / 180) / 2.85 / 9.81)) : 0, .15, dt); D.kmh = D.spd == null ? '--' : '' + D.spd;
+    /* 挡位 */
+    const q = g('gear'); D.gear = q ? q[0] : null; D.gearN = q && q.length > 1 ? +q.slice(1) : 0; D.park = D.gear === 'P'; D.revs = D.gear === 'R';
+    D.soc = o('soc'); D.fuel = o('fuel'); D.ev = o('ev'); D.dte = o('dte'); if (D.dte == null) D.dte = o('range'); D.range = D.ev != null && D.dte != null ? D.ev + D.dte : D.dte != null ? D.dte : D.ev; D.odo = o('odo'); D.trip = o('trip'); D.tripT = o('tripT'); D.faded = !D.live;
+    D.volt = g('volt'); D.amp = g('amp'); D.kwh = g('kwh'); D.cons = g('cons'); D.out = g('outTemp'); D.cabin = g('cabin'); D.water = g('coolant'); D.rpm = g('rpm'); D.eng = g('eng'); D.engOn = D.eng != null ? D.eng > 0 && D.eng < 8 : D.rpm != null ? D.rpm > 300 : null;
+    const hy = g('hyb'); D.hyb = hy == null ? null : HYB[hy] || null; const mo = g('mode'); D.modeId = mo; D.mode = mo == null ? null : MODES[mo] || null; D.four = FOUR[g('four')] || null; D.off = mo === 'mud' || mo === 'sand' || mo === 'all' || mo === 'low' || mo === 'rock';
+    D.lockR = g('lockR') > 0; D.lockF = g('lockF') > 0; D.lockC = D.four === '4L' || D.four === '4H'; D.espOff = g('espOff') > 0; D.epb = g('epb') > 0; D.hold = g('hold') > 0; D.regen = g('regen');
+    for (let i = 0; i < 4; i++) { const y = D.tyre[i], kp = o('tp' + i); y.p = kp == null || kp <= 0 ? null : kp / 100; y.t = o('tt' + i); y.bad = y.p != null && (y.p < 1.9 || y.p > 3.2); y.hot = y.t != null && y.t > 75; }
+    /* 门：实际状态和动画用的角度分开 */
+    const dr = {doorFL: g('dFL'), doorFR: g('dFR'), doorRL: g('dRL'), doorRR: g('dRR'), tail: g('dT'), hood: g('dH')}; D.anyOpen = false; for (const k in dr) { D.doors[k] = dr[k] > 0; if (dr[k] > 0) D.anyOpen = true; D.open[k] = near(D.open[k], dr[k] > 0 ? 1 : 0, .28, dt); }
+    const hs = g('hudSw'), hd0 = g('hudDrv'), hn = g('hudNavi'); D.hudOn = hs == null ? null : hs > 0; D.hudDrv = hd0 == null ? null : hd0 > 0; D.hudNavi = hn == null ? null : hn > 0;
+    D.unbelt = g('belt') > 0; D.lock = g('lock');
+    /* 灯。转向灯跟着日志里的亮灭闪，没有时自己按同样的节拍 */
+    const tn = g('turn') || 0; D.turnL = (tn & 2) > 0; D.turnR = (tn & 1) > 0; if (D.turnL || D.turnR) { if (!D.blink0) D.blink0 = t; } else D.blink0 = 0; const bl = raw.blink; D.blink = !D.blink0 ? 0 : bl && now - bl[1] < 600 ? bl[0] : (t - D.blink0) % .71 < .355 ? 1 : 0;
+    const L = D.lamp, pos = g('pos') > 0, on = D.live && g('ignition') !== 2, to = {drl: on ? 1 : 0, low: g('low') > 0 ? 1 : 0, high: g('high') > 0 ? 1 : 0, turnL: D.turnL ? D.blink : 0, turnR: D.turnR ? D.blink : 0, tail: pos || g('low') > 0 ? 1 : 0, brake: g('brake') > 0 ? 1 : 0, back: D.revs ? 1 : 0};
+    for (const k in to) L[k] = near(L[k], to[k], k[0] === 't' && k[1] === 'u' ? .035 : .06, dt); D.pos = pos; D.braking = g('brake') > 0;
+    D.steer = g('steer'); D.steerF = near(D.steerF, D.steer == null ? 0 : D.steer, .10, dt); const pi = g('pitch'), ro = g('roll'); D.pitch = pi; D.roll = ro; D.pitchF = near(D.pitchF, pi || 0, .25, dt); D.rollF = near(D.rollF, ro || 0, .25, dt); D.tilt = pi != null;
+    const h = g('heading'); if (h != null) { if (hd == null) hd = h; let e = ((h - hd + 540) % 360) - 180; hd = (hd + e * (1 - Math.exp(-dt / .3)) + 360) % 360; } D.heading = h == null ? null : hd; D.alt = g('altitude');
+    /* 辅助驾驶：车道线、周围的车 */
+    const la = g('lane'), k = D.lane; if (la) { k.curve = near(k.curve, la.c || 0, .35, dt); k.l = la.l; k.r = la.r; k.live = true; } else { const c = D.real > 3 ? -Math.tan(D.steerF / 15.5 * Math.PI / 180) / 2.85 / 2 : 0; k.curve = near(k.curve, Math.max(-.012, Math.min(.012, c)), .4, dt); k.l = k.r = 1; k.live = false; }
+    cars(g('tgt'), dt); const A = D.acc; A.on = g('acc') > 0; A.set = g('accSet'); A.tja = g('tja') > 0; D.bsdL = g('bsdL') > 0; D.bsdR = g('bsdR') > 0; D.rear = D.revs ? g('rear') : null; if (!(D.rear >= 0)) D.rear = null;
+    const N = D.nav; N.icon = g('navIcon'); N.dist = g('navDist'); N.road = g('navRoad'); N.cur = g('navCur'); N.left = g('navLeft'); N.time = g('navTime'); N.on = N.icon != null && N.dist != null; D.limit = g('limit'); if (!(D.limit > 0)) D.limit = null; N.cam = g('camDist'); D.over = D.limit && D.spd > D.limit;
+    D.title = g('title'); D.artist = g('artist'); const w = new Date(Date.now() + (me.skew || 0)); D.clock = ('0' + w.getHours()).slice(-2) + ':' + ('0' + w.getMinutes()).slice(-2); D.date = (w.getMonth() + 1) + '月' + w.getDate() + '日'; D.air = D.out != null ? Math.round(D.out) + ' °C' : D.cabin != null ? '车内 ' + Math.round(D.cabin) + '°' : D.date;
+    const W = D.warn; W.length = 0; const nm = {doorFL: '左前门', doorFR: '右前门', doorRL: '左后门', doorRR: '右后门', tail: '尾门', hood: '机盖'}; for (const x in nm) if (D.doors[x]) W.push(nm[x] + '未关');
+    ['左前', '右前', '左后', '右后'].forEach((x, i) => { if (D.tyre[i].bad && D.live) W.push(x + '胎压 ' + D.tyre[i].p.toFixed(1)); }); if (D.soc != null && D.soc <= 10 && D.live) W.push('电量低'); if (D.fuel != null && D.fuel <= 10 && D.live) W.push('油量低'); if (D.unbelt && D.real > 5) W.push('安全带未系');
+    D.demo = !!me.demoOn || g('demo') > 0; return D;
+  };
+  /* 周围的车：按位置认出同一辆，慢慢移过去，消失时淡出 */
+  function cars(l, dt) {
+    const c = D.cars; for (const x of c) x.hit = false;
+    if (l) for (const q of l) { let b = null, m = 5; for (const x of c) { const e = Math.abs(x.tx - q[0]) * 1.6 + Math.abs(x.tz - q[1]) * .5; if (!x.hit && e < m) { m = e; b = x; } } if (!b) { b = {x: q[0], z: q[1], a: 0, kind: q[2] || 0}; c.push(b); } b.tx = q[0]; b.tz = q[1]; b.hit = true; b.front = !!q[3]; }
+    for (let i = c.length - 1; i >= 0; i--) { const x = c[i]; x.a = near(x.a, x.hit ? 1 : 0, x.hit ? .25 : .35, dt); if (x.hit) { x.x = near(x.x, x.tx, .15, dt); x.z = near(x.z, x.tz, .15, dt); } if (!x.hit && x.a < .03) c.splice(i, 1); }
+  }
+
+  /* ---------------------------------------------------------------- 演示：一段六十秒的行程，循环 */
+  const put = (k, v) => { fake[k] = [v, clock()]; };
+  me.demo = function (on, scene) { me.demoOn = on; me.scene = scene || ''; for (const k in fake) delete fake[k]; raw = on ? fake : real; seenAt = 0; estAt = 0; if (!on) me.link = linked; };
+  function demo() {
+    const t = me.at != null ? me.at : Date.now() / 1000 % 3600 /* 用钟点，几块屏演示的是同一刻 */, s = me.scene, c = t % 60; me.link = clock();
+    let v = s === 'park' ? 0 : s === 'trail' ? 11 + 6 * Math.sin(t / 3) : c < 4 ? 0 : c < 20 ? 86 * (1 - Math.pow(1 - (c - 4) / 16, 2)) : c < 44 ? 86 + 7 * Math.sin(c / 2.4) : 86 * Math.max(0, 1 - (c - 44) / 13); v = Math.max(0, v);
+    const cut = s !== 'park' && c >= 44 && c < 57, up = c >= 4 && c < 20; if (me.fix) v = me.fix.speed != null ? me.fix.speed : v;
+    put('speed', v); put('gear', s === 'park' || v === 0 && c > 57 ? 'P' : 'D' + Math.max(1, Math.min(9, Math.ceil(v / 13)))); put('power', s === 'park' ? 1.2 : up ? 34 + 88 * Math.sin((c - 4) / 16 * Math.PI) : cut ? -42 * Math.min(1, v / 30) : 16 + 9 * Math.sin(t * 1.3)); put('brake', cut || v === 0 ? 1 : 0);
+    put('soc', 71); put('fuel', 63.4); put('ev', 74); put('dte', 533); put('odo', 12681); put('trip', 42.6 + (t % 3600) / 90); put('tripT', 2710); put('volt', 351); put('amp', 24); put('kwh', 23.8); put('cons', 9.4); put('outTemp', s === 'trail' ? -6 : 4); put('cabin', 23);
+    put('hyb', 2); put('mode', s === 'trail' ? 'mud' : 'std'); put('four', s === 'trail' ? 3 : 2); put('lockR', s === 'trail' ? 1 : 0); [[238, 24], [236, 25], [241, 22], [240, 23]].forEach((x, i) => { put('tp' + i, x[0]); put('tt' + i, x[1]); });
+    put('eng', up || s === 'trail' ? 2 : 0); put('pos', 1); put('low', s === 'park' ? 0 : 1); put('high', 0); put('turn', c > 31 && c < 36 ? 1 : 0); put('steer', s === 'trail' ? 60 * Math.sin(t / 2) : 10 * Math.sin(t / 4)); put('ignition', 4); put('heading', (312 + 14 * Math.sin(t / 9) + 360) % 360); put('altitude', s === 'trail' ? 2846 : 46);
+    put('pitch', s === 'trail' ? 11 * Math.sin(t / 2.6) + 3 : 1.2 * Math.sin(t / 5)); put('roll', s === 'trail' ? 8 * Math.sin(t / 2.1 + 1) : .8 * Math.sin(t / 4)); put('regen', 2);
+    if (s !== 'trail' && s !== 'park') { put('lane', {c: .0011 * Math.sin(t / 7), l: 1, r: 1}); put('tgt', [[.1, 26 + 9 * Math.sin(t / 5), 0, 1], [-3.5, 12 + 14 * Math.sin(t / 8), 0], [3.6, 40 + 12 * Math.cos(t / 6), 1]]); put('acc', c > 22 && c < 44 ? 1 : 0); put('accSet', 85);
+      put('navIcon', c < 36 ? 3 : 2); put('navDist', Math.max(20, 900 - (c % 36) * 24)); put('navRoad', c < 36 ? '北四环西路' : '学院路'); put('navCur', '中关村大街'); put('navLeft', 12400 - c * 20); put('navTime', 1260 - c); put('limit', 80); }
+    if (s === 'park' && me.fix && me.fix.open) for (const k in me.fix.open) put(k, me.fix.open[k]); if (me.fix) for (const k in me.fix) if (k !== 'open' && k !== 'speed') put(k, me.fix[k]);
+  }
+  return me;
+})();

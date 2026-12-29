@@ -51,6 +51,8 @@ public interface Platform extends Guard.Clock {
     /** 在界面线程上创建窗口，失败必须抛异常 */
     void open(String out, Screen s, boolean overlay) throws Exception;
     void close(String out);
+    /** 即使当前未投屏，也主动往该副屏刷入几帧全透明画面并销毁窗口，清除可能残留的残影以恢复原厂显示 */
+    void clearDisplay(Screen s, boolean overlay);
     /** 画面送不到屏幕上时，返回给用户看的原因；正常返回 null */
     String trouble(String out);
 
@@ -58,6 +60,18 @@ public interface Platform extends Guard.Clock {
 
     /** 离屏画一张图并编码。jpeg 为 false 时用 PNG */
     byte[] render(int w, int h, boolean jpeg, Draw d) throws Exception;
+
+    /** 屏上真正显示的画面，JPEG，最宽 width。没有自己的画面在上面，或者取不到，返回 null */
+    default byte[] grab(String screen, int width) { return null; }
+
+    /** 随应用带着的文件，比如 web/art/thumb/cat.webp。没有就返回 null */
+    default byte[] asset(String path) { return null; }
+
+    /** 替手机在中控页上点一下，位置是 0~1。中控页不在前面时返回 false，由核心自己的界面来接 */
+    default boolean tap(float fx, float fy) { return false; }
+
+    /** 在中控页和“采集和调试”之间换。应用不在前面时返回 false */
+    default boolean tools(boolean on) { return false; }
 
     /** 诊断报告里的环境信息，不含车架号、位置、序列号 */
     Map<String, Object> facts();

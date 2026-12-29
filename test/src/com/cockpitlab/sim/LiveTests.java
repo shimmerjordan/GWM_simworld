@@ -1,0 +1,497 @@
+package com.cockpitlab.sim;
+
+import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.net.Garage;
+import com.cockpitlab.core.net.PageApi;
+import com.cockpitlab.core.sig.Live;
+import com.cockpitlab.core.sig.LogClock;
+import com.cockpitlab.core.sig.QnxParser;
+import com.cockpitlab.core.sig.Sig;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
+
+import static com.cockpitlab.sim.T.*;
+
+/** 实时数据这一路：日志的时刻、解析、给网页的数据表、页面接口、浏览器仿真器。日志样本都是实车上的原话。 */
+final class LiveTests {
+    /** 收下解析结果，值和时刻都记 */
+    static class Got implements QnxParser.Sink {
+        final Map<String, Object> v = new TreeMap<>();
+        final List<String> all = new ArrayList<>();
+        @Override public void num(Sig s, double x) { live(s.key, x); }
+        @Override public void text(Sig s, String x) { json(s.key, x); }
+        @Override public void live(String k, double x) { json(k, x); }
+        @Override public void json(String k, Object x) { v.put(k, x); all.add(k + "=" + x); }
+    }
+
+    private static String avas(String s) { return "Dec 29 18:31:15.557                avasSvr.1757312                 slog      0  [signalAdapter][243]" + s; }
+    private static String pro(String s) { return "Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast " + s + " ;  "; }
+    private static String door(int fl, int fr, int rl, int rr, int t) {
+        return "Dec 29 18:25:33.876               vt_avm.380992..0                 slog      0  [VTHMI_SetVehclDoorSts][3178]DriverDoorSts:" + fl + ",LHRDoorSts:" + rl + ",PsngrDoorSts:" + fr + ",RHRDoorSts:" + rr + ",TrunkDoorSts:" + t;
+    }
+
+    static final String[] SAMPLES = {
+            avas("CSA2_SteerWheelAngSign value:1"), avas("ESP_FD2_VehSpd value:23.456"), avas("R_PBOX1_LTurnLmpSts_R_PBox value:1"), pro("4194329,0 7.500000"), pro("65578,0 1 0 0 0 0 0 0 0 -1"), door(1, 0, 0, 0, 0),
+            "Dec 29 18:30:20.257                avasSvr.1757312                 slog      0  [writeData][358][AVAS-OTHER]receive mode:2, gear:0, speed:0.000, speedValid:1, engineRuning:1, power mode:2, powermodValid:1",
+            "Dec 29 18:31:10.197                     HMI.471110                  HMI      0  [adasDps.hpp][68] NTF_AllTartgets i=1 [t= 1 x=45 y=-3 h=0 d=1 c=6",
+            "Dec 29 18:31:10.472                     HMI.471110                  HMI      0  [adasDps.hpp][34] NTF_LineAndRoad i=5 [c0=495 c1=0 c2=1104 c3=0]",
+            "Dec 29 18:26:15.251                    CLST.471108                 CLST      0  [BroadcastTPMS][667]ClusterBaseServer: FL: 1, 0, 222, 1, 0, 57, 0",
+            "Dec 29 19:44:24.082                    CLST.471108                 CLST      0  [BroadcastDriveMode4L][378]ClusterBaseServer: nDriveMode = 12",
+            "Dec 29 18:30:43.246                    CLST.471108                 CLST      0  [BroadcastTripComputer][769]TC data: 0, 77056, 65535, 58, 0, 1, 65535, 44, 533, 1, 1, 74, 8, 103, 65535, 65535",
+            "Dec 29 18:31:09.376                    CLST.471108                 CLST      0  [onTurnLampBroadcast][196]TurnLamp left:0, right:1",
+            "Dec 29 18:31:08.976                     HUD.684108                  HUD*     0  ADAS pilot data received. LeftColor:0, RightColor:0, AccStatus:3, AccSpeedStatus:1, AccSpeed:30, TjaIcaStatus:0, TjaIcaAngle:0, Tjaicaicu3state:0, BSDRightRearWarning:0, BSDLeftRearWarning:1",
+            "Dec 29 19:44:01.622                     HUD.684108                  HUD      0  Broadcast settings to HMI. DisplaySwitch:1, DriverDisplaySwitch:0, NaviDisplaySwitch:1, PhoneDisplaySwitch:0, RotationLevel:9, HeightLevel:9",
+            "Dec 29 18:31:10.069                   GAUGE.684106                GAUGE*     0  ProcessSpeedo speedo.VehSpdCalculated 19 speedo.VehSpdMax 2600 speedo.VehSpdUnit 0 speedo.VehRunningSts 0 speedo.RedDispaly 0 speedo.VehSpdReal 62 speedo.VehSpdAnalog 19",
+            "Dec 29 18:33:02.400                    CLST.471108                 CLST      0  [BroadcastODO][443]ClusterBaseServer: ODO value = 12681, uints = 0, valid = 0, hev_value = 10824"};
+
+    static void add() {
+        SUITES.put("实时数据", g -> {
+            g.test("日志时刻：晚到的认得出，改时钟、跨年不受影响", () -> {
+                LogClock c = new LogClock();
+                eq(1000L, c.at("Dec 29 18:25:33.876 a", 1000));
+                eq(1200L, c.at("Dec 29 18:25:34.076 a", 1200));
+                eq(0L, c.lag());
+                // 晚到两秒：算出来还是写下的时刻
+                near(1700, c.at("Dec 29 18:25:34.576 a", 3700), 12);
+                near(2000, c.lag(), 12);
+                // 认不出时刻的当成刚写的
+                eq(5000L, c.at("没有时刻", 5000));
+                eq(5000L, c.at("Foo 29 18:25:34.576 a", 5000));
+                eq(5000L, c.at("Dec 2x 18:25:34.576 a", 5000));
+                // 日期个位数时前面是空格
+                c.reset();
+                eq(10L, c.at("Dec  9 23:59:59.990 a", 10));
+                eq(30L, c.at("Dec 10 00:00:00.010 a", 30));
+                // 跨年时算出来会倒退一年，要重新对
+                c.reset();
+                eq(10L, c.at("Dec 31 23:59:59.990 a", 10));
+                eq(30L, c.at("Jan  1 00:00:00.010 a", 30));
+                eq(0L, c.lag());
+                // 那边把时钟往回拨半秒：慢慢跟上，不会一直算旧
+                c.reset();
+                c.at("Dec 29 18:00:01.000 a", 1000);
+                for (int i = 1; i < 1200; i++) c.at(String.format(Locale.US, "Dec 29 18:%02d:%02d.500 a", i / 60, i % 60), 1000 + i * 1000L);
+                yes(c.lag() < 5, "二十分钟还没跟上，差 " + c.lag());
+            });
+            g.test("日志解析：方向、车门、机盖、胎压、模式、HUD 开关", () -> {
+                QnxParser p = new QnxParser();
+                Got o = new Got();
+                p.feed(pro("4194329,0 7.500000"), 1000, false, o);
+                p.feed(avas("CSA2_SteerWheelAngSign value:1"), 1010, false, o);
+                eq(-7.5, o.v.get("steer"));
+                p.feed(avas("CSA2_SteerWheelAngSign value:0"), 1020, false, o);
+                eq(7.5, o.v.get("steer"));
+                // 两个程序先后报同一扇门，中间不能误报机盖
+                p.feed(pro("65578,0 1 0 0 0 0 0 0 0 -1"), 2000, false, o);
+                p.feed(door(1, 0, 0, 0, 0), 2001, false, o);
+                eq(1.0, o.v.get("dFL"));
+                eq(0.0, o.v.get("dRR"));
+                p.feed(avas("EPB value:0"), 4000, false, o);
+                eq(0.0, o.v.get("dH"));
+                // 总线上多开了一个，环视没说是哪扇门：机盖
+                p.feed(pro("65578,0 1 0 0 0 1 0 0 0 -1"), 5000, false, o);
+                eq(0.0, o.v.get("dH"));
+                p.feed(avas("EPB value:0"), 5700, false, o);
+                eq(1.0, o.v.get("dH"));
+                p.feed(pro("65578,0 1 0 0 0 0 0 0 0 -1"), 6000, false, o);
+                eq(0.0, o.v.get("dH"));
+                for (String s : SAMPLES) p.feed(s, 9000, false, o);
+                eq(222.0, o.v.get("tp0"));
+                eq(17.0, o.v.get("tt0"));
+                eq("snow", o.v.get("mode"));
+                eq(103.0, o.v.get("ev"));
+                eq(533.0, o.v.get("range"));
+                eq(1.0, o.v.get("hudSw"));
+                eq(0.0, o.v.get("hudDrv"));
+                eq(1.0, o.v.get("acc"));
+                eq(1.0, o.v.get("bsdL"));
+                eq(0.0, o.v.get("bsdR"));
+            });
+            g.test("转向灯：灯泡一亮一灭，还原成开着没有", () -> {
+                QnxParser p = new QnxParser();
+                Got o = new Got();
+                long t = 10000;
+                for (int i = 0; i < 6; i++, t += 710) {
+                    p.feed(avas("R_PBOX1_LTurnLmpSts_R_PBox value:1"), t, false, o);
+                    eq(1.0, o.v.get("blink"));
+                    eq(2.0, o.v.get("turn"));
+                    p.feed(avas("R_PBOX1_LTurnLmpSts_R_PBox value:0"), t + 355, false, o);
+                    eq(0.0, o.v.get("blink"));
+                    eq(2.0, o.v.get("turn"));
+                }
+                p.feed(avas("EPB value:0"), t + 600, false, o);
+                eq(0.0, o.v.get("turn"));
+            });
+            g.test("周围的车：空位不算，往前往右为正", () -> {
+                QnxParser p = new QnxParser();
+                Got o = new Got();
+                for (int i = 0; i < 20; i++) p.feed("Dec 29 18:31:10.197                     HMI.471110                  HMI      0  [adasDps.hpp][68] NTF_AllTartgets i=" + i + (i == 1 ? " [t= 1 x=45 y=-3 h=0 d=1 c=6" : i == 3 ? " [t= 2 x=120 y=34 h=0 d=1 c=6" : i > 5 ? " [t= 1 x=4095 y=0 h=0 d=0 c=0" : " [t= 1 x=0 y=0 h=0 d=0 c=0"), 1000, false, o);
+                eq("[[-0.3,9.2,0,1],[3.4,16.7,1,0]]", Json.write(o.v.get("tgt")));
+            });
+            g.test("车速：先到的那路优先，断了换另一路，历史的不算", () -> {
+                QnxParser p = new QnxParser();
+                Got o = new Got();
+                yes(!p.feed(avas("ESP_FD2_VehSpd value:23.4"), 1000, true, o) && !o.v.containsKey("speed"), "历史里的车速不能用");
+                p.feed(avas("ESP_FD2_VehSpd value:23.4"), 2000, false, o);
+                p.feed(pro("3342356,0 22.0"), 2030, false, o);
+                eq(23.4, o.v.get("speed"));
+                p.feed(pro("3342356,0 25.5"), 2500, false, o);
+                eq(25.5, o.v.get("speed"));
+                p.feed(avas("ESP_FD2_VehSpd value:0.1"), 2600, false, o);
+                eq(0.0, o.v.get("speed"));
+            });
+            g.test("残缺、乱七八糟的日志不出错", () -> {
+                QnxParser p = new QnxParser();
+                LogClock c = new LogClock();
+                Live l = new Live("x");
+                Got o = new Got() {
+                    @Override public void live(String k, double x) { l.put(k, x, 1); }
+                    @Override public void json(String k, Object x) { l.json(k, x, 1); }
+                };
+                Random r = new Random(7);
+                long t = 1000;
+                for (String s : SAMPLES) for (int i = 0; i <= s.length(); i++) { c.at(s.substring(0, i), ++t); p.feed(s.substring(0, i), t, i % 2 == 0, o); p.feed(s.substring(i), t, false, o); }
+                for (int n = 0; n < 20000; n++) {
+                    char[] b = SAMPLES[r.nextInt(SAMPLES.length)].toCharArray();
+                    for (int k = r.nextInt(6); k >= 0; k--) b[r.nextInt(b.length)] = "0123456789 -.,:=[]abcXYZ\u4e2d\0".charAt(r.nextInt(26));
+                    c.at(new String(b), ++t);
+                    p.feed(new String(b), t, false, o);
+                }
+                // 坏数字到不了页面
+                String s1 = l.diff(0, 1, 0);
+                yes(l.keys().size() > 20 && !s1.contains("NaN") && !s1.contains("Infinity"), s1);
+                Json.parseObj(s1);
+                l.put("a", Double.NaN, 1);
+                l.put("a", Double.POSITIVE_INFINITY, 1);
+                eq(null, l.get("a"));
+            });
+            g.test("积压的旧车速不能盖掉新的定位车速", () -> {
+                com.cockpitlab.core.sig.SignalStore t = new com.cockpitlab.core.sig.SignalStore();
+                yes(t.put(Sig.SPEED, 60, QnxParser.SRC, 12, 10000), "第一个没收");
+                yes(!t.put(Sig.SPEED, 58, "定位", 5, 11000), "日志还新鲜，定位的不该收");
+                yes(t.put(Sig.SPEED, 50, "定位", 5, 12600), "日志过期了，定位的该收");
+                yes(!t.put(Sig.SPEED, 59, QnxParser.SRC, 12, 10100), "两秒半以前的车速盖掉了新的");
+                near(50, t.num(Sig.SPEED, 12700), 0);
+                yes(t.put(Sig.SPEED, 49, QnxParser.SRC, 12, 12650), "日志追上来了该收");
+            });
+            g.test("数据表：只给变了的，断开的来源要清掉", () -> {
+                Live l = new Live("r1");
+                l.put("speed", 12.5, 100);
+                l.put("fuel", 73, 100);
+                l.text("title", "歌", 100);
+                Map<String, Object> m = Json.parseObj(l.diff(0, 120, 0));
+                eq(true, m.get("clear"));
+                eq("r1", m.get("run"));
+                eq(3, Json.obj(m.get("v")).size());
+                long seq = (long) Json.num(m, "seq", 0);
+                eq("", l.diff(seq, 130, 0));
+                // 同一个值再来：车速每次都给，别的四分之一秒内不重复给
+                l.put("fuel", 73, 200);
+                l.put("speed", 12.5, 200);
+                m = Json.parseObj(l.diff(seq, 210, 0));
+                eq("[speed]", Json.obj(m.get("v")).keySet().toString());
+                eq(null, m.get("clear"));
+                seq = (long) Json.num(m, "seq", 0);
+                l.drop("title");
+                l.drop("fuel");
+                m = Json.parseObj(l.diff(seq, 220, 0));
+                eq(true, m.get("clear"));
+                yes(!Json.obj(m.get("v")).containsKey("title"), "断开的还在");
+                eq("[73,0]", Json.write(Json.obj(m.get("v")).get("fuel")));
+                // 日志心跳单独变，一秒说一次
+                seq = (long) Json.num(m, "seq", 0);
+                l.alive(5000);
+                eq("", l.diff(seq, 5000, 4500));
+                yes(!l.diff(seq, 5000, 3000).isEmpty(), "心跳没送出去");
+                l.settings(Json.map("theme", "cat"));
+                m = Json.parseObj(l.diff(seq, 5000, 5000));
+                eq("cat", Json.obj(m.get("set")).get("theme"));
+                // 应用重启后序号从头来，页面拿着旧序号也能全部收到
+                eq(true, Json.parseObj(new Live("r2").diff(999999, 1, 0)).get("clear"));
+            });
+            g.test("数据表：断电记住油量里程，不记车速；本次行程", () -> {
+                File f = new File(tmp(), "last.json");
+                Live l = new Live("a");
+                l.put("speed", 60, 100);
+                l.put("fuel", 73.3, 100);
+                l.put("odo", 12681, 100);
+                l.trip(100, 1_000_000);
+                l.put("odo", 12691.5, 200);
+                l.trip(200, 1_600_000);
+                near(10.5, ((Number) l.get("trip")).doubleValue(), 1e-6);
+                near(600, ((Number) l.get("tripT")).doubleValue(), 1);
+                l.save(f);
+                Live n = new Live("b");
+                n.load(f);
+                eq(73.3, n.get("fuel"));
+                eq(0L, n.at("fuel"));
+                eq(null, n.get("speed"));
+                // 停半小时算同一段，停三小时算新的
+                n.put("odo", 12691.5, 300);
+                n.trip(300, 1_600_000 + 1800_000);
+                near(10.5, ((Number) n.get("trip")).doubleValue(), 1e-6);
+                n.trip(400, 1_600_000 + 1800_000 + 3 * 3600_000L);
+                near(0, ((Number) n.get("trip")).doubleValue(), 1e-6);
+                Files.writeString(f.toPath(), "{坏的");
+                Live k = new Live("c");
+                k.load(f);
+                eq(null, k.get("fuel"));
+            });
+        });
+
+        SUITES.put("页面接口", g -> {
+            Sim s = new Sim(tmp(), UiTests.SCREENS);
+            Cockpit c = s.start();
+            PageApi api = new PageApi(c);
+            Garage garage = new Garage(c);
+            api.extra((a, m) -> a.equals("facts") ? Json.map("x", 1) : garage.act(a, m));
+            g.test("状态、设置、演示", () -> {
+                Map<String, Object> m = ask(api, "state");
+                eq(2, Json.arr(m.get("outs")).size());
+                eq(1, m.get("x"));
+                eq("tank400", Json.obj(m.get("set")).get("car"));
+                ask(api, "web", "set", Json.map("theme", "cat", "hudZoom", 1.2, "paint", "#ff8800", "没有的", 1));
+                Map<String, Object> w = c.web();
+                eq("cat", w.get("theme"));
+                eq("#ff8800", w.get("paint"));
+                yes(!w.containsKey("没有的"), "收了不认识的设置");
+                // 类型不对、带路径的都不收
+                ask(api, "web", "set", Json.map("theme", 5, "car", "../../x", "hudZoom", "大"));
+                eq("cat", c.web().get("theme"));
+                eq("tank400", c.web().get("car"));
+                near(1.2, ((Number) c.web().get("hudZoom")).doubleValue(), 1e-9);
+                ask(api, "demo", "on", true, "scene", "trail");
+                eq("trail", c.web().get("demo"));
+                ask(api, "demo", "on", false);
+                eq("", c.web().get("demo"));
+            });
+            g.test("说错话时给出原因，不会崩", () -> {
+                for (String q : new String[]{"", "{", "[]", "null", "{}", "{\"act\":5}", "{\"act\":\"没有\"}", "{\"act\":\"project\"}", "{\"act\":\"project\",\"out\":\"x\",\"display\":9}", "{\"act\":\"save\"}", "{\"act\":\"takeCar\",\"path\":\"C:/x\"}"}) {
+                    Map<String, Object> m = Json.parseObj(api.call(q));
+                    yes(m.get("error") instanceof String && !((String) m.get("error")).isEmpty(), q + " → " + m);
+                }
+            });
+            g.test("车型文件：分块存、断了要重来、只收 .car、删掉后换回自带的", () -> {
+                byte[] car = car("我的车", "my-car", 200000);
+                int cut = 90000;
+                eq(true, ask(api, "save", "kind", "model", "id", "a1", "at", 0, "data", b64(car, 0, cut)).get("ok"));
+                yes(ask(api, "save", "kind", "model", "id", "a1", "at", 5, "data", b64(car, cut, car.length)).containsKey("error"), "中间断了还照收");
+                eq(0, Json.arr(ask(api, "cars").get("cars")).size());
+                eq(true, ask(api, "save", "kind", "model", "id", "a1", "at", cut, "last", true, "data", b64(car, cut, car.length)).get("ok"));
+                File f = new File(Garage.dir(c), "cars/a1/model.bin");
+                yes(java.util.Arrays.equals(car, Files.readAllBytes(f.toPath())), "存下来的不一样");
+                Map<String, Object> one = Json.obj(Json.arr(ask(api, "cars").get("cars")).get(0));
+                eq("我的车", one.get("name"));
+                for (String id : new String[]{"", "../x", "A", "a b", "a".repeat(33)}) yes(ask(api, "save", "kind", "model", "id", id, "at", 0, "data", "").containsKey("error"), "收了这个名字：" + id);
+                yes(ask(api, "save", "kind", "model", "id", "a2", "at", 70L << 20, "data", "AAAA").containsKey("error"), "太大也收");
+                yes(ask(api, "save", "kind", "photo", "at", 0, "data", "不是").containsKey("error"), "坏内容也收");
+                // 从 Download 里导入
+                c.pf.shared().mkdirs();
+                File in = new File(c.pf.shared(), "朋友的车.car"), bad = new File(c.pf.shared(), "假的.car");
+                Files.write(in.toPath(), car);
+                Files.writeString(bad.toPath(), "不是车");
+                Files.write(new File(c.pf.shared(), "x.txt").toPath(), car);
+                List<Object> l = Json.arr(ask(api, "carFiles").get("files"));
+                eq(2, l.size());
+                yes(ask(api, "takeCar", "path", bad.getPath()).containsKey("error"), "假的也收");
+                yes(ask(api, "takeCar", "path", new File(c.pf.shared(), "x.txt").getPath()).containsKey("error"), "不在名单上的也收");
+                eq(2, Json.arr(ask(api, "takeCar", "path", in.getPath()).get("cars")).size());
+                ask(api, "web", "set", Json.map("car", "my.my-car"));
+                eq("my.my-car", c.web().get("car"));
+                eq(1, Json.arr(ask(api, "dropCar", "id", "my-car").get("cars")).size());
+                eq("tank400", c.web().get("car"));
+            });
+            s.quit();
+        });
+
+        SUITES.put("网页仿真", g -> {
+            File caps = tmp();
+            cap(caps, "试车0101", 700);
+            cap(caps, "太短", 5);
+            FakeQnx q = new FakeQnx(0, false);
+            Sim s = new Sim(tmp(), UiTests.SCREENS);
+            s.qnx(q);
+            WebSim w = new WebSim(s, q, new File("web"), caps);
+            int port = w.start(0);
+            s.onStart = c -> { c.foregroundOnly(false); c.qnxLink(true); };
+            s.start();
+            String at = "http://127.0.0.1:" + port;
+            g.test("只给本机的仿真页面用，读不到别的文件", () -> {
+                String me = "127.0.0.1:" + port;
+                eq(200, code(port, "/web/sim.html", null, me));
+                eq(200, code(port, "/web/sim.html", "http://" + me, me));
+                eq(403, code(port, "/web/sim.html", "http://evil.example", me));
+                eq(403, code(port, "/live", "null", me));
+                eq(403, code(port, "/live", null, "evil.example:" + port));
+                eq(404, code(port, "/web/none.js", null, me));
+                for (String p : new String[]{"/web/../tools/build.py", "/web/..%2ftools/build.py", "/web/C:/Windows/win.ini", "/cars/../../x", "/tools/build.py", "/keys/password.txt"}) {
+                    int k = code(port, p, null, me);
+                    yes(k == 400 || k == 404, p + " → " + k);
+                }
+            });
+            g.test("虚拟车开起来，页面跟着变", () -> {
+                doit(at, "{\"do\":\"scene\",\"id\":\"highway\"}");
+                Map<String, Object> v = until(at, "车速上来", 25000, x -> num(x, "speed") > 20 && x.containsKey("gear") && x.containsKey("tgt") && x.containsKey("odo"));
+                yes(String.valueOf(((List<?>) v.get("gear")).get(0)).startsWith("D"), "挡位 " + v.get("gear"));
+                for (String k : new String[]{"power", "steer", "soc", "fuel", "odo", "volt", "eng", "hyb", "mode", "four", "tgt", "dFL"}) yes(v.containsKey(k), "没有 " + k);
+            });
+            g.test("日志卡住：车速改用定位的，积压的旧车速不顶替；放开后接回来", () -> {
+                doit(at, "{\"do\":\"cut\",\"on\":true}");
+                T.await("换成定位的车速", 6000, () -> "定位".equals(from(s)));
+                doit(at, "{\"do\":\"cut\",\"on\":false}");
+                T.await("日志接回来", 15000, () -> QnxParser.SRC.equals(from(s)));
+            });
+            g.test("开门、松安全带", () -> {
+                doit(at, "{\"do\":\"scene\",\"id\":\"park\"}");
+                doit(at, "{\"set\":{\"dFR\":1,\"dT\":1,\"belt\":1}}");
+                until(at, "右前门、尾门开了", 8000, x -> num(x, "dFR") == 1 && num(x, "dT") == 1 && num(x, "dFL") == 0 && num(x, "belt") == 1);
+                doit(at, "{\"set\":{\"dFR\":0,\"dT\":0,\"belt\":0}}");
+                until(at, "关上了", 8000, x -> num(x, "dFR") == 0 && num(x, "dT") == 0 && num(x, "belt") == 0);
+            });
+            g.test("重放采集：值按录的来，虚拟的导航和定位不混进来", () -> {
+                doit(at, "{\"do\":\"scene\",\"id\":\"city\"}");
+                until(at, "有导航", 8000, x -> x.containsKey("navIcon"));
+                List<Object> l = Json.arr(Json.parse(post(at + "/sim/do", "{\"do\":\"caps\"}")));
+                eq(1, l.size());
+                eq("试车0101", Json.obj(l.get(0)).get("id"));
+                eq(404, tryPost(at + "/sim/do", "{\"do\":\"replay\",\"id\":\"../x\"}"));
+                doit(at, "{\"do\":\"replay\",\"id\":\"试车0101\",\"from\":0}");
+                Map<String, Object> v = until(at, "录的车速", 12000, x -> num(x, "speed") == 33.5);
+                yes(!v.containsKey("navIcon") && !v.containsKey("pitch") && !v.containsKey("title"), "混进了虚拟车的数据 " + v.keySet());
+                doit(at, "{\"do\":\"stopReplay\"}");
+            });
+            g.test("重放到头：断一下线，应用重新连上，从头再来", () -> {
+                doit(at, "{\"do\":\"scene\",\"id\":\"park\"}");
+                File d = new File(tmp(), "两段"), f = new File(d, "timeline.txt");
+                yes(d.mkdirs(), "建不了 " + d);
+                StringBuilder b = new StringBuilder();
+                // 前一段要长过重新连上的时间
+                for (int i = 0; i < 400; i++) b.append("Q ").append(i * 20).append(' ').append(avas("ESP_FD2_VehSpd value:" + (i < 350 ? "33.500000" : "44.500000"))).append('\n');
+                Files.writeString(f.toPath(), b);
+                Replay r = new Replay(q, f, 0, null);
+                try {
+                    until(at, "后一段的车速", 15000, x -> num(x, "speed") == 44.5);
+                    until(at, "又回到前一段", 15000, x -> num(x, "speed") == 33.5);
+                    eq("两段", r.state().get("id"));
+                    eq("", r.state().get("error"));
+                } finally { r.stop = true; }
+            });
+            g.test("应用崩溃：画面留着最后一帧，自己重启", () -> {
+                doit(at, "{\"do\":\"crash\"}");
+                yes(!s.running(), "没停");
+                eq(503, tryPost(at + "/call", "{\"act\":\"state\"}"));
+                T.await("自己起来", 8000, s::running);
+                yes(Json.parseObj(post(at + "/call", "{\"act\":\"state\"}")).containsKey("version"), "起来后不回话");
+            });
+            s.quit();
+            q.close();
+        });
+    }
+
+    // ------------------------------------------------------------ 小工具
+
+    /** 现在的车速是谁给的 */
+    private static String from(Sim s) {
+        com.cockpitlab.core.sig.SignalStore.Val v = s.app().truth.get(Sig.SPEED, s.app().pf.up());
+        return v == null ? "" : v.src;
+    }
+
+    private static Map<String, Object> ask(PageApi api, String act, Object... kv) throws Exception {
+        Map<String, Object> m = Json.map(kv);
+        m.put("act", act);
+        return Json.parseObj(api.call(Json.write(m)));
+    }
+
+    private static String b64(byte[] b, int from, int to) { return Base64.getEncoder().encodeToString(java.util.Arrays.copyOfRange(b, from, to)); }
+
+    /** 最小的车型文件 */
+    static byte[] car(String name, String id, int pad) throws IOException {
+        byte[] j = Json.write(Json.map("mesh", List.of(Json.map("part", "body", "mat", "paint")), "template", Json.map("id", id, "name", name))).getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        o.write("CAR2".getBytes(StandardCharsets.US_ASCII));
+        for (int i = 0; i < 4; i++) o.write(j.length >> i * 8);
+        o.write(j);
+        byte[] r = new byte[pad];
+        new Random(1).nextBytes(r);
+        o.write(r);
+        return o.toByteArray();
+    }
+
+    /** 假的采集：每二十毫秒一行，车速一直是 33.5 */
+    private static void cap(File dir, String name, int lines) throws IOException {
+        File d = new File(dir, name);
+        yes(d.mkdirs(), "建不了 " + d);
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < lines; i++) b.append("Q ").append(i * 20).append(' ').append(avas("ESP_FD2_VehSpd value:33.500000")).append('\n');
+        Files.writeString(new File(d, "timeline.txt").toPath(), b);
+    }
+
+    private static HttpURLConnection open(String url) throws IOException {
+        HttpURLConnection h = (HttpURLConnection) URI.create(url).toURL().openConnection(java.net.Proxy.NO_PROXY);
+        h.setConnectTimeout(3000);
+        h.setReadTimeout(15000);
+        return h;
+    }
+
+    /** 自己写请求：地址原样送出去，还能冒充别的网站 */
+    private static int code(int port, String path, String origin, String host) throws IOException {
+        try (java.net.Socket k = new java.net.Socket("127.0.0.1", port)) {
+            k.setSoTimeout(5000);
+            k.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n" + (origin == null ? "" : "Origin: " + origin + "\r\n") + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            String l = new BufferedReader(new InputStreamReader(k.getInputStream(), StandardCharsets.UTF_8)).readLine();
+            return l == null ? 0 : Integer.parseInt(l.split(" ")[1]);
+        }
+    }
+
+    private static HttpURLConnection send(String url, String body) throws IOException {
+        HttpURLConnection h = open(url);
+        h.setDoOutput(true);
+        h.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+        return h;
+    }
+
+    private static int tryPost(String url, String body) throws IOException {
+        HttpURLConnection h = send(url, body);
+        try { return h.getResponseCode(); } finally { h.disconnect(); }
+    }
+
+    private static String post(String url, String body) throws IOException { return new String(send(url, body).getInputStream().readAllBytes(), StandardCharsets.UTF_8); }
+
+    private static void doit(String at, String body) throws Exception { eq(true, Json.parseObj(post(at + "/sim/do", body)).get("ok")); }
+
+    /** 页面收到的某个数，没有返回 NaN */
+    private static double num(Map<String, Object> v, String k) { return v.get(k) instanceof List<?> l && l.get(0) instanceof Number n ? n.doubleValue() : Double.NaN; }
+
+    /** 像页面一样接着 /live，把变化攒起来，直到条件成立 */
+    private static Map<String, Object> until(String at, String what, long ms, java.util.function.Predicate<Map<String, Object>> ok) throws Exception {
+        HttpURLConnection h = open(at + "/live?after=0");
+        long end = System.nanoTime() + ms * 1000000;
+        Map<String, Object> all = new TreeMap<>();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(h.getInputStream(), StandardCharsets.UTF_8))) {
+            for (String l; System.nanoTime() < end && (l = r.readLine()) != null; ) {
+                if (!l.startsWith("data: ")) continue;
+                Map<String, Object> m = Json.parseObj(l.substring(6));
+                if (m.containsKey("clear")) all.clear();
+                all.putAll(Json.obj(m.get("v")));
+                if (ok.test(all)) return all;
+            }
+        } finally { h.disconnect(); }
+        throw new AssertionError("等了 " + ms + " 毫秒还没有：" + what + "，收到 " + all);
+    }
+}

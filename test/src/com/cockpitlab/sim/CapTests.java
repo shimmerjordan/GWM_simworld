@@ -603,5 +603,18 @@ final class CapTests {
                 T.await("退出登录", 3000, () -> r.q.logins() == 0);
             }
         });
+        flow("QNX 实时喂数：读取电量与挡位，采集时自动让出连接、采完恢复", () -> {
+            try (Rig r = new Rig(true)) {
+                r.s.set(Sig.SOC, 88.0);
+                r.c.onUi(() -> { r.c.qnxLink(true); return null; });
+                T.await("QNX 实时读到电量 88", 12000, () -> Math.abs(r.c.sig.num(Sig.SOC, r.c.pf.up()) - 88.0) < 1.0);
+                r.start(Capture.EXTRA, "qnx date");
+                r.idle(15000);
+                yes(r.q.peak <= 2, "并发连接异常：" + r.q.peak);
+                T.await("采完后 QNX 实时数据恢复", 10000, () -> r.q.logins() == 1);
+                r.c.onUi(() -> { r.c.qnxLink(false); return null; });
+                T.await("断开后退出登录", 4000, () -> r.q.logins() == 0);
+            }
+        });
     }
 }

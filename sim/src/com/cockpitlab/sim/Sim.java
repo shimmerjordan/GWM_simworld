@@ -18,6 +18,8 @@ public final class Sim {
 
     public final SimPlatform.Machine machine;
     private final List<Platform.Screen> all = new ArrayList<>();
+    /** 压在原厂画面下面的屏 */
+    final java.util.Set<Integer> under = new java.util.TreeSet<>();
     /** 车辆网络上的真实值，应用只能通过 feed 看到它们 */
     final Map<Sig, Object> car = new EnumMap<>(Sig.class);
     volatile boolean carOnline = true;
@@ -25,6 +27,8 @@ public final class Sim {
     private volatile Cockpit app;
     private volatile SimPlatform pf;
     private volatile long restartAt;
+    /** 应用每次起来以后要做的事，在界面线程上 */
+    volatile java.util.function.Consumer<Cockpit> onStart;
     /** 每块屏最新一帧 */
     final Map<String, BufferedImage> frames = new ConcurrentHashMap<>();
     final Map<String, int[]> sizes = new ConcurrentHashMap<>();
@@ -107,6 +111,7 @@ public final class Sim {
         pf = p;
         app = c;
         status = "";
+        if (onStart != null) p.runUi(() -> onStart.accept(c));
         return c;
     }
 
@@ -117,6 +122,7 @@ public final class Sim {
         app = null;
         try { c.onUi(() -> { c.stop(); return null; }); }
         catch (Exception e) { c.halt(); }
+        pf.windows.clear();
         pf.kill();
         frames.clear();
     }
@@ -135,6 +141,7 @@ public final class Sim {
     /** 车机断电重启 */
     public synchronized void reboot(String why) {
         crash(why);
+        machine.frozen.clear();
         machine.boot++;
         machine.bootAt = System.nanoTime();
         machine.skew += 45000;

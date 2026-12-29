@@ -4,6 +4,8 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -17,15 +19,21 @@ import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
 import com.cockpitlab.core.theme.Theme;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 看两块屏现在画的是什么，投、保留、收回、换主题。 */
+/** 看两块屏现在画的是什么，投、保留、收回、换主题和导航方式。没在投的时候，图是所选主题的样图。 */
 final class ProjectPage extends Page {
     private final Map<String, Out> outs = new HashMap<>();
-    private TextView warn;
-    private LinearLayout themes;
+    private final List<Row> rows = new ArrayList<>();
+    private final Map<String, Bitmap> pics = new HashMap<>();
+    private TextView warn, mapNote;
+    /** 新画法的几排，和旧版画法的主题。车机用哪种就显示哪种 */
+    private LinearLayout looks, old, themes;
     private String themeKey = "";
     private Thread shots;
 
@@ -85,7 +93,7 @@ final class ProjectPage extends Page {
             int car = (int) Json.num(o, "pick", -1);
             if (car == pick) picked = false;
             if (!picked) pick = car;
-            Kit.set(state, trial ? "试投中，" + (int) Json.num(o, "left", 0) + " 秒后收回" : on ? "正在投 · 屏 " + (int) Json.num(o, "display", -1) : locked ? "已锁住" : "没有投");
+            Kit.set(state, trial ? "试投中，" + (int) Json.num(o, "left", 0) + " 秒后收回" : on ? "正在投 · 屏 " + (int) Json.num(o, "display", -1) : locked ? "已锁住" : "没有投，下面是样图");
             state.setTextColor(live ? Kit.LIVE : locked ? Kit.RED : Kit.SUB);
             frame.setBackgroundColor(live ? Kit.LIVE : Kit.LINE);
 
@@ -174,6 +182,73 @@ final class ProjectPage extends Page {
         }
     }
 
+    /** 一排能选的：仪表主题、HUD 样式、导航怎么显示 */
+    private final class Row {
+        final String key;
+        final LinearLayout in = Kit.row(a);
+        /** 刚在手机上选的，车机还没回话之前先按选好的显示 */
+        private String drawn = "", wish;
+        private long until;
+
+        Row(String key, String title, boolean small) {
+            this.key = key;
+            looks.addView(small ? Kit.text(a, title, 15, Kit.SUB, false) : Kit.title(a, title), Kit.wide(small ? 12 : 28));
+            HorizontalScrollView s = new HorizontalScrollView(a);
+            s.setHorizontalScrollBarEnabled(false);
+            s.addView(in);
+            looks.addView(s, Kit.wide(small ? 6 : 10));
+            rows.add(this);
+        }
+
+        void update(String now, List<Object> items) {
+            if (wish != null && (wish.equals(now) || SystemClock.uptimeMillis() > until)) wish = null;
+            String cur = wish == null ? now : wish;
+            if (drawn.equals(cur + items)) return;
+            drawn = cur + items;
+            in.removeAllViews();
+            for (Object o : items) {
+                final String id = Json.str(Json.obj(o), "id", ""), name = Json.str(Json.obj(o), "name", id);
+                View v = key.endsWith("Nav") ? word(name, id.equals(cur)) : card((key.equals("hud") ? "hud-" : "") + id, name, id.equals(cur));
+                v.setOnClickListener(x -> {
+                    wish = id;
+                    until = SystemClock.uptimeMillis() + 4000;
+                    link.act(e -> { wish = null; link.toast(Link.say(e)); a.changed(); }, "act", "web", "set", Json.map(key, id));
+                    a.changed();
+                });
+                in.addView(v, Kit.at(Kit.WRAP, Kit.WRAP, 0, in.getChildCount() == 0 ? 0 : 8, 0, 0, 0));
+            }
+        }
+    }
+
+    private TextView word(String name, boolean on) {
+        TextView t = Kit.text(a, name, 16, Kit.SUB, true);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(Kit.dp(48));
+        t.setPadding(Kit.dp(18), 0, Kit.dp(18), 0);
+        Kit.chip(t, on);
+        return t;
+    }
+
+    /** 样图和名字 */
+    private View card(String pic, String name, boolean on) {
+        Bitmap b = pics.get(pic);
+        if (b == null) try (InputStream in = a.getAssets().open("thumb/" + pic + ".webp")) { pics.put(pic, b = BitmapFactory.decodeStream(in)); } catch (IOException e) { b = null; }
+        if (b == null) return word(name, on);
+        LinearLayout c = Kit.col(a);
+        ImageView i = new ImageView(a);
+        i.setImageBitmap(b);
+        TextView t = Kit.text(a, name, 15, on ? Kit.INK : Kit.SUB, on);
+        t.setGravity(Gravity.CENTER);
+        c.addView(i, Kit.at(168, Math.round(168f * b.getHeight() / b.getWidth()), 0, 0, 0, 0, 0));
+        c.addView(t, Kit.wide(6));
+        c.setPadding(Kit.dp(4), Kit.dp(4), Kit.dp(4), Kit.dp(8));
+        GradientDrawable d = Kit.box(on ? Kit.FILL : Kit.PANEL, 6);
+        d.setStroke(Kit.dp(on ? 1.5f : 0), Kit.LIVE);
+        c.setBackground(d);
+        c.setClickable(true);
+        return c;
+    }
+
     @Override View build() {
         ScrollView s = new ScrollView(a);
         LinearLayout p = Kit.page(s);
@@ -184,12 +259,25 @@ final class ProjectPage extends Page {
         p.addView(outs.get("cluster").box, Kit.wide(8));
         p.addView(outs.get("hud").box, Kit.wide(28));
 
-        p.addView(Kit.title(a, "主题"), Kit.wide(28));
+        looks = Kit.col(a);
+        p.addView(looks, Kit.wide(0));
+        rows.clear();
+        new Row("theme", "仪表主题", false);
+        new Row("hud", "HUD 样式", false);
+        looks.addView(Kit.title(a, "导航"), Kit.wide(28));
+        new Row("clusterNav", "仪表", true);
+        new Row("hudNav", "HUD", true);
+        mapNote = Kit.text(a, "地图画面还没有允许，到车机的“导航”页点“允许”。", 14, Kit.SUB, false);
+        looks.addView(mapNote, Kit.wide(8));
+
+        old = Kit.col(a);
+        p.addView(old, Kit.wide(0));
+        old.addView(Kit.title(a, "主题"), Kit.wide(28));
         HorizontalScrollView hs = new HorizontalScrollView(a);
         hs.setHorizontalScrollBarEnabled(false);
         themes = Kit.row(a);
         hs.addView(themes);
-        p.addView(hs, Kit.wide(10));
+        old.addView(hs, Kit.wide(10));
 
         p.addView(Kit.title(a, "车机上的座舱工坊"), Kit.wide(28));
         p.addView(Kit.text(a, "在手机上看它的界面，点哪里就等于在车机上点哪里。", 14, Kit.SUB, false), Kit.wide(4));
@@ -206,6 +294,11 @@ final class ProjectPage extends Page {
             Out x = outs.get(Json.str(Json.obj(o), "id", ""));
             if (x != null) x.update(Json.obj(o), link.list("screens"));
         }
+        Map<String, Object> l = Json.obj(st.get("looks")), web = Json.obj(st.get("web"));
+        Kit.show(looks, !l.isEmpty());
+        Kit.show(old, l.isEmpty());
+        for (Row r : rows) r.update(Json.str(web, r.key, ""), Json.arr(l.get(r.key)));
+        Kit.show(mapNote, !Json.bool(web, "mapOk", false) && (Json.str(web, "clusterNav", "").equals("map") || Json.str(web, "hudNav", "").equals("map")));
         String now = Json.str(st, "theme", "");
         StringBuilder k = new StringBuilder(now);
         for (Object o : link.list("themes")) k.append('|').append(Json.str(Json.obj(o), "id", "")).append(Json.str(Json.obj(o), "name", ""));
@@ -214,11 +307,7 @@ final class ProjectPage extends Page {
         themes.removeAllViews();
         for (Object o : link.list("themes")) {
             final String id = Json.str(Json.obj(o), "id", "");
-            TextView t = Kit.text(a, Json.str(Json.obj(o), "name", id), 16, Kit.SUB, true);
-            t.setGravity(Gravity.CENTER);
-            t.setMinHeight(Kit.dp(48));
-            t.setPadding(Kit.dp(18), 0, Kit.dp(18), 0);
-            Kit.chip(t, id.equals(now));
+            TextView t = word(Json.str(Json.obj(o), "name", id), id.equals(now));
             t.setOnClickListener(v -> link.act(null, "act", "theme", "id", id));
             themes.addView(t, Kit.at(Kit.WRAP, Kit.WRAP, 0, themes.getChildCount() == 0 ? 0 : 8, 0, 0, 0));
         }

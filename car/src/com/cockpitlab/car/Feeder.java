@@ -2,6 +2,7 @@ package com.cockpitlab.car;
 
 import android.graphics.Canvas;
 import android.graphics.Picture;
+import android.graphics.PorterDuff;
 import android.os.Parcel;
 import android.os.Process;
 import android.os.SystemClock;
@@ -21,6 +22,9 @@ final class Feeder extends Thread {
     /** 系统刚给的画布和送图线程正在用的画布 */
     private Surface want, now;
     private boolean quit, busy;
+    /** 关闭前先往交换链刷几帧全透明画面，防止高通虚拟副屏（WIN_RENDER_SKIP）把最后一帧定格在原车仪表上 */
+    private int clearLeft;
+    private Runnable onCleared;
     /** 手上这一帧从什么时候开始送，0 表示没有在送。用不含休眠的时钟，车机睡一觉起来不会误判 */
     private long since;
     private int frames, cost, slowest, longestWait;
@@ -62,6 +66,23 @@ final class Feeder extends Thread {
     }
 
     synchronized void quit() {
+        clearLeft = 0;
+        onCleared = null;
+        next = null;
+        after = null;
+        quit = true;
+        notifyAll();
+    }
+
+    /**
+     * 安全收回：立刻丢弃待画帧，先连续向显存刷入 clearFrames 帧全透明（RGBA=0）以清空多级缓冲队列，
+     * 完成后再回调 onDone 去 dismiss 窗口，确保原厂仪表/HUD 不会残留最后一帧画面。
+     */
+    synchronized void clearAndQuit(int clearFrames, Runnable onDone) {
+        next = null;
+        after = null;
+        clearLeft = Math.max(0, clearFrames);
+        onCleared = onDone;
         quit = true;
         notifyAll();
     }
@@ -92,30 +113,79 @@ final class Feeder extends Thread {
 
     @Override public void run() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
-        while (true) {
-            Surface old, use;
-            Picture p = null;
-            Runnable done = null;
-            synchronized (this) {
-                while (!quit && now == want && (next == null || want == null)) pause(0);
-                old = now;
-                use = now = quit ? null : want;
-                if (use != null && next != null) {
-                    p = next;
-                    done = after;
-                    next = null;
-                    after = null;
-                    busy = true;
-                    if (since == 0) since = SystemClock.uptimeMillis();
+        Runnable finish = null;
+        try {
+            while (true) {
+                Surface old, use;
+                Picture p = null;
+                Runnable done = null;
+                int flush = 0;
+                synchronized (this) {
+                    while (!quit && now == want && (next == null || want == null)) pause(0);
+                    old = now;
+                    if (quit) {
+                        Surface target = want != null && want.isValid() ? want : now;
+                        if (clearLeft > 0 && target != null && target.isValid()) {
+                            use = now = target;
+                            flush = clearLeft;
+                            clearLeft = 0;
+                            finish = onCleared;
+                            onCleared = null;
+                        } else {
+                            use = now = null;
+                            finish = onCleared;
+                            onCleared = null;
+                        }
+                    } else {
+                        use = now = want;
+                        if (use != null && next != null) {
+                            p = next;
+                            done = after;
+                            next = null;
+                            after = null;
+                            busy = true;
+                            if (since == 0) since = SystemClock.uptimeMillis();
+                        }
+                    }
+                }
+                // 同一块屏同时只认一个画布，先放掉旧的
+                if (old != use && old != null) old.release();
+                if (flush > 0) {
+                    flushTransparent(use, flush);
+                    if (finish != null) { finish.run(); finish = null; }
+                    synchronized (this) {
+                        if (now == use) now = null;
+                        if (want != null && want != use) want.release();
+                        want = null;
+                    }
+                    use.release();
+                    return;
+                }
+                if (p != null) deliver(use, p, done);
+                else if (use == null) synchronized (this) {
+                    if (!quit) continue;
+                    if (want != null) { want.release(); want = null; }
+                    return;
                 }
             }
-            // 同一块屏同时只认一个画布，先放掉旧的
-            if (old != use && old != null) old.release();
-            if (p != null) deliver(use, p, done);
-            else if (use == null) synchronized (this) {
-                if (!quit) continue;
-                if (want != null) want.release();
+        } finally {
+            if (finish != null) finish.run();
+        }
+    }
+
+    /** 连续提交全透明帧并给合成器留出切页间隔，把双/三缓冲里的旧画面彻底清零 */
+    private void flushTransparent(Surface s, int count) {
+        for (int i = 0; i < count; i++) {
+            if (!s.isValid()) return;
+            try {
+                Canvas k = s.lockCanvas(null);
+                try { k.drawColor(0, PorterDuff.Mode.CLEAR); }
+                finally { s.unlockCanvasAndPost(k); }
+            } catch (RuntimeException e) {
                 return;
+            }
+            if (i + 1 < count) {
+                try { Thread.sleep(35); } catch (InterruptedException e) { return; }
             }
         }
     }

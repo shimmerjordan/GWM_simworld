@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.cockpitlab.car"
-    android:versionCode="2"
-    android:versionName="0.2.0">
+    android:versionCode="3"
+    android:versionName="0.3.0">
 
     <!-- 必须写明 28：坦克400 的车机会把没写的应用放进 810×320 的小窗 -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
@@ -43,6 +43,7 @@
         android:theme="@style/AppTheme">
 
         <uses-library android:name="android.car" android:required="false" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
         <!-- 告诉 Android Automotive：开车时也允许停留在这个界面（编辑功能由应用自己在行驶中锁住） -->
         <meta-data android:name="distractionOptimized" android:value="true" />
 
@@ -60,6 +61,9 @@
         </activity>
 
         <service android:name=".CockpitService" android:exported="false" />
+        <!-- 每块副屏的画面单独一个进程，哪个卡住都不影响别的 -->
+        <service android:name=".OutService$Cluster" android:exported="false" android:process=":cluster" />
+        <service android:name=".OutService$Hud" android:exported="false" android:process=":hud" />
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

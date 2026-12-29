@@ -95,6 +95,24 @@ public final class CenterUi {
 
     public void toast(String s) { toast = s; toastUp = c.pf.up(); }
 
+    /** 最近一次提示：什么时候、什么话。网页中控页靠它显示同一句 */
+    public Object[] said() { return new Object[]{toastUp, toast}; }
+
+    private Runnable home;
+    private boolean whole = true;
+
+    /** 从网页中控页进来时，左上角变成返回。whole 为 false 时只留数据、采集、调试、记录：投屏和主题在网页上 */
+    public void inside(Runnable home, boolean whole) {
+        this.home = home;
+        this.whole = whole;
+        if (!whole && ownPage(page)) go("capture");
+    }
+
+    public boolean whole() { return whole; }
+
+    /** 投屏、编辑、中控：网页画法用不到的三页 */
+    private static boolean ownPage(String p) { return p.equals("project") || p.equals("edit") || p.equals("dash"); }
+
     public void go(String p) {
         if (page.equals("edit") && !p.equals("edit") && editor != null && editor.dirty()) saveEdit();
         page = p;
@@ -300,14 +318,18 @@ public final class CenterUi {
 
     private void rail() {
         g.rect(0, 0, 272, lh, 0, RAIL);
-        t("座舱工坊", 40, 82, 40, Gfx.BOLD, 0, INK);
-        for (int i = 0; i < PAGES.length; i++) {
-            final String id = PAGES[i][0];
-            float y = 120 + i * 104;
+        if (home != null && held(0, 0, 272, 112)) g.rect(0, 0, 272, 112, 0, 0x18FFFFFF);
+        t(home != null ? "‹ 返回" : "座舱工坊", 40, 82, 40, Gfx.BOLD, 0, INK);
+        if (home != null) hit(0, 0, 272, 112, home);
+        float y = 16;
+        for (String[] p : PAGES) {
+            final String id = p[0];
+            if (!whole && ownPage(id)) continue;
+            y += 104;
             boolean on = page.equals(id);
             if (on) g.rect(0, y, 272, 96, 0, 0xFF252A2F);
             if (held(0, y, 272, 96)) g.rect(0, y, 272, 96, 0, 0x18FFFFFF);
-            t(PAGES[i][1], 40, y + 62, 38, Gfx.BOLD, 0, on ? INK : SUB);
+            t(p[1], 40, y + 62, 38, Gfx.BOLD, 0, on ? INK : SUB);
             if (id.equals("project") && c.anyLive()) g.circle(222, y + 49, 10, LIVE);
             if (id.equals("capture") && c.cap.busy()) g.circle(222, y + 49, 10, RED);
             if (id.equals("debug") && c.pairing.online(c.pf.up())) g.circle(222, y + 49, 10, GOOD);
@@ -352,7 +374,7 @@ public final class CenterUi {
         output(Theme.HUD, x1, hudW, 2);
         t("主题", x2, 92, 44, Gfx.BOLD, 0, INK);
         List<Theme> all = c.themes.all();
-        float listH = lh - 130 - 400;
+        float listH = lh - 130 - 504;
         beginPane("themes", x2, 130, side, listH, all.size() * 100);
         for (int i = 0; i < all.size(); i++) {
             final Theme th = all.get(i);
@@ -365,19 +387,23 @@ public final class CenterUi {
             hit(x2, y, side, 92, new Runnable() { @Override public void run() { c.useTheme(th.id); } });
         }
         endPane();
-        float y = lh - 372;
+        float y = lh - 476;
         btn("编辑这套主题", x2, y, side, 92, PLAIN, true, new Runnable() { @Override public void run() { openEditor(); } });
+        final boolean fgOnly = c.foregroundOnly();
+        toggle("仅前台投屏", "离开应用就收回", x2, y + 112, side, fgOnly, true, new Runnable() {
+            @Override public void run() { c.foregroundOnly(!fgOnly); }
+        });
         boolean any = false;
         for (String o : new String[]{Theme.CLUSTER, Theme.HUD}) {
             Platform.Screen s = c.picked(o);
             if (s != null && c.guard.trusted(o, s.sign())) any = true;
         }
         final boolean auto = c.prefs.bool("auto", false);
-        toggle("开机自动投", any ? "只投确认过的屏" : "先确认过一块屏", x2, y + 124, side, auto, any || auto, new Runnable() {
+        toggle("开机自动投", any ? "只投确认过的屏" : "先确认过一块屏", x2, y + 224, side, auto, any || auto, new Runnable() {
             @Override public void run() { c.prefs.set("auto", !auto); }
         });
         final boolean over = c.prefs.bool("overlay", false);
-        toggle("悬浮窗方式", "看不到画面时再开", x2, y + 240, side, over, !c.anyLive(), new Runnable() {
+        toggle("悬浮窗方式", "看不到画面时再开", x2, y + 336, side, over, !c.anyLive(), new Runnable() {
             @Override public void run() { c.prefs.set("overlay", !over); }
         });
     }
@@ -412,9 +438,12 @@ public final class CenterUi {
         }
 
         Runnable stop = new Runnable() { @Override public void run() { c.stopOut(out, "手动停止"); } };
+        Runnable restore = new Runnable() { @Override public void run() { c.restoreScreen(out); } };
         float half = (w - gap) / 2;
+        float g3 = 12, b1 = Math.round((w - g3 * 2) * 0.42f), b2 = Math.round((w - g3 * 2) * 0.27f), b3 = w - g3 * 2 - b1 - b2;
         if (o.state.equals(Guard.LOCKED)) {
             btn("解除锁定", x, act, half, 104, PLAIN, true, new Runnable() { @Override public void run() { c.unlock(out); } });
+            btn("恢复原厂", x + half + gap, act, half, 104, PLAIN, pick != null, restore);
             para(o.lockReason, x, act + 142, w, 28, RED, 2);
         } else if (o.state.equals(Guard.TRIAL)) {
             btn("画面正常，保留", x, act, half, 104, HOT, true, new Runnable() {
@@ -423,18 +452,21 @@ public final class CenterUi {
             btn("收回", x + half + gap, act, half, 104, PLAIN, true, stop);
             para("看一眼原车的转向灯、故障灯和挡位有没有被挡住。挡住了就点收回，再调安全区。", x, act + 142, w, 28, SUB, 2);
         } else if (o.state.equals(Guard.ON)) {
-            btn("停止", x, act, half, 104, PLAIN, true, stop);
-            btn("安全区", x + half + gap, act, half, 104, PLAIN, true, new Runnable() { @Override public void run() { calib = out; } });
+            btn("停止", x, act, b1, 104, PLAIN, true, stop);
+            btn("安全区", x + b1 + g3, act, b2, 104, PLAIN, true, new Runnable() { @Override public void run() { calib = out; } });
+            btn("恢复原厂", x + b1 + g3 + b2 + g3, act, b3, 104, HOT, true, restore);
         } else if (ask.equals(out)) {
             btn("已停好，试投", x, act, half, 104, HOT, true, new Runnable() { @Override public void run() { ask = ""; start(out, pick, true); } });
             btn("取消", x + half + gap, act, half, 104, PLAIN, true, new Runnable() { @Override public void run() { ask = ""; } });
             para("读不到车速和挡位。车停好、挂 P 挡了吗？", x, act + 142, w, 28, INK, 2);
         } else {
             boolean known = pick != null && c.guard.trusted(out, pick.sign());
-            btn(pick == null ? "先选一块屏" : known ? Theme.join("投到", Theme.screenName(out)) : "试投 15 秒", x, act, half, 104, HOT, pick != null && !c.guard.safeMode(),
+            btn(pick == null ? "先选一块屏" : known ? Theme.join("投到", Theme.screenName(out)) : "试投 15 秒", x, act, b1, 104, HOT, pick != null && !c.guard.safeMode(),
                     new Runnable() { @Override public void run() { start(out, pick, false); } });
-            btn("安全区", x + half + gap, act, half, 104, PLAIN, true, new Runnable() { @Override public void run() { calib = out; } });
+            btn("安全区", x + b1 + g3, act, b2, 104, PLAIN, true, new Runnable() { @Override public void run() { calib = out; } });
+            btn("恢复原厂", x + b1 + g3 + b2 + g3, act, b3, 104, PLAIN, pick != null, restore);
             if (c.guard.safeMode()) para("安全模式下不能投屏，到“记录”页解除。", x, act + 142, w, 28, RED, 2);
+            else if (Theme.HUD.equals(out)) para("提示：坦克400 的屏 3 为透明叠加层，无法盖住原厂 HUD，默认已用纯透明底减轻干扰。", x, act + 142, w, 26, SUB, 2);
         }
     }
 
@@ -582,7 +614,7 @@ public final class CenterUi {
             para("点画布上的控件来选中，拖动可以移动，拖右下角的圆点可以缩放。橙色细框以外默认留给原车指示灯，投出去时会裁掉。", x, 150, w, 30, SUB, 6);
             final String s = ed.screen();
             if (!s.equals(Theme.CENTER)) {
-                final boolean tr = c.prefs.bool("clear." + s, false);
+                final boolean tr = c.prefs.bool("clear." + s, Theme.HUD.equals(s));
                 toggle("透明底", "能看到下面的原车画面，要那块屏支持才有效", x, 420, w, tr, true, new Runnable() {
                     @Override public void run() { c.prefs.set("clear." + s, !tr); }
                 });

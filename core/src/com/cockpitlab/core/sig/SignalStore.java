@@ -62,17 +62,20 @@ public final class SignalStore {
         Val old = vals.get(s);
         // 有更可靠的来源且它还新鲜时，低优先级的不能覆盖
         if (old != null && old.prio > prio && now - old.at <= s.maxAge) return false;
+        // 日志积压时送来的是几秒前的值，不能盖掉现在的
+        if (old != null && now < old.at - 500) return false;
         vals.put(s, new Val(num, text, src, prio, now));
         return true;
     }
 
     public synchronized void drop(Sig s) { vals.remove(s); }
 
-    /** 只清掉某个来源的值，例如导航退出时 */
-    public synchronized void dropFrom(String src) {
+    /** 只清掉某个来源的值，例如导航退出时。返回清掉了哪些 */
+    public synchronized List<Sig> dropFrom(String src) {
         List<Sig> gone = new ArrayList<Sig>();
         for (Map.Entry<Sig, Val> e : vals.entrySet()) if (e.getValue().src.equals(src)) gone.add(e.getKey());
         for (Sig s : gone) vals.remove(s);
+        return gone;
     }
 
     /** 新鲜的值；没有或过期返回 null */

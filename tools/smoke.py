@@ -289,6 +289,39 @@ def finish(name):
 # ---------------------------------------------------------------- 车机
 
 
+def pictures(c):
+    """仪表和 HUD 各投一次：画面要自己出来、一直在动，收回后画面进程要退干净"""
+    find = lambda o: o['windows'] if 'windows' in o else next((x for x in map(find, [v for v in o.values() if isinstance(v, dict)]) if x), None)
+    c.do('demo', on=True)
+    for out, name, low in (('cluster', '仪表', 60000), ('hud', 'HUD', 8000)):
+        s = c.get('/api/state')
+        at = next(o['pick'] for o in s['outs'] if o['id'] == out)
+        # 1920×720 的有两块，编号大的那块在原厂仪表上面
+        want = max(x['id'] for x in s['screens'] if (x['w'], x['h']) == ((1920, 720) if out == 'cluster' else (480, 240)))
+        say(at == want, f'{name}自己认对了屏', f'认成了屏 {at}，应该是 {want}')
+        c.do('project', out=out, display=at, parked=True)
+        c.do('confirm', out=out)
+        w, end = {}, time.time() + 60
+        while time.time() < end and not w.get('ready'):
+            time.sleep(1)
+            w = next((x for x in find(c.get('/api/report')) or [] if x['out'] == out), {})
+        say(w.get('ready'), f'{name}的画面出来了', str(w))
+        time.sleep(6)
+        l = [next((x for x in find(c.get('/api/report')) or [] if x['out'] == out), {})]
+        time.sleep(4)
+        l.append(next((x for x in find(c.get('/api/report')) or [] if x['out'] == out), {}))
+        say(l[1].get('pulls', 0) > l[0].get('pulls', 0) and not l[1].get('restarts'), f'{name}的画面一直在动，没有重开过', str(l))
+        note(f'{name}：{l[1].get("page")}')
+        j = c.raw('GET', f'/api/shot?screen={out}&w=1920&type=jpg')
+        (OUT / f'{name}.jpg').write_bytes(j)
+        say(len(j) > low, f'{name}的画面不是空的', f'{len(j)} 字节')
+        c.do('stop', out=out)
+        time.sleep(4)
+        left = sh(f'ps -A -o ARGS | grep {CAR}:{out} | grep -v grep')
+        say(not left, f'{name}收回后，画面进程退干净了', left)
+    c.do('demo', on=False)
+
+
 def car():
     f = apk('test-car-*.apk')
     me = sh('am get-current-user') or '0'
@@ -304,7 +337,10 @@ def car():
     adbd = sh('pidof adbd')
     note(sh(f'am start -W -n {CAR}/.MainActivity').replace('\n', '，')[-200:])
     c = link()
-    c.do('tap', x=136 / 2736, y=584 / 980)
+    time.sleep(6)
+    shot('中控页')
+    say(len(c.raw('GET', '/api/shot?screen=center&w=1600&type=jpg')) > 60000, '手机上能看到中控页')
+    c.do('tools', on=True)
     time.sleep(1.5)
     shot('采集页')
 
@@ -312,12 +348,15 @@ def car():
     say(s['phase'] == 'steps', '开始停车采集', json.dumps(s, ensure_ascii=False)[:600])
     seen = []
 
+    # 同一台模拟器再跑一遍时，要和上次设的不一样
+    bright = 78 if sh('settings --user current get system screen_brightness').strip() == '77' else 77
+
     def step(c, s):
         n = s['step']
         if n['id'] == 'turn.left' and not seen:
             seen.append(1)
             shot('采集中')
-            sh('settings --user current put system screen_brightness 77')
+            sh(f'settings --user current put system screen_brightness {bright}')
             time.sleep(1.2)
         # 刚换步骤的 0.3 秒里按了不算，所以没走就再按
         if not n['auto'] and not n['settling']:
@@ -345,7 +384,7 @@ def car():
     say((z.read('adb/screen0.png') if 'adb/screen0.png' in z.namelist() else b'')[:8] == b'\x89PNG\r\n\x1a\n', '中控截图是完整的图片')
     t = text(z, 'timeline.txt')
     say(t.count('\nQ ') > 200, 'QNX 日志录进来了', f'{t.count(chr(10) + "Q ")} 行')
-    say('screen_brightness' in t and '-> 77' in t, '系统设置一变就记下来', '\n'.join(re.findall(r'\nS .*', t)[:10]))
+    say(re.search(rf'\nS \d+ system/screen_brightness \S+ -> {bright}\n', t), '系统设置一变就记下来', '\n'.join(re.findall(r'\nS .*', t)[:10]))
     say('\nP ' in t, '车辆属性录进来了')
     no = sh('getprop ro.serialno')
     say(not no or no not in t + text(z, 'android/getprop.txt') + (text(z, 'adb/getprop.txt') or ''), '序列号没有进包')
@@ -370,6 +409,7 @@ def car():
     got = [f['name'] for f in c.get('/api/files', root='shared')['items']]
     say(name in got and c.pull('shared', name) == c.pull('captures', name), '车机上点“存到下载目录”，包就到了公共下载目录', str(got))
     say(sh('pidof adbd') == adbd, '连了三次，系统的 adbd 一直没有重启', f'{adbd} -> {sh("pidof adbd")}')
+    pictures(c)
     clean()
     return finish('车机自检')
 
@@ -440,6 +480,10 @@ def phone():
     sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/side.jpg; content call --uri content://media --method scan_volume --arg external_primary')
     sh(f'am start -W -n {PHONE}/.MainActivity')
 
+    if press('投屏', 60) and press('萌猫', 40, scroll='down'):
+        time.sleep(1.5)
+        say(c.get('/api/state')['web']['theme'] == 'cat', '在手机上换了仪表主题', str(c.get('/api/state')['web']))
+        shot('手机-投屏页')
     if press('采集', 60):
         say(bool(seek('开始停车采集')), '手机连上车机，打开了采集页')
         shot('手机-采集页')

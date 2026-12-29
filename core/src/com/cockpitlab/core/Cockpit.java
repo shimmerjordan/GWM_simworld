@@ -13,9 +13,12 @@ import com.cockpitlab.core.net.Discovery;
 import com.cockpitlab.core.net.FileBox;
 import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.net.Pairing;
+import com.cockpitlab.core.sig.Live;
+import com.cockpitlab.core.sig.QnxFeed;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.SignalStore;
 import com.cockpitlab.core.sig.Tilt;
+import com.cockpitlab.core.theme.Looks;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.core.theme.ThemeStore;
 import com.cockpitlab.core.ui.CenterUi;
@@ -57,7 +60,10 @@ public final class Cockpit {
     public final Pairing pairing;
     public final FileBox files = new FileBox();
     public final Capture cap;
+    public final QnxFeed qnxFeed;
     public final CenterUi ui;
+    /** 网页画面用的实时数据 */
+    public final Live live;
 
     private final HttpServer http;
     private final Discovery discovery = new Discovery();
@@ -95,12 +101,16 @@ public final class Cockpit {
         themes = new ThemeStore(new File(pf.dir(), "themes"));
         theme = themes.orDefault(prefs.str("theme", "rings"));
         pairing = new Pairing(prefs);
+        live = new Live(run);
+        live.load(memory());
+        live.settings(web());
         files.root("inbox", "收到的文件", pf.inbox(), true);
         files.root("themes", "主题", new File(pf.dir(), "themes"), true);
         files.root("images", "主题图片", themes.images(), true);
         files.root("logs", "日志", new File(pf.dir(), "logs"), false);
         files.root("shared", "车机下载目录", pf.shared(), true);
         cap = new Capture(this);
+        qnxFeed = new QnxFeed(this);
         files.root("captures", "采集包", cap.folder(), false);
         http = new HttpServer(new DebugApi(this));
         ui = new CenterUi(this);
@@ -119,8 +129,10 @@ public final class Cockpit {
         running = true;
         beats.set(0);
         if (prefs.bool("demo", false)) sig.setDemo(true);
+        live.settings(web());
         if (prefs.bool("debug", false)) debug(true);
         if (prefs.bool("carlink", false)) carLink(true); else linkSource();
+        if (prefs.bool("qnxlink", false)) qnxLink(true); else qnxSource();
         pf.runUi(new Runnable() { @Override public void run() { uiThread = Thread.currentThread(); } });
         spawn("cockpit-tick", new Runnable() { @Override public void run() { loop(); } });
         spawn("cockpit-disk", new Runnable() { @Override public void run() { disk(); } });
@@ -137,8 +149,10 @@ public final class Cockpit {
     public void stop() {
         if (!running) return;
         for (Guard.Out o : guard.all()) if (live(o)) stopOut(o.name, "应用退出");
+        if (qnxFeed.enabled()) qnxFeed.stop();
         if (carOn()) { pf.carLink(false); guard.end(Guard.LINK); }
         guard.quit();
+        remember();
         halt();
         box.step("退出", "正常退出");
         box.close();
@@ -147,6 +161,7 @@ public final class Cockpit {
     /** 只停线程和端口，不碰投屏标记。仿真器用它模拟断电和崩溃 */
     public void halt() {
         running = false;
+        qnxFeed.stop();
         cap.kill();
         http.stop();
         discovery.stop();
@@ -198,17 +213,19 @@ public final class Cockpit {
 
     /** 日志和“还活着”的标记都在这个线程上写盘 */
     private void disk() {
-        long lastSecond = 0, told = 500;
+        long lastSecond = 0, told = 500, saved = pf.up();
         while (running) {
             box.flush();
             long up = pf.up(), slow = prefs.slowest();
             if (up - lastSecond >= 1000) { lastSecond = up; guard.beat(); }
+            if (up - saved >= 30000) { saved = up; remember(); }
             if (slow >= told * 2) { told = slow; box.warn("存储", "车机存储很慢，存一次设置花了 " + slow + " 毫秒"); }
             try { Thread.sleep(100); } catch (InterruptedException e) { return; }
         }
     }
 
     private void second() {
+        qnxFeed.tick();
         for (String name : guard.tick()) {
             stopOut(name, "试投时间到，没有确认，已自动收回");
             ui.toast(Theme.join(Theme.screenName(name), "没有确认，已自动收回"));
@@ -244,11 +261,15 @@ public final class Cockpit {
     // ------------------------------------------------------------ 数据
 
     /** 真实数据入口，任何线程可调用 */
-    public void feed(Sig s, double v, String src, int prio) {
-        long now = pf.up();
+    public void feed(Sig s, double v, String src, int prio) { feed(s, v, src, prio, pf.up()); }
+
+    /** now 是这个值产生的时刻，不是收到的时刻 */
+    public void feed(Sig s, double v, String src, int prio, long now) {
         cap.fed(s, v, src);
         if (!truth.put(s, v, src, prio, now)) return;
         sig.put(s, v, src, prio, now);
+        live.put(s.key, v, now);
+        if (s == Sig.ODO) live.trip(now, pf.wall());
         if (s == Sig.SPEED && v > 5 && sig.isDemo()) {
             pf.runUi(new Runnable() {
                 @Override public void run() { if (sig.isDemo()) { demo(false); ui.toast("车在行驶，已退出演示数据"); } }
@@ -256,9 +277,20 @@ public final class Cockpit {
         }
     }
 
-    public void feedText(Sig s, String v, String src, int prio) {
-        long now = pf.up();
-        if (truth.putText(s, v, src, prio, now)) sig.putText(s, v, src, prio, now);
+    public void feedText(Sig s, String v, String src, int prio) { feedText(s, v, src, prio, pf.up()); }
+
+    public void feedText(Sig s, String v, String src, int prio, long now) {
+        if (!truth.putText(s, v, src, prio, now)) return;
+        sig.putText(s, v, src, prio, now);
+        live.text(s.key, v, now);
+    }
+
+    private File memory() { return new File(pf.dir(), "last.json"); }
+
+    /** 油量、里程、胎压这些停车也要看的，记下来下次开机先用 */
+    private void remember() {
+        try { live.save(memory()); }
+        catch (IOException e) { box.warn("存储", "上次的油量和里程没有存下：" + e.getMessage()); }
     }
 
     // ------------------------------------------------------------ 姿态
@@ -304,13 +336,17 @@ public final class Cockpit {
         return "已记下，现在算水平";
     }
 
-    public void dropSource(String src) { truth.dropFrom(src); sig.dropFrom(src); }
+    public void dropSource(String src) {
+        for (Sig s : truth.dropFrom(src)) live.drop(s.key);
+        sig.dropFrom(src);
+    }
 
     public void demo(boolean on) {
         Boolean p = truth.parked(pf.up());
         if (on && Boolean.FALSE.equals(p)) { ui.toast("行驶中不能开演示数据"); return; }
         sig.setDemo(on);
         prefs.set("demo", on);
+        live.settings(web());
         for (Painter x : painters.values()) x.forget();
         box.step("数据", on ? "切到演示数据" : "切到实车数据");
     }
@@ -347,6 +383,48 @@ public final class Cockpit {
 
     private final Runnable linkOn = new Runnable() { @Override public void run() { carLink(true); } };
     private final Runnable linkOff = new Runnable() { @Override public void run() { carLink(false); } };
+    private final Runnable qnxOnRun = new Runnable() { @Override public void run() { qnxLink(true); } };
+    private final Runnable qnxOffRun = new Runnable() { @Override public void run() { qnxLink(false); } };
+
+    public boolean qnxOn() { return qnxFeed.enabled(); }
+
+    /** 只读连接车外 QNX 日志流：实时读取车速、挡位、功率、油量、电量、续航、总里程 */
+    public void qnxLink(boolean on) {
+        if (!on) {
+            prefs.set("qnxlink", null);
+            qnxFeed.stop();
+            box.step(QnxFeed.LABEL, "已断开");
+            qnxSource();
+            return;
+        }
+        if (guard.safeMode()) {
+            box.warn(QnxFeed.LABEL, "安全模式下不连 QNX");
+            qnxSource();
+            return;
+        }
+        prefs.set("qnxlink", true);
+        qnxFeed.start();
+        if (cap.busy()) qnxFeed.pause(true);
+    }
+
+    private void qnxSource() {
+        if (qnxFeed.enabled()) source(QnxFeed.LABEL, "已连接", "断 QNX", qnxOffRun);
+        else source(QnxFeed.LABEL, "未连接。连接后只读读取油量、电量、车速、功率和挡位", "连 QNX", qnxOnRun);
+    }
+
+    /** 安全策略：默认仅在应用位于前台时保持仪表/HUD 叠加，退到后台或关闭应用自动清空显存并收回 */
+    public boolean foregroundOnly() { return prefs.bool("fgOnly", true); }
+
+    public void foregroundOnly(boolean on) {
+        prefs.set("fgOnly", on);
+        box.step("投屏", on ? "已开启仅前台投屏（离开应用自动收回）" : "已允许后台保持投屏");
+    }
+
+    /** 应用退到后台或关闭时由 Activity 调用 */
+    public void onBackground() {
+        if (!foregroundOnly()) return;
+        for (Guard.Out o : guard.all()) if (live(o)) stopOut(o.name, "离开应用，已自动收回");
+    }
 
     private void linkSource() {
         Guard.Out o = guard.out(Guard.LINK);
@@ -384,6 +462,19 @@ public final class Cockpit {
         String sign = prefs.str("pick." + out, "");
         for (Platform.Screen s : pf.screens()) if (!s.main && s.sign().equals(sign)) return s;
         return null;
+    }
+
+    /** 这一路该用哪块屏：选过的还在就是它，不然按形状认一块。认出来的屏第一次投照样要先试投 */
+    public Platform.Screen target(String out) {
+        Platform.Screen best = picked(out);
+        if (best != null) return best;
+        for (Platform.Screen s : pf.screens()) {
+            boolean fit = Theme.HUD.equals(out) ? s.w <= 800 && s.h <= 480 : s.w >= 1000 && s.w >= s.h * 1.7;
+            if (s.main || !fit) continue;
+            // 坦克 400 有两块 1920×720：屏 1 在原厂仪表下面，投上去看不见，屏 2 在上面。所以取编号大的
+            if (best == null || (s.presentation != best.presentation ? s.presentation : s.id > best.id)) best = s;
+        }
+        return best;
     }
 
     public void pick(String out, Platform.Screen s) { prefs.set("pick." + out, s.sign()); }
@@ -453,6 +544,23 @@ public final class Cockpit {
         box.step("投屏", Theme.screenName(out) + "：已停止。" + why);
     }
 
+    /** 恢复某一路对应的原厂屏幕：正在投的先透明刷屏收回；已停止但可能有残影的，主动刷入全透明帧清掉显存残留 */
+    public void restoreScreen(String out) {
+        Guard.Out o = guard.out(out);
+        if (o == null) return;
+        if (live(o)) {
+            stopOut(out, "恢复原厂屏幕");
+            ui.toast("已清空缓冲，恢复原厂" + Theme.screenName(out));
+            return;
+        }
+        Platform.Screen s = target(out);
+        if (s == null) { ui.toast("请先选中要恢复的屏幕"); return; }
+        boolean overlay = prefs.bool("overlay", false);
+        pf.clearDisplay(s, overlay);
+        box.step("投屏", Theme.screenName(out) + "：主动清空显示屏 " + s.id + " 缓冲以恢复原厂");
+        ui.toast("已向屏 " + s.id + " 刷入透明清屏帧");
+    }
+
     private void closeWindow(String out) {
         try { pf.close(out); }
         catch (RuntimeException e) { box.crash("关闭窗口", e); }
@@ -489,6 +597,62 @@ public final class Cockpit {
         prefs.set("safe." + out, a);
     }
 
+    // ------------------------------------------------------------ 网页画面的设置
+
+    private static final Map<String, Object> WEB = Json.map("theme", "offroad", "hud", "clean", "clusterNav", "turn", "hudNav", "turn", "car", "tank400",
+            "mapPart", "mid", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false, "sharp", true);
+
+    /** 现在的设置，没设过的用默认值。demo 是演示场景的名字，空串表示用实车数据 */
+    public Map<String, Object> web() {
+        Map<String, Object> m = new LinkedHashMap<String, Object>(WEB);
+        m.putAll(Json.obj(prefs.raw("web")));
+        m.put("demo", sig.isDemo() ? prefs.str("scene", "drive") : "");
+        m.put("mapOk", mapOk);
+        return m;
+    }
+
+    private volatile boolean mapOk;
+
+    /** 是不是换成了旧版画法。旧版用另一套主题 */
+    private boolean oldDraw() { return prefs.str("draw", "").equals("old"); }
+
+    /** 能不能取到中控屏上的地图画面。车主允许投屏以后才能 */
+    public void mapReady(boolean on) {
+        if (mapOk == on) return;
+        mapOk = on;
+        box.step("导航", on ? "开始取中控屏的画面" : "不再取中控屏的画面");
+        live.settings(web());
+    }
+
+    /** 开机后自动投屏 */
+    public void auto(boolean on) {
+        prefs.set("auto", on);
+        box.step("投屏", on ? "开机后自动投屏" : "开机后不自动投屏");
+    }
+
+    /** 改设置。只收认识的名字和合适的类型；返回改完的全部设置 */
+    public Map<String, Object> web(Map<String, Object> change) {
+        Map<String, Object> now = new LinkedHashMap<String, Object>(Json.obj(prefs.raw("web")));
+        for (Map.Entry<String, Object> e : change.entrySet()) {
+            Object def = WEB.get(e.getKey()), v = e.getValue();
+            if (def == null) continue;
+            if (v == null) { now.remove(e.getKey()); continue; }
+            boolean ok = def instanceof Boolean ? v instanceof Boolean : def instanceof Number ? v instanceof Number
+                    : v instanceof String && ((String) v).length() <= 40 && ((String) v).matches("[\\w#.-]*");
+            if (ok) now.put(e.getKey(), v);
+        }
+        prefs.set("web", now);
+        Map<String, Object> m = web();
+        live.settings(m);
+        return m;
+    }
+
+    /** 换演示场景 */
+    public void scene(String id) {
+        prefs.set("scene", id);
+        live.settings(web());
+    }
+
     // ------------------------------------------------------------ 主题和绘制
 
     public Theme theme() { return theme; }
@@ -507,7 +671,8 @@ public final class Cockpit {
         e.demo = sig.isDemo();
         e.safe = safe(out);
         e.base = Theme.base(out);
-        e.transparent = prefs.bool("clear." + out, false);
+        // HUD 为风挡光学叠加层，默认透明底避免出现发灰干扰矩形；仪表默认不透明底以防重叠穿帮
+        e.transparent = prefs.bool("clear." + out, Theme.HUD.equals(out));
         e.showSafe = ui.calibrating(out);
         e.clock = clock();
         return e;
@@ -541,6 +706,14 @@ public final class Cockpit {
     }
 
     public byte[] shot(final String what, final int width, final boolean jpeg) throws Exception {
+        byte[] real = jpeg ? pf.grab(what, width) : null;
+        if (real != null) return real;
+        if (jpeg && !what.equals(Theme.CENTER) && !oldDraw()) {
+            // 没在投的时候，给手机看所选主题的样图
+            boolean hud = what.equals(Theme.HUD);
+            byte[] b = pf.asset("web/art/thumb/" + (hud ? "hud-" : "") + web().get(hud ? "hud" : "theme") + ".webp");
+            if (b != null) return b;
+        }
         final int[] size = what.equals(Theme.CENTER) ? ui.lastSize() : shape(what);
         final int w = Math.max(120, Math.min(width <= 0 ? size[0] : width, size[0])), h = Math.max(1, Math.round(w * size[1] / (float) size[0]));
         // 只有画的那一下占用界面线程，压缩图片在调用者的网络线程上做
@@ -626,7 +799,7 @@ public final class Cockpit {
         long up = pf.up();
         List<Object> outs = new ArrayList<Object>(), scr = new ArrayList<Object>(), vals = new ArrayList<Object>(), th = new ArrayList<Object>();
         for (Guard.Out o : guard.all()) {
-            Platform.Screen s = picked(o.name);
+            Platform.Screen s = target(o.name);
             outs.add(Json.map("id", o.name, "name", Theme.screenName(o.name), "state", o.state, "display", o.display,
                     "left", guard.trialLeft(o.name), "lock", o.lockReason, "pick", s == null ? -1 : s.id,
                     "trusted", s != null && guard.trusted(o.name, s.sign())));
@@ -646,14 +819,14 @@ public final class Cockpit {
         return Json.map("version", pf.version(), "name", hello().get("name"), "safeMode", guard.safeMode(), "findings", guard.findings(),
                 "demo", sig.isDemo(), "scene", demo.scene(), "parked", pk, "outs", outs, "screens", scr, "signals", vals,
                 "sources", srcs, "run", run, "theme", theme.id, "themes", th, "roots", files.roots(), "seq", box.lastSeq(), "logError", box.writeError(),
-                "capture", cap.phase());
+                "capture", cap.phase(), "web", web(), "looks", oldDraw() ? null : Looks.all());
     }
 
     /** 诊断报告。去掉配对信息；不含车架号、位置和序列号 */
     public Map<String, Object> report() {
         Map<String, Object> m = state(), env = new LinkedHashMap<String, Object>();
         for (String k : new String[]{"pick.cluster", "pick.hud", "trust.cluster", "trust.hud", "lock.cluster", "lock.hud", "safe.cluster",
-                "safe.hud", "carlink", "lock.carlink", "overlay", "auto", "clear.cluster", "clear.hud", "starts"}) if (prefs.raw(k) != null) env.put(k, prefs.raw(k));
+                "safe.hud", "carlink", "qnxlink", "lock.carlink", "overlay", "auto", "fgOnly", "clear.cluster", "clear.hud", "starts"}) if (prefs.raw(k) != null) env.put(k, prefs.raw(k));
         List<Object> vals = new ArrayList<Object>();
         for (Object o : Json.arr(m.get("signals"))) {
             Map<String, Object> v = Json.obj(o);
