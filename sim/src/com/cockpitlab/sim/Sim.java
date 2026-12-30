@@ -130,6 +130,7 @@ public final class Sim {
     /** 进程突然没了，什么收尾都来不及做 */
     public synchronized void crash(String why) {
         if (app == null) return;
+        app.prefs.close();
         app.halt();
         pf.kill();
         app = null;

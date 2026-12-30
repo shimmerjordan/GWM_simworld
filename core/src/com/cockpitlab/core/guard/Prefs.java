@@ -8,6 +8,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -24,17 +26,29 @@ public final class Prefs {
     private String error;
     private long version, saved;
     private volatile long slowest;
+    private volatile boolean closed;
 
     public Prefs(File file) {
         this.file = file;
         File dir = file.getParentFile();
         if (dir != null) dir.mkdirs();
         if (!file.exists()) return;
-        try { data = Json.parseObj(read(file)); }
+        try { data = Json.parseObj(patient(file)); }
         catch (Exception e) {
             // 读坏了就当全新安装：默认什么都不投屏，这是安全的一侧
             error = "设置文件读不出来，已恢复默认：" + e.getMessage();
             data = new LinkedHashMap<String, Object>();
+        }
+    }
+
+    /** Windows 上文件正被换掉的那一瞬间打不开，等一下再读 */
+    private static String patient(File f) throws IOException {
+        for (int i = 0; ; i++) {
+            try { return read(f); }
+            catch (IOException e) {
+                if (i == 5) throw e;
+                try { Thread.sleep(20); } catch (InterruptedException x) { Thread.currentThread().interrupt(); throw e; }
+            }
         }
     }
 
@@ -57,9 +71,8 @@ public final class Prefs {
             o.getFD().sync();
         } finally { o.close(); }
         if (tmp.renameTo(f)) return;
-        // Windows 上目标存在时改名会失败
-        if (f.exists() && !f.delete()) throw new IOException("无法替换 " + f.getName());
-        if (!tmp.renameTo(f)) throw new IOException("无法保存 " + f.getName());
+        // Windows 上目标存在时上面那句会失败。不能先删再改名：中间有一段没有文件，别人这时来读会当成全新安装
+        Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     public synchronized String error() { return error; }
@@ -80,6 +93,7 @@ public final class Prefs {
     /** 等到 want 这一版落盘。返回 false 表示没写进存储 */
     public boolean flush(long want) {
         synchronized (disk) {
+            if (closed) return false;
             byte[] body;
             long v;
             synchronized (this) {
@@ -102,6 +116,9 @@ public final class Prefs {
 
     /** 一次改多个键，只落盘一次。值为 null 表示删除。返回 false 表示没写进存储。 */
     public boolean set(Object... kv) { return flush(put(kv)); }
+
+    /** 不再写盘。仿真器里应用“退出”后线程还在，不能让它们改下一次启动用的文件 */
+    public void close() { closed = true; }
 
     /** 最慢的一次写盘花了多少毫秒，诊断用 */
     public long slowest() { return slowest; }

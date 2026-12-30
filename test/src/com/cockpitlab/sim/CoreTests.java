@@ -307,6 +307,25 @@ final class CoreTests {
                 b.close();
                 eq(2, new BlackBox(new File(d, "logs"), System::currentTimeMillis).after(0, 10).size());
             });
+            g.test("一边存一边读，读到的总是完整的", () -> {
+                File f = new File(tmp(), "s.json");
+                Prefs p = new Prefs(f);
+                p.set("a", 1);
+                Thread t = new Thread(() -> { for (int i = 2; i < 200; i++) p.set("a", i); });
+                t.start();
+                int bad = 0;
+                while (t.isAlive()) if (new Prefs(f).num("a", 0) < 1) bad++;
+                eq(0, bad);
+            });
+            g.test("应用退出以后，还没写完的旧内容不再写", () -> {
+                File f = new File(tmp(), "s.json");
+                Prefs p = new Prefs(f);
+                p.set("a", 1);
+                Thread t = new Thread(() -> p.set("a", 2));
+                try (Stuck x = new Stuck(p)) { t.start(); Thread.sleep(80); p.close(); }
+                t.join(3000);
+                eq(1, new Prefs(f).num("a", 0));
+            });
             g.test("后台写标记时，界面照样能问状态", () -> {
                 Clk c = new Clk();
                 Prefs p = new Prefs(new File(tmp(), "s.json"));
