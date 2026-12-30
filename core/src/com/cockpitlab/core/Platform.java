@@ -88,6 +88,21 @@ public interface Platform extends Guard.Clock {
     /** 连接或断开车辆接口。真车上是只读的标准 Car API，仿真器里是虚拟车 */
     void carLink(boolean on);
 
+    // ---- 方向盘加热无障碍辅助（仅在车主于车机系统设置手动授予无障碍权限后启用）
+
+    /** 无障碍辅助服务是否已授权并在线 */
+    default boolean steerHeatReady() { return false; }
+    /** 尝试在车机屏幕上打开系统无障碍设置页 */
+    default boolean steerHeatOpenSettings() { return false; }
+    /** 在后台线程上执行点击原厂空调悬浮窗里的方向盘加热；返回 null 表示点击已执行，否则返回失败原因 */
+    default String steerHeatRun(boolean want, List<com.cockpitlab.core.sig.SteerHeat.Step> steps) { return "当前平台不支持方向盘加热远程控制"; }
+    /** 状态确认或超时后收起原厂空调面板 */
+    default void steerHeatFinish() { }
+    /** 开启或停止“手动点一遍以标定空调按钮位置”的录制模式；返回 null 表示已切换，否则返回失败原因 */
+    default String steerHeatLearn(boolean on) { return "当前平台不支持标定空调按钮"; }
+    /** 只读导出当前可见系统栏/空调控件树摘要到日志，返回提示文字 */
+    default String steerHeatDump() { return "当前平台不支持查看空调控件树"; }
+
     // ---- 采集，全部只读
 
     /** 车外 QNX 的地址，“主机:端口” */

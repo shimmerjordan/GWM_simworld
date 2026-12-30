@@ -52,6 +52,9 @@ public final class SimPlatform implements Platform {
         volatile com.cockpitlab.core.up.Updater updates;
         /** 正在录的时间线，虚拟车有变化就往里写 */
         volatile Tape tape;
+        /** 模拟方向盘加热无障碍服务：测试与仿真器按需开启 */
+        public volatile boolean a11yReady, a11yOpenOk = true, steerHeatFinished, steerHeatLearning;
+        public volatile java.util.function.Function<Boolean, String> onSteerHeat;
 
         public Machine(File dir) { this.dir = dir; }
 
@@ -168,6 +171,23 @@ public final class SimPlatform implements Platform {
     }
 
     @Override public void carLink(boolean on) { linked = on; }
+
+    @Override public boolean steerHeatReady() { return m.a11yReady; }
+    @Override public boolean steerHeatOpenSettings() { return m.a11yOpenOk; }
+    @Override public String steerHeatRun(boolean want, List<com.cockpitlab.core.sig.SteerHeat.Step> steps) {
+        if (!m.a11yReady) return "仿真：无障碍服务未开启";
+        java.util.function.Function<Boolean, String> fn = m.onSteerHeat;
+        return fn == null ? "仿真：未绑定方向盘加热回调" : fn.apply(want);
+    }
+    @Override public void steerHeatFinish() { m.steerHeatFinished = true; }
+    @Override public String steerHeatLearn(boolean on) {
+        if (on && !m.a11yReady) return "仿真：无障碍服务未开启";
+        m.steerHeatLearning = on;
+        return null;
+    }
+    @Override public String steerHeatDump() {
+        return m.a11yReady ? "仿真：已导出 2 个模拟空调控件到黑匣子日志" : "无障碍服务未开启";
+    }
 
     @Override public String qnx() { return m.qnx; }
     @Override public int adbPort() { return m.adb; }

@@ -369,6 +369,24 @@ final class AndroidPlatform implements Platform {
         activity.requestPermissions(need.toArray(new String[0]), Sources.ASK_CAR);
     }
 
+    // ------------------------------------------------------------ 方向盘加热无障碍辅助
+
+    @Override public boolean steerHeatReady() { return SteerHeatService.ready(); }
+
+    @Override public boolean steerHeatOpenSettings() {
+        return go(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    }
+
+    @Override public String steerHeatRun(boolean want, List<com.cockpitlab.core.sig.SteerHeat.Step> steps) {
+        return SteerHeatService.runToggle(want, steps);
+    }
+
+    @Override public void steerHeatFinish() { SteerHeatService.finishOverlay(); }
+
+    @Override public String steerHeatLearn(boolean on) { return SteerHeatService.setLearning(on, cockpit); }
+
+    @Override public String steerHeatDump() { return SteerHeatService.dump(cockpit); }
+
     // ------------------------------------------------------------ 采集
 
     /** 在安卓模拟器里跑时，车外的 QNX 由电脑上的假 QNX 顶替 */

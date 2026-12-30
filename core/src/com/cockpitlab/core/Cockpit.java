@@ -17,6 +17,7 @@ import com.cockpitlab.core.sig.Live;
 import com.cockpitlab.core.sig.QnxFeed;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.SignalStore;
+import com.cockpitlab.core.sig.SteerHeat;
 import com.cockpitlab.core.sig.Tilt;
 import com.cockpitlab.core.theme.HudZones;
 import com.cockpitlab.core.theme.Looks;
@@ -62,6 +63,7 @@ public final class Cockpit {
     public final FileBox files = new FileBox();
     public final Capture cap;
     public final QnxFeed qnxFeed;
+    public final SteerHeat steerHeat;
     public final CenterUi ui;
     /** 网页画面用的实时数据 */
     public final Live live;
@@ -112,6 +114,7 @@ public final class Cockpit {
         files.root("shared", "车机下载目录", pf.shared(), true);
         cap = new Capture(this);
         qnxFeed = new QnxFeed(this);
+        steerHeat = new SteerHeat(prefs);
         files.root("captures", "采集包", cap.folder(), false);
         http = new HttpServer(new DebugApi(this));
         ui = new CenterUi(this);
@@ -522,6 +525,133 @@ public final class Cockpit {
     /** 拿到存储权限后重新登记公共下载目录 */
     public void refreshShared() { files.root("shared", "车机下载目录", pf.shared(), true); }
 
+    // ------------------------------------------------------------ 方向盘加热远程控制（无障碍点击 + PRO 4194331 闭环确认）
+
+    /** QNX 实时方向盘加热状态（PRO 4194331）；不新鲜或未收到时返回 null */
+    public Boolean steerHeatNow() {
+        Object v = live.get("steerHeat");
+        if (!(v instanceof Number)) return null;
+        long now = pf.up();
+        if (sig.isDemo() || now - live.link() < 6000) return ((Number) v).doubleValue() > 0.5;
+        return null;
+    }
+
+    public Map<String, Object> steerHeatState() {
+        Boolean on = steerHeatNow();
+        return steerHeat.snapshot(on, on != null, pf.steerHeatReady());
+    }
+
+    /** 远程或中控触发方向盘加热开关。严格遵守停车安全护栏、幂等防误触和 QNX PRO 4194331 闭环校验 */
+    public Map<String, Object> steerHeat(final boolean want, final String who) throws Guard.Refused {
+        if (Boolean.FALSE.equals(truth.parked(pf.up())))
+            throw new Guard.Refused("moving", "行驶中不允许自动弹出空调面板，请停稳挂 P 挡后再试");
+        if (cap.busy())
+            throw new Guard.Refused("busy", "正在采集数据，采完再操作方向盘加热");
+        Boolean cur = steerHeatNow();
+        if (cur != null && cur.booleanValue() == want) {
+            String same = want ? "方向盘加热已经开着了" : "方向盘加热已经关着了";
+            steerHeat.note(true, same, pf.up());
+            box.step("方向盘加热", who + "：" + same + "（幂等跳过）");
+            return Json.map("ok", true, "msg", same, "steerHeat", steerHeatState());
+        }
+        if (!pf.steerHeatReady()) {
+            boolean opened = pf.steerHeatOpenSettings();
+            String why = opened ? "已在车机打开无障碍设置，请开启「座舱工坊（方向盘加热辅助）」后再试"
+                    : "车机尚未开启无障碍权限，请在车机系统设置 → 无障碍里手动开启「座舱工坊」";
+            steerHeat.note(false, why, pf.up());
+            throw new Guard.Refused("a11y", why);
+        }
+        if (!steerHeat.begin(want, pf.up()))
+            throw new Guard.Refused("busy", "正在切换方向盘加热，请稍候");
+        final List<SteerHeat.Step> steps = steerHeat.steps();
+        box.step("方向盘加热", who + "：请求" + (want ? "打开" : "关闭") + "（已标定 " + steps.size() + " 步）");
+        spawn("steer-heat", new Runnable() {
+            @Override public void run() { runSteerHeat(want, steps); }
+        });
+        return Json.map("ok", true, "msg", want ? "正在打开方向盘加热…" : "正在关闭方向盘加热…", "steerHeat", steerHeatState());
+    }
+
+    private void runSteerHeat(boolean want, List<SteerHeat.Step> steps) {
+        try {
+            String err = pf.steerHeatRun(want, steps);
+            if (err != null) {
+                steerHeat.finish(false, err, pf.up());
+                box.warn("方向盘加热", "执行失败：" + err);
+                ui.toast(err);
+                return;
+            }
+            long end = pf.up() + SteerHeat.VERIFY_MS;
+            while (running && pf.up() < end) {
+                Boolean now = steerHeatNow();
+                if (now != null && now.booleanValue() == want) {
+                    try { pf.steerHeatFinish(); } catch (RuntimeException ignore) { }
+                    String okMsg = want ? "已打开方向盘加热（实车状态确认）" : "已关闭方向盘加热（实车状态确认）";
+                    steerHeat.finish(true, okMsg, pf.up());
+                    box.step("方向盘加热", okMsg);
+                    ui.toast(okMsg);
+                    return;
+                }
+                try { Thread.sleep(100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+            }
+            try { pf.steerHeatFinish(); } catch (RuntimeException ignore) { }
+            String failMsg = !qnxOn() && !sig.isDemo() && (live.link() == 0 || pf.up() - live.link() >= 10000)
+                    ? "已执行点击，但 QNX 未连接无法校验状态（请先连接 QNX 实车数据）"
+                    : "已执行点击，但 3.5 秒内未收到 PRO 4194331 状态变化。请点「标定按钮」手动点一次以记录准确位置";
+            steerHeat.finish(false, failMsg, pf.up());
+            box.warn("方向盘加热", failMsg);
+            ui.toast(failMsg);
+        } catch (RuntimeException e) {
+            steerHeat.finish(false, "执行异常：" + e.getMessage(), pf.up());
+            box.crash("方向盘加热", e);
+        }
+    }
+
+    /** 开启或关闭按钮标定录制（车机上手动点一次空调 → 方向盘加热即可保存精准坐标/控件 ID） */
+    public Map<String, Object> steerHeatLearn(boolean on) throws Guard.Refused {
+        if (on && Boolean.FALSE.equals(truth.parked(pf.up())))
+            throw new Guard.Refused("moving", "请先停稳挂 P 挡再标定空调按钮");
+        if (on && !pf.steerHeatReady()) {
+            boolean opened = pf.steerHeatOpenSettings();
+            throw new Guard.Refused("a11y", opened ? "请先在打开的设置页里开启无障碍权限，再回来点标定"
+                    : "请先在车机系统设置 → 无障碍里开启「座舱工坊」");
+        }
+        String err = pf.steerHeatLearn(on);
+        if (err != null) throw new Guard.Refused("a11y", err);
+        String m = on ? "已开始标定：请在车机上手动点一次「空调 → 方向盘加热」，状态变化后自动保存" : "已取消标定";
+        steerHeat.learning(on, m, pf.up());
+        box.step("方向盘加热", m);
+        return Json.map("ok", true, "msg", m, "steerHeat", steerHeatState());
+    }
+
+    public Map<String, Object> steerHeatClear() {
+        pf.steerHeatLearn(false);
+        steerHeat.saveSteps(null, pf.up());
+        box.step("方向盘加热", "已清除标定，恢复自动识别");
+        return Json.map("ok", true, "msg", "已清除按钮标定", "steerHeat", steerHeatState());
+    }
+
+    public Map<String, Object> steerHeatSettings() {
+        boolean opened = pf.steerHeatOpenSettings();
+        String m = opened ? "已在车机上打开无障碍设置页" : "这台车机无法直接跳无障碍设置，请到系统设置 → 无障碍手动开启";
+        steerHeat.note(opened, m, pf.up());
+        return Json.map("ok", opened, "msg", m, "steerHeat", steerHeatState());
+    }
+
+    public Map<String, Object> steerHeatDump() {
+        String m = pf.steerHeatDump();
+        steerHeat.note(true, m, pf.up());
+        box.info("方向盘加热", m);
+        return Json.map("ok", true, "msg", m, "steerHeat", steerHeatState());
+    }
+
+    /** 无障碍服务标定完成后回传录制好的步骤 */
+    public void steerHeatLearned(List<SteerHeat.Step> steps) {
+        steerHeat.saveSteps(steps, pf.up());
+        String m = "已保存 " + (steps == null ? 0 : steps.size()) + " 步方向盘加热按钮位置";
+        box.step("方向盘加热", m);
+        ui.toast(m);
+    }
+
     // ------------------------------------------------------------ 投屏
 
     public Platform.Screen picked(String out) {
@@ -900,7 +1030,7 @@ public final class Cockpit {
         return Json.map("version", pf.version(), "name", hello().get("name"), "safeMode", guard.safeMode(), "findings", guard.findings(),
                 "demo", sig.isDemo(), "scene", demo.scene(), "parked", pk, "outs", outs, "screens", scr, "signals", vals,
                 "sources", srcs, "run", run, "theme", theme.id, "themes", th, "roots", files.roots(), "seq", box.lastSeq(), "logError", box.writeError(),
-                "capture", cap.phase(), "web", web(), "looks", oldDraw() ? null : Looks.all(), "up", update());
+                "capture", cap.phase(), "web", web(), "looks", oldDraw() ? null : Looks.all(), "steerHeat", steerHeatState(), "up", update());
     }
 
     /** 应用更新到哪一步了，没有这个功能就是 null */

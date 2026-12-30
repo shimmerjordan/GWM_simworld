@@ -37,6 +37,7 @@ final class ProjectPage extends Page {
     /** 新画法的几排，和旧版画法的主题。车机用哪种就显示哪种 */
     private LinearLayout looks, old, themes;
     private HudZonesEditor hudEditor;
+    private TextView heatState, heatNote, heatOnBtn, heatOffBtn, heatSetBtn, heatLearnBtn, heatClearBtn, heatDumpBtn;
     private String themeKey = "";
     private Thread shots;
 
@@ -262,6 +263,34 @@ final class ProjectPage extends Page {
         p.addView(outs.get("cluster").box, Kit.wide(8));
         p.addView(outs.get("hud").box, Kit.wide(28));
 
+        // 方向盘加热远程控制（无障碍辅助 + PRO 4194331 实车状态确认）
+        LinearLayout heatHead = Kit.row(a);
+        heatHead.addView(Kit.title(a, "方向盘加热"), Kit.share(0));
+        heatState = Kit.text(a, "", 15, Kit.SUB, true);
+        heatHead.addView(heatState);
+        p.addView(heatHead, Kit.wide(26));
+        heatNote = Kit.text(a, "", 13, Kit.SUB, false);
+        p.addView(heatNote, Kit.wide(4));
+        LinearLayout heatBtns = Kit.row(a);
+        heatOnBtn = Kit.button(a, "打开加热", Kit.HOT, v -> link.act(null, "act", "steerHeat", "on", true));
+        heatOffBtn = Kit.button(a, "关闭加热", Kit.PLAIN, v -> link.act(null, "act", "steerHeat", "on", false));
+        heatBtns.addView(heatOnBtn, Kit.share(0));
+        heatBtns.addView(heatOffBtn, Kit.share(10));
+        p.addView(heatBtns, Kit.wide(8));
+        heatSetBtn = Kit.button(a, "在车机打开无障碍设置", Kit.PLAIN, v -> link.act(null, "act", "steerHeatSettings"));
+        p.addView(heatSetBtn, Kit.wide(8));
+        LinearLayout heatTools = Kit.row(a);
+        heatLearnBtn = Kit.button(a, "标定按钮", Kit.PLAIN, v -> {
+            boolean learning = Json.bool(Json.obj(link.state.get("steerHeat")), "learning", false);
+            link.act(null, "act", "steerHeatLearn", "on", !learning);
+        });
+        heatClearBtn = Kit.button(a, "清除标定", Kit.PLAIN, v -> link.act(null, "act", "steerHeatClear"));
+        heatDumpBtn = Kit.button(a, "空调控件树", Kit.PLAIN, v -> link.act(null, "act", "steerHeatDump"));
+        heatTools.addView(heatLearnBtn, Kit.share(0));
+        heatTools.addView(heatClearBtn, Kit.share(6));
+        heatTools.addView(heatDumpBtn, Kit.share(6));
+        p.addView(heatTools, Kit.wide(8));
+
         looks = Kit.col(a);
         p.addView(looks, Kit.wide(0));
         rows.clear();
@@ -302,6 +331,7 @@ final class ProjectPage extends Page {
             Out x = outs.get(Json.str(Json.obj(o), "id", ""));
             if (x != null) x.update(Json.obj(o), link.list("screens"));
         }
+        updateHeat(Json.obj(st.get("steerHeat")));
         Map<String, Object> l = Json.obj(st.get("looks")), web = Json.obj(st.get("web"));
         Kit.show(looks, !l.isEmpty());
         Kit.show(old, l.isEmpty());
@@ -321,6 +351,37 @@ final class ProjectPage extends Page {
             t.setOnClickListener(v -> link.act(null, "act", "theme", "id", id));
             themes.addView(t, Kit.at(Kit.WRAP, Kit.WRAP, 0, themes.getChildCount() == 0 ? 0 : 8, 0, 0, 0));
         }
+    }
+
+    private void updateHeat(Map<String, Object> sh) {
+        if (heatState == null) return;
+        Object onVal = sh.get("on");
+        Boolean on = onVal instanceof Boolean ? (Boolean) onVal : null;
+        boolean svc = Json.bool(sh, "service", false);
+        boolean busy = Json.bool(sh, "busy", false);
+        boolean learning = Json.bool(sh, "learning", false);
+        boolean ok = Json.bool(sh, "ok", true);
+        int learned = (int) Json.num(sh, "learned", 0);
+        String msg = Json.str(sh, "msg", "");
+
+        String stText = busy ? "切换中…" : learning ? "标定录制中…"
+                : on == null ? "状态未知（需连 QNX）" : on.booleanValue() ? "已开启" : "已关闭";
+        Kit.set(heatState, stText);
+        heatState.setTextColor(busy || learning || Boolean.TRUE.equals(on) ? Kit.LIVE : on == null ? Kit.OFF : Kit.SUB);
+
+        String sub = (svc ? "无障碍辅助已就绪" + (learned > 0 ? "（已标定 " + learned + " 步）" : "（自动识别）")
+                : "车机未开启无障碍辅助权限（仅停车 P 挡可用）") + (msg.isEmpty() ? "" : "\n" + msg);
+        Kit.set(heatNote, sub);
+        heatNote.setTextColor(!ok && !msg.isEmpty() ? Kit.RED : Kit.SUB);
+
+        Kit.paint(heatOnBtn, Boolean.TRUE.equals(on) ? Kit.PLAIN : Kit.HOT, !busy);
+        Kit.paint(heatOffBtn, Boolean.TRUE.equals(on) ? Kit.HOT : Kit.PLAIN, !busy);
+        Kit.show(heatSetBtn, !svc);
+        Kit.set(heatLearnBtn, learning ? "取消标定" : "标定按钮");
+        Kit.paint(heatLearnBtn, learning ? Kit.HOT : Kit.PLAIN, svc && !busy);
+        Kit.show(heatClearBtn, learned > 0);
+        Kit.paint(heatClearBtn, Kit.PLAIN, !busy);
+        Kit.paint(heatDumpBtn, Kit.PLAIN, svc && !busy);
     }
 
     // ------------------------------------------------------------ 预览图

@@ -7,6 +7,7 @@ import com.cockpitlab.core.net.CarClient;
 import com.cockpitlab.core.net.Discovery;
 import com.cockpitlab.core.net.FileBox;
 import com.cockpitlab.core.net.HttpServer;
+import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.theme.Themes;
 
 import java.io.ByteArrayInputStream;
@@ -432,6 +433,75 @@ final class NetTests {
                 r.c.prefs.set("draw", "old");
                 eq(null, r.cli.get("/api/state").get("looks"));
                 eq(0xFF, r.cli.bytes("/api/shot?screen=cluster&type=jpg")[0] & 0xFF);
+                r.stop();
+            });
+            g.test("方向盘加热远程控制：权限拦截、行驶保护、幂等、闭环确认、超时与标定", () -> {
+                Rig r = new Rig().pair();
+                // 1. 未开启无障碍：409 a11y
+                CarClient.ApiError e1 = fails(CarClient.ApiError.class, () -> r.cli.post("/api/do", Json.map("act", "steerHeat", "on", true)));
+                eq(409, e1.code);
+                eq("a11y", Json.str(e1.body, "why", ""));
+                // 2. 开启无障碍但车在行驶：409 moving
+                r.s.machine.a11yReady = true;
+                r.c.feed(Sig.SPEED, 36, "QNX", 12);
+                CarClient.ApiError e2 = fails(CarClient.ApiError.class, () -> r.cli.post("/api/do", Json.map("act", "steerHeat", "on", true)));
+                eq(409, e2.code);
+                eq("moving", Json.str(e2.body, "why", ""));
+                // 3. 停稳挂 P 挡 + 已有实时状态 0：请求关闭触发幂等跳过，不调平台点击
+                r.c.feed(Sig.SPEED, 0, "QNX", 12);
+                r.c.feedText(Sig.GEAR, "P", "QNX", 12);
+                long now = r.c.pf.up();
+                r.c.live.alive(now);
+                r.c.live.put("steerHeat", 0, now);
+                int[] clicks = {0};
+                r.s.machine.onSteerHeat = want -> {
+                    clicks[0]++;
+                    long t = r.c.pf.up();
+                    r.c.live.alive(t);
+                    r.c.live.put("steerHeat", want ? 1 : 0, t);
+                    return null;
+                };
+                Map<String, Object> same = r.cli.post("/api/do", Json.map("act", "steerHeat", "on", false));
+                eq(true, same.get("ok"));
+                eq(0, clicks[0]);
+                yes(Json.str(same, "msg", "").contains("已经关着"), "未幂等提示：" + same);
+                // 4. 请求开启：触发点击并经 PRO 4194331 闭环确认成功
+                r.s.machine.steerHeatFinished = false;
+                r.cli.post("/api/do", Json.map("act", "steerHeat", "on", true));
+                T.await("闭环确认开启", 3000, () -> !r.c.steerHeat.busy() && Boolean.TRUE.equals(r.c.steerHeatNow()));
+                eq(1, clicks[0]);
+                yes(r.s.machine.steerHeatFinished, "确认后未收起空调窗");
+                Map<String, Object> sh = Json.obj(r.cli.get("/api/state").get("steerHeat"));
+                eq(true, sh.get("on"));
+                eq(true, sh.get("ok"));
+                yes(Json.str(sh, "msg", "").contains("实车状态确认"), "未标明实车确认：" + sh);
+                // 5. 模拟点击未命中：PRO 4194331 保持 1，推进时钟触发超时失败提示
+                r.s.machine.steerHeatFinished = false;
+                boolean[] ran = {false};
+                r.s.machine.onSteerHeat = want -> {
+                    ran[0] = true;
+                    return null;
+                };
+                r.cli.post("/api/do", Json.map("act", "steerHeat", "on", false));
+                T.await("超时报错", 3000, () -> {
+                    if (ran[0]) r.s.machine.advance(600);
+                    return !r.c.steerHeat.busy();
+                });
+                sh = Json.obj(r.cli.get("/api/state").get("steerHeat"));
+                eq(false, sh.get("ok"));
+                yes(r.s.machine.steerHeatFinished, "超时后未收起空调窗");
+                // 6. 标定录制、持久化、导出与清除
+                r.cli.post("/api/do", Json.map("act", "steerHeatLearn", "on", true));
+                yes(r.s.machine.steerHeatLearning && r.c.steerHeat.learning(), "未进入标定态");
+                r.c.steerHeatLearned(List.of(
+                        new com.cockpitlab.core.sig.SteerHeat.Step("com.android.systemui", "id/ac", "空调", 72, 540, 2880, 1080),
+                        new com.cockpitlab.core.sig.SteerHeat.Step("com.gwm.app.hvac", "id/steer_heat", "方向盘加热", 620, 480, 2880, 1080)));
+                sh = Json.obj(r.cli.get("/api/state").get("steerHeat"));
+                eq(2L, (long) Json.num(sh, "learned", 0));
+                eq(false, sh.get("learning"));
+                yes(Json.str(r.cli.post("/api/do", Json.map("act", "steerHeatDump")), "msg", "").contains("导出"), "控件树导出失败");
+                r.cli.post("/api/do", Json.map("act", "steerHeatClear"));
+                eq(0L, (long) Json.num(Json.obj(r.cli.get("/api/state").get("steerHeat")), "learned", -1));
                 r.stop();
             });
             g.test("应用没在车机屏幕上时，打不开采集页，也说得出原因", () -> {
