@@ -29,11 +29,15 @@
     const nav = (g, n, x, y, w, k) => { P2.arrow(g, n.icon, x, y, 54 * k, HOT, s.glow ? {glow: [HOT, 8]} : null); P2.t(g, P2.dist(n.dist), x, y + 46 * k, 24 * k, C, Object.assign({max: w}, f)); P2.t(g, n.road, x, y + 69 * k, 16 * k, C, Object.assign({max: w}, z)); };
     const wide = (g, D, n, y, x0, x1) => { const cx = (x0 + x1) / 2; if (D.warn.length) { P2.icon(g, 'warn', x0 + 14, y, 20, W); P2.t(g, D.warn.slice(0, 2).join('  '), cx + 10, y + 1, 19, W, Object.assign({max: x1 - x0 - 40}, z)); } else if (n && n.left != null) { P2.t(g, '剩 ' + P2.dist(n.left) + '   ' + P2.time(n.time), cx, y + 1, 17, D0, Object.assign({max: x1 - x0}, z)); } else P2.t(g, (D.mode || '') + '  ' + (D.four || '') + '  ' + (D.hyb || '') + '   ' + P2.n(D.range) + ' km', cx, y + 1, 17, D0, Object.assign({max: x1 - x0}, z)); };
     function drawSlowZone(g, D, S, q, zs) {
-      const x = q.x, y = q.y, w = q.w, h = q.h, cx = x + w / 2, cy = y + h / 2, n = S.nav(), glw = s.glow ? {glow: [HOT, 8]} : null;
+      const x = q.x, y = q.y, w = q.w, h = q.h, cx = x + w / 2, cy = y + h / 2, n = S.nav(), framed = !!S.set.zoneFrame, glw = s.glow ? {glow: [HOT, 8]} : null;
       g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
-      if (id === 'mecha' && w >= 48 && h >= 34 && q.what !== 'turn' && q.what !== 'map') {
-        const c = Math.min(8, w * .14, h * .22); g.strokeStyle = P2.rgba(C, .65); g.lineWidth = 1.4;
-        P2.poly(g, [[x + 1 + c, y + 1], [x + w - 1 - c, y + 1], [x + w - 1, y + 1 + c], [x + w - 1, y + h - 1 - c], [x + w - 1 - c, y + h - 1], [x + 1 + c, y + h - 1], [x + 1, y + h - 1 - c], [x + 1, y + 1 + c]]); g.stroke();
+      if (framed && w >= 40 && h >= 24 && q.what !== 'turn') {
+        g.strokeStyle = P2.rgba(C, .62); g.lineWidth = 1.3;
+        if (id === 'mecha') {
+          const c = Math.min(8, w * .14, h * .22);
+          P2.poly(g, [[x + 1 + c, y + 1], [x + w - 1 - c, y + 1], [x + w - 1, y + 1 + c], [x + w - 1, y + h - 1 - c], [x + w - 1 - c, y + h - 1], [x + 1 + c, y + h - 1], [x + 1, y + h - 1 - c], [x + 1, y + 1 + c]]);
+        } else P2.rr(g, x + 1, y + 1, w - 2, h - 2, 6);
+        g.stroke();
       }
       if (q.what === 'nav') {
         if (n) {
@@ -50,11 +54,9 @@
         else if (D.heading != null) P2.t(g, P2.dir(D.heading), cx, cy, Math.min(20, h * .45, w * .32), D0, z);
       } else if (q.what === 'map') {
         if (S.mapped) {
-          g.strokeStyle = P2.rgba(C, .8); g.lineWidth = 1.5; P2.rr(g, x + 1, y + 1, w - 2, h - 2, 8); g.stroke();
           let hasNav = false; for (let i = 0; i < zs.length; i++) if (zs[i].what === 'nav') hasNav = true;
           if (n && !hasNav && w >= 64 && h >= 44) { P2.arrow(g, n.icon, x + 18, y + 18, 22, HOT); P2.t(g, P2.dist(n.dist), x + 32, y + 19, 16, '#fff', Object.assign({a: 'l', max: w - 38, line: ['#000', 3]}, f)); }
         } else {
-          g.strokeStyle = P2.rgba(C, .32); g.lineWidth = 1.2; P2.rr(g, x + 1, y + 1, w - 2, h - 2, 8); g.stroke();
           P2.t(g, '未开地图', cx, cy, Math.min(15, h * .35), D0, Object.assign({max: w - 10}, z));
         }
       } else if (q.what === 'gear') {
@@ -109,6 +111,10 @@
           const t = D.tyre[i], tx = x + w * (i % 2 ? .74 : .26), ty = y + h * (i < 2 ? .30 : .72);
           P2.t(g, t.p == null ? '--' : t.p.toFixed(1), tx, ty, fs, t.bad ? W : C, f);
         }
+      } else if (q.what === 'media') {
+        if (!(S.set.mediaList && S.set.mediaList.length)) {
+          P2.t(g, '未传媒体', cx, cy, Math.min(14, h * .35), D0, Object.assign({max: w - 8}, z));
+        }
       }
       g.restore();
     }
@@ -157,7 +163,7 @@
       car: {box: (D, S) => S.set.hudCustom ? null : S.nav() && S.set.hudNav === 'turn' ? null : S.free() ? [244, 20, 200, 180] : half(D, S) ? [236, 32, 204, 150] : null, only: s.trail ? 'trail' : null,
         look: Object.assign({style: 'holo', line: C, fill: .9, sky: '#0a2a3a', hor: C, gnd: '#04121a', keyDir: [-.4, .6, .6], g: [1, 0, 1, 0], c0: '#000000', c1: C, fade: [5, 30, .5, 1], shadow: 0, other: '#ffffff', beam: '#000000', glow: .8, box: 1}, s.look || {}),
         cam: {drive: {pitch: .17, dist: 13.5, at: [0, 1, -3], fov: .54, hor: .26}, park: {pitch: .12, hor: .3}}},
-      key: (D, S) => P2.key(D) + '|' + P2.dist(D.nav.left) + P2.time(D.nav.time) + S.free() + D.hudNavi + (S.set.car || '') + !!S.set.hudCustom + (S.set.hudZones || '') + D.acOn + D.acFan,
+      key: (D, S) => P2.key(D) + '|' + P2.dist(D.nav.left) + P2.time(D.nav.time) + S.free() + D.hudNavi + (S.set.car || '') + !!S.set.hudCustom + (S.set.hudZones || '') + !!S.set.zoneFrame + (S.set.mediaVer || '') + ((S.set.mediaList && S.set.mediaList.length) || 0) + D.acOn + D.acFan,
       slow(g, D, S) {
         if (S.set.hudCustom) { const zs = zonesOf(S); for (let i = 0; i < zs.length; i++) drawSlowZone(g, D, S, zs[i], zs); return; }
         const n = S.nav(), full = S.free(), m = S.mapped; if (s.frame) s.frame(g, D, S, full, {C, HOT, D0});

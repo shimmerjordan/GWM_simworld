@@ -3,6 +3,7 @@ package com.cockpitlab.core.net;
 import com.cockpitlab.core.Cockpit;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.HttpServer.Halt;
+import com.cockpitlab.core.theme.MediaBox;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -37,9 +38,24 @@ public final class Garage {
             String kind = Json.str(m, "kind", "");
             File f;
             if (kind.equals("photo")) f = new File(dir, "photo");
+            else if (kind.equals("media")) {
+                String name = Json.str(m, "name", "");
+                if (!MediaBox.okName(name)) throw new Halt(400, "只收 jpg、png、webp、gif 图片或 mp4、webm 短视频");
+                f = new File(c.media.dir(), name);
+                if (!f.isFile() && c.media.count() >= MediaBox.MAX_ITEMS) throw new Halt(409, "轮播媒体最多保存 " + MediaBox.MAX_ITEMS + " 个");
+                Map<String, Object> r = save(f, m, MediaBox.MAX_BYTES);
+                if (Json.bool(m, "last", false)) {
+                    c.onUi(new java.util.concurrent.Callable<Object>() {
+                        @Override public Object call() { c.touchMedia(); return null; }
+                    });
+                    r.put("name", name);
+                    r.put("media", c.media.list());
+                }
+                return r;
+            }
             else if (kind.equals("model") || kind.equals("template")) f = new File(car(dir, Json.str(m, "id", "")), kind.equals("model") ? "model.bin" : "template.json");
             else throw new Halt(400, "不收这种文件");
-            return save(f, m);
+            return save(f, m, MAX);
         }
         if (act.equals("carFiles")) return Json.map("files", files());
         if (act.equals("takeCar")) return take(dir, Json.str(m, "path", ""));
@@ -122,10 +138,10 @@ public final class Garage {
     }
 
     /** 一块一块收：at 是从哪个字节开始，last 表示最后一块，收齐了才改成正式的名字 */
-    private static Object save(File f, Map<String, Object> m) throws Exception {
+    private static Map<String, Object> save(File f, Map<String, Object> m, long limit) throws Exception {
         byte[] b = base64(Json.str(m, "data", ""));
         long at = (long) Json.num(m, "at", 0);
-        if (at < 0 || at + b.length > MAX) throw new Halt(413, "文件太大，最多 60 MB");
+        if (at < 0 || at + b.length > limit) throw new Halt(413, "文件太大，最多 " + (limit >> 20) + " MB");
         File dir = f.getParentFile(), part = new File(f.getPath() + ".part");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("建不了文件夹");
         if (at == 0) new FileOutputStream(part).close();

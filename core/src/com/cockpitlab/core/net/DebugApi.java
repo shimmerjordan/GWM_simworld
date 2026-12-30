@@ -9,6 +9,7 @@ import com.cockpitlab.core.net.HttpServer.Halt;
 import com.cockpitlab.core.net.HttpServer.Req;
 import com.cockpitlab.core.net.HttpServer.Res;
 import com.cockpitlab.core.sig.Sig;
+import com.cockpitlab.core.theme.MediaBox;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.core.theme.ThemeStore;
 
@@ -144,6 +145,12 @@ public final class DebugApi implements HttpServer.Handler {
     /** 发内容之前就能判断的拒绝理由都在这里 */
     private void accept(String root, String path, long size) throws Exception {
         if (root.equals("images") && !ThemeStore.okImage(path)) throw new Halt(400, "主题图片只收 png、jpg，文件名不能带路径");
+        if (root.equals("media")) {
+            if (!MediaBox.okName(path)) throw new Halt(400, "轮播只收 jpg、png、webp、gif 图片或 mp4、webm 短视频，文件名不能带路径");
+            if (size > MediaBox.MAX_BYTES) throw new Halt(413, "单个轮播文件最多 30 MB（短视频建议 720p 15 秒以内）");
+            if (!new File(c.media.dir(), path).isFile() && c.media.count() >= MediaBox.MAX_ITEMS)
+                throw new Halt(409, "轮播媒体最多保存 " + MediaBox.MAX_ITEMS + " 个，请先删掉不用的");
+        }
         if (root.equals("themes")) {
             if (!path.endsWith(".json") || !ThemeStore.okId(path.substring(0, path.length() - 5)))
                 throw new Halt(400, "主题文件名只能用字母、数字、横线，以 .json 结尾");
@@ -174,11 +181,20 @@ public final class DebugApi implements HttpServer.Handler {
             return;
         }
         Map<String, Object> m = c.files.put(root, path, q.qn("offset", 0), q.qn("total", -1), q.q("sha", ""), "1".equals(q.q("replace", "0")), q.body, q.length);
-        if (Json.bool(m, "done", false)) c.box.step("文件", who + " 传来 " + path + "，" + size(q.qn("total", 0)));
+        if (Json.bool(m, "done", false)) {
+            c.box.step("文件", who + " 传来 " + path + "，" + size(q.qn("total", 0)));
+            if (root.equals("media")) reload("media");
+        }
         r.json(m);
     }
 
     private void reload(String root) throws Exception {
+        if (root.equals("media")) {
+            c.onUi(new Callable<Object>() {
+                @Override public Object call() { c.touchMedia(); return null; }
+            });
+            return;
+        }
         if (!root.equals("themes")) return;
         c.onUi(new Callable<Object>() {
             @Override public Object call() {
@@ -213,7 +229,8 @@ public final class DebugApi implements HttpServer.Handler {
     private static String actName(String act) {
         String[] a = {"pick", "选屏", "project", "投屏", "confirm", "画面正常，保留", "stop", "停止", "restore", "恢复原厂", "unlock", "解除锁定", "demo", "切换数据", "scene", "换场景",
                 "theme", "换主题", "qnxlink", "QNX 实车数据", "web", "改画面设置", "fgonly", "仅前台投屏", "install", "安装", "update", "更新",
-                "steerHeat", "方向盘加热", "steerHeatLearn", "标定方向盘加热", "steerHeatClear", "清除加热标定", "steerHeatSettings", "无障碍设置", "steerHeatDump", "查看空调控件树"};
+                "steerHeat", "方向盘加热", "steerHeatLearn", "标定方向盘加热", "steerHeatClear", "清除加热标定", "steerHeatSettings", "无障碍设置", "steerHeatDump", "查看空调控件树",
+                "mediaMove", "调整轮播顺序", "mediaDrop", "删除轮播媒体"};
         for (int i = 0; i < a.length; i += 2) if (a[i].equals(act)) return a[i + 1];
         return act;
     }
@@ -252,7 +269,17 @@ public final class DebugApi implements HttpServer.Handler {
         else if (act.equals("steerHeatClear")) return c.steerHeatClear();
         else if (act.equals("steerHeatSettings")) return c.steerHeatSettings();
         else if (act.equals("steerHeatDump")) return c.steerHeatDump();
-        else if (act.equals("install")) {
+        else if (act.equals("mediaMove")) {
+            String n = Json.str(m, "name", "");
+            int d = (int) Json.num(m, "dir", 0);
+            if (c.media.move(n, d)) c.touchMedia();
+            return Json.map("ok", true, "media", c.media.list());
+        } else if (act.equals("mediaDrop")) {
+            String n = Json.str(m, "name", "");
+            if (!c.media.delete(n)) throw new Halt(404, "没有这个轮播文件");
+            c.touchMedia();
+            return Json.map("ok", true, "media", c.media.list());
+        } else if (act.equals("install")) {
             File f = c.files.resolve(Json.str(m, "root", "inbox"), Json.str(m, "path", ""), false);
             if (!f.isFile() || !f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) throw new Halt(404, "没有这个安装包");
             if (Boolean.FALSE.equals(c.truth.parked(c.pf.up()))) throw new Halt(409, "先停好、挂 P 挡再装");

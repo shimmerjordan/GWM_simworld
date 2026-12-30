@@ -15,9 +15,10 @@ public final class Looks {
 
     private Looks() { }
 
-    /** 键和画面设置里的一样：theme 仪表主题，hud HUD 样式，clusterNav、hudNav 导航怎么显示，hudItems HUD 自定义区域可放什么 */
+    /** 键和画面设置里的一样：theme 仪表主题，hud HUD 样式，clusterNav、hudNav 导航怎么显示，clusterItems、hudItems 自定义区域可放什么 */
     public static Map<String, Object> all() {
-        return Json.map("theme", list(CLUSTER), "hud", list(HUD), "clusterNav", list(NAV), "hudNav", list(NAV), "hudItems", HudZones.itemList());
+        return Json.map("theme", list(CLUSTER), "hud", list(HUD), "clusterNav", list(NAV), "hudNav", list(NAV),
+                "clusterItems", ClusterZones.itemList(), "hudItems", HudZones.itemList());
     }
 
     private static List<Object> list(String[] a) {

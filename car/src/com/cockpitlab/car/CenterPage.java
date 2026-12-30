@@ -2,7 +2,9 @@ package com.cockpitlab.car;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -10,6 +12,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.provider.OpenableColumns;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -20,6 +23,7 @@ import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.Garage;
 import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.net.PageApi;
+import com.cockpitlab.core.theme.MediaBox;
 import com.cockpitlab.droid.Self;
 
 import java.io.File;
@@ -35,8 +39,8 @@ import java.util.concurrent.Executors;
 
 /** 中控页：网页画界面，要办的事交给核心。 */
 final class CenterPage extends FrameLayout {
-    static final int PHOTO = 5;
-    private static final int W = 1920, H = 720;
+    static final int PHOTO = 5, MEDIA = 6;
+    private static final int W = 1920, H = 720, MEDIA_W = 1280, MEDIA_H = 720;
 
     private final MainActivity a;
     private final Cockpit c;
@@ -134,6 +138,24 @@ final class CenterPage extends FrameLayout {
                 for (Object o : photos()) if (f.equals(Json.str(Json.obj(o), "path", ""))) { photo(Uri.fromFile(new File(f))); return Json.map("ok", true); }
                 throw new HttpServer.Halt(404, "没有这张图片");
             }
+            case "pickMedia": return c.onUi(() -> {
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("*/*")
+                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/mp4", "video/webm"})
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        .addCategory(Intent.CATEGORY_OPENABLE);
+                try { if (i.resolveActivity(a.getPackageManager()) != null) { a.startActivityForResult(i, MEDIA); return Json.map("ok", true); } }
+                catch (ActivityNotFoundException | SecurityException e) { /* 没有系统选择器就退回扫描本地目录 */ }
+                return Json.map("files", mediaCandidates());
+            });
+            case "takeMedia": {
+                String f = Json.str(m, "path", "");
+                for (Object o : mediaCandidates()) if (f.equals(Json.str(Json.obj(o), "path", ""))) {
+                    File src = new File(f);
+                    importMedia(Uri.fromFile(src), src.getName());
+                    return Json.map("ok", true, "media", c.media.list());
+                }
+                throw new HttpServer.Halt(404, "没有这个媒体文件");
+            }
             default: return null;
         }
     }
@@ -177,6 +199,109 @@ final class CenterPage extends FrameLayout {
         try (FileOutputStream s = new FileOutputStream(part)) { z.compress(Bitmap.CompressFormat.JPEG, 90, s); s.getFD().sync(); }
         if (f.exists() && !f.delete() || !part.renameTo(f)) throw new IOException("图片存不进去");
         c.web(Json.map("photo", Long.toString(System.currentTimeMillis())));
+    }
+
+    /** 车机没有选图/选视频界面时，从 Download 和收件箱里列出候选静态图片和短视频 */
+    private List<Object> mediaCandidates() {
+        List<Object> l = new ArrayList<Object>();
+        for (File d : new File[]{c.pf.shared(), c.pf.inbox()}) {
+            File[] f = d == null ? null : d.listFiles();
+            if (f != null) for (File x : f) if (x.isFile() && x.length() > 0 && x.length() <= MediaBox.MAX_BYTES && MediaBox.okName(x.getName()))
+                l.add(Json.map("name", x.getName(), "path", x.getPath(), "size", x.length()));
+        }
+        return l;
+    }
+
+    void pickedMedia(int result, Intent data) {
+        if (result != Activity.RESULT_OK || data == null) return;
+        final List<Uri> list = new ArrayList<Uri>();
+        ClipData clip = data.getClipData();
+        if (clip != null) for (int i = 0; i < clip.getItemCount(); i++) if (clip.getItemAt(i).getUri() != null) list.add(clip.getItemAt(i).getUri());
+        else if (data.getData() != null) list.add(data.getData());
+        if (list.isEmpty()) return;
+        hands.execute(() -> {
+            int ok = 0;
+            String err = null;
+            for (Uri u : list) {
+                try { importMedia(u, displayName(u)); ok++; }
+                catch (Exception e) { err = e.getMessage() == null ? "媒体文件导入失败" : e.getMessage(); c.box.warn("轮播媒体", err); }
+            }
+            final String msg = ok > 0 ? "已添加 " + ok + " 个轮播媒体" + (err != null ? "（部分失败：" + err + "）" : "") : (err == null ? "未导入媒体" : err);
+            post(() -> { if (web != null) web.evaluateJavascript("say(" + Json.write(msg) + ");poll()", null); });
+        });
+    }
+
+    private String displayName(Uri u) {
+        if ("file".equals(u.getScheme())) return new File(u.getPath()).getName();
+        try (Cursor cur = a.getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cur != null && cur.moveToFirst()) { String n = cur.getString(0); if (n != null && !n.isEmpty()) return n; }
+        } catch (RuntimeException ignore) { }
+        String seg = u.getLastPathSegment();
+        return seg == null ? "media" : seg;
+    }
+
+    /** 导入轮播媒体：静态图（JPG/PNG/WebP）自动缩到 1280×720 以内省显存；GIF 与 MP4/WebM 直接流式落盘（≤30MB） */
+    private void importMedia(Uri u, String hint) throws Exception {
+        if (c.media.count() >= MediaBox.MAX_ITEMS) throw new HttpServer.Halt(409, "轮播媒体最多保存 " + MediaBox.MAX_ITEMS + " 个");
+        String mime = "file".equals(u.getScheme()) ? MediaBox.mimeOf(hint) : a.getContentResolver().getType(u);
+        String ext = MediaBox.extOf(hint);
+        if (!MediaBox.okName("a." + ext) && mime != null) {
+            if (mime.contains("mp4")) ext = "mp4";
+            else if (mime.contains("webm")) ext = "webm";
+            else if (mime.contains("gif")) ext = "gif";
+            else if (mime.contains("png")) ext = "png";
+            else if (mime.contains("webp")) ext = "webp";
+            else if (mime.contains("jpeg") || mime.contains("jpg")) ext = "jpg";
+        }
+        if (!MediaBox.okName("a." + ext)) throw new HttpServer.Halt(400, "只支持 jpg/png/webp/gif 图片和 mp4/webm 短视频");
+        boolean staticImg = ext.equals("jpg") || ext.equals("jpeg") || ext.equals("png") || ext.equals("webp");
+        String saveExt = staticImg ? (ext.equals("png") || ext.equals("webp") ? "png" : "jpg") : ext;
+        String name = c.media.uniqueName(hint, saveExt);
+        File dst = new File(c.media.dir(), name), part = new File(dst.getPath() + ".part");
+        if (!dst.getParentFile().isDirectory() && !dst.getParentFile().mkdirs()) throw new IOException("建不了媒体目录");
+        if (staticImg) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            try (InputStream in = open(u)) { BitmapFactory.decodeStream(in, null, o); }
+            if (o.outWidth < 1 || o.outHeight < 1) throw new HttpServer.Halt(400, "这张图片打不开");
+            o.inJustDecodeBounds = false;
+            o.inSampleSize = 1;
+            while (o.outWidth / o.inSampleSize > MEDIA_W * 2 || o.outHeight / o.inSampleSize > MEDIA_H * 2) o.inSampleSize *= 2;
+            Bitmap b;
+            try (InputStream in = open(u)) { b = BitmapFactory.decodeStream(in, null, o); }
+            if (b == null) throw new HttpServer.Halt(400, "这张图片打不开");
+            float k = Math.min(1f, Math.min(MEDIA_W / (float) b.getWidth(), MEDIA_H / (float) b.getHeight()));
+            Bitmap out = b;
+            if (k < 0.99f) {
+                int nw = Math.max(1, Math.round(b.getWidth() * k)), nh = Math.max(1, Math.round(b.getHeight() * k));
+                out = Bitmap.createScaledBitmap(b, nw, nh, true);
+                b.recycle();
+            }
+            try (FileOutputStream s = new FileOutputStream(part)) {
+                boolean png = saveExt.equals("png") && out.hasAlpha();
+                if (!png && saveExt.equals("png")) {
+                    name = c.media.uniqueName(hint, "jpg");
+                    dst = new File(c.media.dir(), name);
+                }
+                out.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 86, s);
+                s.getFD().sync();
+            } finally { out.recycle(); }
+        } else {
+            long total = 0;
+            try (InputStream in = open(u); FileOutputStream s = new FileOutputStream(part)) {
+                byte[] buf = new byte[65536];
+                for (int n; (n = in.read(buf)) > 0; ) {
+                    total += n;
+                    if (total > MediaBox.MAX_BYTES) { part.delete(); throw new HttpServer.Halt(413, "单个轮播文件最多 30 MB"); }
+                    s.write(buf, 0, n);
+                }
+                s.getFD().sync();
+            }
+            if (total <= 0) { part.delete(); throw new HttpServer.Halt(400, "文件为空"); }
+        }
+        if (dst.exists() && !dst.delete() || !part.renameTo(dst)) throw new IOException("媒体文件保存失败");
+        c.onUi(() -> { c.touchMedia(); return null; });
+        c.box.step("轮播媒体", "车机导入 " + name);
     }
 
     private InputStream open(Uri u) throws IOException { return "file".equals(u.getScheme()) ? new FileInputStream(u.getPath()) : a.getContentResolver().openInputStream(u); }

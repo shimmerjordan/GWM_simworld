@@ -26,7 +26,7 @@ import java.util.List;
 
 /** 主界面：没连上时只有“连接”，连上后是投屏、文件、数据、采集、记录五页。 */
 public final class MainActivity extends Activity implements Link.Watcher {
-    private static final int PICK = 1, PHOTOS = 4, CAPTURE = 3;
+    private static final int PICK = 1, PHOTOS = 4, MEDIA = 5, CAPTURE = 3;
     private static final String[] NAMES = {"投屏", "文件", "数据", "采集", "记录"};
 
     private Link link;
@@ -179,13 +179,23 @@ public final class MainActivity extends Activity implements Link.Watcher {
 
     @Override protected void onActivityResult(int code, int result, Intent i) {
         super.onActivityResult(code, result, i);
-        if (code != PICK && code != PHOTOS || result != RESULT_OK || i == null) return;
+        if (code != PICK && code != PHOTOS && code != MEDIA || result != RESULT_OK || i == null) return;
         List<Uri> l = new ArrayList<>();
         if (i.getClipData() != null) for (int k = 0; k < i.getClipData().getItemCount(); k++) l.add(i.getClipData().getItemAt(k).getUri());
         else if (i.getData() != null) l.add(i.getData());
         if (code == PHOTOS) { ((CapturePage) pages[CAPTURE]).photos(l); return; }
+        if (code == MEDIA) { ((ProjectPage) pages[0]).uploadMedia(l); return; }
         FilesPage f = (FilesPage) pages[1];
         App.of(this).transfers.upload(l, f.root(), f.path());
+    }
+
+    void pickMedia() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/mp4", "video/webm"})
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try { startActivityForResult(i, MEDIA); }
+        catch (ActivityNotFoundException e) { link.toast("手机上没有文件选择器"); }
     }
 
     void pickPhotos() {

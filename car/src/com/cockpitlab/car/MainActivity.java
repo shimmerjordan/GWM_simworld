@@ -113,6 +113,7 @@ public final class MainActivity extends Activity {
         if (!App.of(this).running()) return;
         if (code == MapCast.ASK) App.of(this).platform().cast.answer(result, data);
         else if (code == CenterPage.PHOTO && page != null) page.picked(result, data);
+        else if (code == CenterPage.MEDIA && page != null) page.pickedMedia(result, data);
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {

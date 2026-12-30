@@ -29,7 +29,8 @@ public final class HudZones {
             "status", "续航告警",
             "turn", "转向灯",
             "heat", "加热空调",
-            "tyre", "四轮胎压"
+            "tyre", "四轮胎压",
+            "media", "图片/视频"
     };
 
     private static final Map<String, String> NAMES = new LinkedHashMap<String, String>();

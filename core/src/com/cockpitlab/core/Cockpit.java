@@ -19,8 +19,10 @@ import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.SignalStore;
 import com.cockpitlab.core.sig.SteerHeat;
 import com.cockpitlab.core.sig.Tilt;
+import com.cockpitlab.core.theme.ClusterZones;
 import com.cockpitlab.core.theme.HudZones;
 import com.cockpitlab.core.theme.Looks;
+import com.cockpitlab.core.theme.MediaBox;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.core.theme.ThemeStore;
 import com.cockpitlab.core.ui.CenterUi;
@@ -59,6 +61,7 @@ public final class Cockpit {
     public final SignalStore truth = new SignalStore();
     public final Demo demo = new Demo(sig);
     public final ThemeStore themes;
+    public final MediaBox media;
     public final Pairing pairing;
     public final FileBox files = new FileBox();
     public final Capture cap;
@@ -102,12 +105,14 @@ public final class Cockpit {
         prefs = new Prefs(new File(pf.dir(), "settings.json"));
         guard = new Guard(prefs, pf, Theme.CLUSTER, Theme.HUD);
         themes = new ThemeStore(new File(pf.dir(), "themes"));
+        media = new MediaBox(new File(pf.dir(), "garage/media"), prefs);
         theme = themes.orDefault(prefs.str("theme", "rings"));
         pairing = new Pairing(prefs);
         live = new Live(run);
         live.load(memory());
         live.settings(web());
         files.root("inbox", "收到的文件", pf.inbox(), true);
+        files.root("media", "轮播图片与视频", media.dir(), true);
         files.root("themes", "主题", new File(pf.dir(), "themes"), true);
         files.root("images", "主题图片", themes.images(), true);
         files.root("logs", "日志", new File(pf.dir(), "logs"), false);
@@ -802,7 +807,10 @@ public final class Cockpit {
 
     private static final Map<String, Object> WEB = Json.map("theme", "offroad", "hud", "clean", "clusterNav", "turn", "hudNav", "turn", "car", "tank400",
             "mapPart", "mid", "meter", "output", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false,
-            "hudCustom", false, "hudZones", HudZones.DEFAULT, "sharp", true);
+            "hudCustom", false, "hudZones", HudZones.DEFAULT, "clusterCustom", false, "clusterZones", ClusterZones.DEFAULT,
+            "zoneFrame", false, "mediaSec", 8, "mediaFit", "cover", "mediaVer", "", "sharp", true);
+
+    private long mediaSeq;
 
     /** 现在的设置，没设过的用默认值。demo 是演示场景的名字，空串表示用实车数据 */
     public Map<String, Object> web() {
@@ -810,7 +818,14 @@ public final class Cockpit {
         m.putAll(Json.obj(prefs.raw("web")));
         m.put("demo", sig.isDemo() ? prefs.str("scene", "drive") : "");
         m.put("mapOk", mapOk);
+        m.put("mediaList", media.compact());
         return m;
+    }
+
+    /** 媒体库文件增删改序后调用：递增版本号并即时广播给仪表、HUD 与中控 */
+    public Map<String, Object> touchMedia() {
+        media.syncOrder();
+        return web(Json.map("mediaVer", (++mediaSeq) + "-" + (pf.wall() % 1000000L)));
     }
 
     private volatile boolean mapOk;
@@ -846,6 +861,24 @@ public final class Cockpit {
                     String z = HudZones.clean((String) v);
                     if (z != null) now.put("hudZones", z);
                 }
+                continue;
+            }
+            if ("clusterZones".equals(e.getKey())) {
+                if (v instanceof String) {
+                    String z = ClusterZones.clean((String) v);
+                    if (z != null) now.put("clusterZones", z);
+                }
+                continue;
+            }
+            if ("mediaSec".equals(e.getKey())) {
+                if (v instanceof Number) {
+                    int sec = Math.max(3, Math.min(60, (int) Math.round(((Number) v).doubleValue())));
+                    now.put("mediaSec", sec);
+                }
+                continue;
+            }
+            if ("mediaFit".equals(e.getKey())) {
+                if ("cover".equals(v) || "contain".equals(v)) now.put("mediaFit", v);
                 continue;
             }
             boolean ok = def instanceof Boolean ? v instanceof Boolean : def instanceof Number ? v instanceof Number
@@ -1030,7 +1063,7 @@ public final class Cockpit {
         return Json.map("version", pf.version(), "name", hello().get("name"), "safeMode", guard.safeMode(), "findings", guard.findings(),
                 "demo", sig.isDemo(), "scene", demo.scene(), "parked", pk, "outs", outs, "screens", scr, "signals", vals,
                 "sources", srcs, "run", run, "theme", theme.id, "themes", th, "roots", files.roots(), "seq", box.lastSeq(), "logError", box.writeError(),
-                "capture", cap.phase(), "web", web(), "looks", oldDraw() ? null : Looks.all(), "steerHeat", steerHeatState(), "up", update());
+                "capture", cap.phase(), "web", web(), "media", media.list(), "looks", oldDraw() ? null : Looks.all(), "steerHeat", steerHeatState(), "up", update());
     }
 
     /** 应用更新到哪一步了，没有这个功能就是 null */

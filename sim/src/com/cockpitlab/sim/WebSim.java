@@ -9,10 +9,14 @@ import com.cockpitlab.core.net.HttpServer.Req;
 import com.cockpitlab.core.net.HttpServer.Res;
 import com.cockpitlab.core.net.PageApi;
 import com.cockpitlab.core.sig.Live;
+import com.cockpitlab.core.theme.MediaBox;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
@@ -116,6 +120,7 @@ public final class WebSim implements HttpServer.Handler {
                 if (!q.method.equals("GET")) return;
                 if (q.path.startsWith("/web/")) asset(r, q.path.substring(5));
                 else if (q.path.startsWith("/cars/")) file(r, safe(Garage.dir(app()), q.path.substring(1)));
+                else if (q.path.startsWith("/media/")) mediaFile(q, r, q.path.substring(7));
             }
         }
     }
@@ -148,7 +153,10 @@ public final class WebSim implements HttpServer.Handler {
             case "json" -> "application/json; charset=utf-8";
             case "webp" -> "image/webp";
             case "png" -> "image/png";
-            case "jpg" -> "image/jpeg";
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "gif" -> "image/gif";
+            case "mp4" -> "video/mp4";
+            case "webm" -> "video/webm";
             case "woff2" -> "font/woff2";
             default -> "application/octet-stream";
         };
@@ -157,6 +165,47 @@ public final class WebSim implements HttpServer.Handler {
     private static void file(Res r, File f) throws IOException, Halt {
         if (!f.isFile()) throw new Halt(404, "没有这个文件");
         r.bytes(200, type(f.getName()), Files.readAllBytes(f.toPath()));
+    }
+
+    private void mediaFile(Req q, Res r, String raw) throws IOException, Halt {
+        String name = URLDecoder.decode(raw, StandardCharsets.UTF_8);
+        if (!MediaBox.okName(name)) throw new Halt(400, "媒体文件名不对");
+        File f = new File(app().media.dir(), name);
+        if (!f.isFile()) throw new Halt(404, "没有这个文件");
+        long len = f.length(), from = 0, to = len - 1;
+        boolean part = false;
+        String range = q.head.get("range");
+        if (range != null && range.startsWith("bytes=") && len > 0) {
+            String spec = range.substring(6).trim();
+            int comma = spec.indexOf(',');
+            if (comma >= 0) spec = spec.substring(0, comma).trim();
+            int dash = spec.indexOf('-');
+            if (dash >= 0) {
+                try {
+                    String a = spec.substring(0, dash).trim(), b = spec.substring(dash + 1).trim();
+                    if (!a.isEmpty()) {
+                        from = Math.max(0, Long.parseLong(a));
+                        to = b.isEmpty() ? len - 1 : Math.min(len - 1, Long.parseLong(b));
+                        if (from <= to && from < len) part = true;
+                    }
+                } catch (NumberFormatException ignore) { }
+            }
+        }
+        String mime = MediaBox.mimeOf(name);
+        long count = part ? to - from + 1 : len;
+        String extra = "Accept-Ranges: bytes\r\n" + (part ? "Content-Range: bytes " + from + "-" + to + "/" + len + "\r\n" : "");
+        r.head(part ? 206 : 200, mime, count, extra);
+        try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
+            raf.seek(from);
+            byte[] buf = new byte[65536];
+            long left = count;
+            while (left > 0) {
+                int n = raf.read(buf, 0, (int) Math.min(buf.length, left));
+                if (n < 0) break;
+                r.raw().write(buf, 0, n);
+                left -= n;
+            }
+        }
     }
 
     private void asset(Res r, String path) throws IOException, Halt {

@@ -411,7 +411,7 @@ final class NetTests {
                 r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("theme", "cat", "hudNav", "map")));
                 Map<String, Object> web = Json.obj(r.cli.get("/api/state").get("web"));
                 eq("cat map turn", Json.str(web, "theme", "") + " " + Json.str(web, "hudNav", "") + " " + Json.str(web, "clusterNav", ""));
-                // HUD 自定义区域显示项名单与中控页一致，且手机与车机双向实时同步
+                // HUD 与仪表盘自定义区域显示项名单与中控页一致，且手机与车机双向实时同步
                 int hi = js.indexOf("const HUD_ITEMS = [");
                 java.util.regex.Matcher hm = java.util.regex.Pattern.compile("\\['(\\w+)', '([^']+)'\\]").matcher(js.substring(hi, js.indexOf("];", hi) + 2));
                 int hn = 0;
@@ -420,19 +420,92 @@ final class NetTests {
                     eq(hm.group(1) + " " + hm.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
                     hn++;
                 }
-                yes(hn == 12 && !hm.find(), "hudItems 名单不一致");
+                yes(hn == 13 && !hm.find(), "hudItems 名单不一致");
+                int ci = js.indexOf("const CLUSTER_ITEMS = [");
+                java.util.regex.Matcher cm = java.util.regex.Pattern.compile("\\['(\\w+)', '([^']+)'\\]").matcher(js.substring(ci, js.indexOf("];", ci) + 2));
+                int cn = 0;
+                for (Object o : Json.arr(looks.get("clusterItems"))) {
+                    yes(cm.find(), "中控页里少了仪表区域项 " + o);
+                    eq(cm.group(1) + " " + cm.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
+                    cn++;
+                }
+                yes(cn == 15 && !cm.find(), "clusterItems 名单不一致");
                 com.cockpitlab.core.net.PageApi carPage = new com.cockpitlab.core.net.PageApi(r.c);
-                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("hudCustom", true, "hudZones", "gear:360,40,80,50;power:130,8,200,28")));
+                eq(false, Json.obj(Json.parseObj(carPage.call("{\"act\":\"state\"}")).get("set")).get("zoneFrame"));
+                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("hudCustom", true, "hudZones", "gear:360,40,80,50;media:28,36,86,156",
+                        "clusterCustom", true, "clusterZones", "media:620,136,676,344;status:620,490,676,86", "zoneFrame", true, "mediaSec", 15, "mediaFit", "contain")));
                 Map<String, Object> carSet = Json.obj(Json.parseObj(carPage.call("{\"act\":\"state\"}")).get("set"));
                 eq(true, carSet.get("hudCustom"));
-                eq("gear:360,40,80,50;power:130,8,200,28", carSet.get("hudZones"));
-                carPage.call("{\"act\":\"web\",\"set\":{\"hudZones\":\"speed:32,40,84,72;offroad:356,40,84,96\"}}");
+                eq("gear:360,40,80,50;media:28,36,86,156", carSet.get("hudZones"));
+                eq(true, carSet.get("clusterCustom"));
+                eq("media:620,136,676,344;status:620,490,676,86", carSet.get("clusterZones"));
+                eq(true, carSet.get("zoneFrame"));
+                eq(15L, (long) Json.num(carSet, "mediaSec", 0));
+                eq("contain", carSet.get("mediaFit"));
+                carPage.call("{\"act\":\"web\",\"set\":{\"zoneFrame\":false,\"hudZones\":\"speed:32,40,84,72;offroad:356,40,84,96\",\"clusterZones\":\"car3d:620,136,676,344;status:620,490,676,86\"}}");
                 Map<String, Object> phoneWeb = Json.obj(r.cli.get("/api/state").get("web"));
+                eq(false, phoneWeb.get("zoneFrame"));
                 eq("speed:32,40,84,72;offroad:356,40,84,96", phoneWeb.get("hudZones"));
+                eq("car3d:620,136,676,344;status:620,490,676,86", phoneWeb.get("clusterZones"));
                 yes(java.util.Arrays.equals(Files.readAllBytes(new File("web/art/thumb/cat.webp").toPath()), r.cli.bytes("/api/shot?screen=cluster&type=jpg")), "没在投时不是样图");
                 r.c.prefs.set("draw", "old");
                 eq(null, r.cli.get("/api/state").get("looks"));
                 eq(0xFF, r.cli.bytes("/api/shot?screen=cluster&type=jpg")[0] & 0xFF);
+                r.stop();
+            });
+            g.test("自定义仪表与HUD媒体轮播：上传图片短视频、格式拦截、排序与删除同步", () -> {
+                Rig r = new Rig().pair();
+                com.cockpitlab.core.net.PageApi carPage = new com.cockpitlab.core.net.PageApi(r.c);
+                com.cockpitlab.core.net.Garage garage = new com.cockpitlab.core.net.Garage(r.c);
+                carPage.extra((act, m) -> garage.act(act, m));
+                // 1. 拦截不支持的扩展名
+                byte[] bad = "hello".getBytes(StandardCharsets.UTF_8);
+                CarClient.ApiError badErr = fails(CarClient.ApiError.class, () -> r.cli.upload("media", "bad.txt", new CarClient.Source() {
+                    @Override public String name() { return "bad.txt"; }
+                    @Override public long size() { return bad.length; }
+                    @Override public InputStream open() { return new ByteArrayInputStream(bad); }
+                }, true, null));
+                eq(400, badErr.code);
+                // 2. 手机上传静态图片与短视频到 media 根目录
+                byte[] jpg = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1};
+                byte[] mp4 = new byte[]{0, 0, 0, 20, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0, 'm', 'p', '4', '1'};
+                r.cli.upload("media", "photo1.jpg", new CarClient.Source() {
+                    @Override public String name() { return "photo1.jpg"; }
+                    @Override public long size() { return jpg.length; }
+                    @Override public InputStream open() { return new ByteArrayInputStream(jpg); }
+                }, true, null);
+                r.cli.upload("media", "clip1.mp4", new CarClient.Source() {
+                    @Override public String name() { return "clip1.mp4"; }
+                    @Override public long size() { return mp4.length; }
+                    @Override public InputStream open() { return new ByteArrayInputStream(mp4); }
+                }, true, null);
+                // 3. 中控侧通过 Garage 分块上传第 3 个文件（GIF）
+                String gifB64 = java.util.Base64.getEncoder().encodeToString("GIF89a\u0001\u0000\u0001\u0000\u0000\u0000\u0000;".getBytes(StandardCharsets.ISO_8859_1));
+                Map<String, Object> saved = Json.parseObj(carPage.call(Json.write(Json.map("act", "save", "kind", "media", "name", "anim.gif", "at", 0, "last", true, "data", gifB64))));
+                eq(true, saved.get("ok"));
+                Map<String, Object> st = r.cli.get("/api/state");
+                List<Object> ml = Json.arr(st.get("media"));
+                eq(3, ml.size());
+                eq("photo1.jpg", Json.str(Json.obj(ml.get(0)), "name", ""));
+                eq("img", Json.str(Json.obj(ml.get(0)), "kind", ""));
+                eq("clip1.mp4", Json.str(Json.obj(ml.get(1)), "name", ""));
+                eq("vid", Json.str(Json.obj(ml.get(1)), "kind", ""));
+                eq("anim.gif", Json.str(Json.obj(ml.get(2)), "name", ""));
+                String v1 = Json.str(Json.obj(st.get("web")), "mediaVer", "");
+                yes(!v1.isEmpty(), "未刷新 mediaVer");
+                eq(3, Json.arr(Json.obj(st.get("web")).get("mediaList")).size());
+                // 4. 调整轮播顺序：把 clip1.mp4 上移到第 1 位
+                r.cli.post("/api/do", Json.map("act", "mediaMove", "name", "clip1.mp4", "dir", -1));
+                Map<String, Object> st2 = r.cli.get("/api/state");
+                List<Object> ml2 = Json.arr(st2.get("media"));
+                eq("clip1.mp4", Json.str(Json.obj(ml2.get(0)), "name", ""));
+                eq("photo1.jpg", Json.str(Json.obj(ml2.get(1)), "name", ""));
+                yes(!v1.equals(Json.str(Json.obj(st2.get("web")), "mediaVer", "")), "调序后未刷新 mediaVer");
+                // 5. 删除单项并核对双端同步
+                r.cli.post("/api/do", Json.map("act", "mediaDrop", "name", "photo1.jpg"));
+                Map<String, Object> carSt = Json.parseObj(carPage.call("{\"act\":\"state\"}"));
+                eq(2, Json.arr(carSt.get("media")).size());
+                eq(2, Json.arr(Json.obj(carSt.get("set")).get("mediaList")).size());
                 r.stop();
             });
             g.test("方向盘加热远程控制：权限拦截、行驶保护、幂等、闭环确认、超时与标定", () -> {

@@ -17,9 +17,12 @@ import android.widget.TextView;
 
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
+import com.cockpitlab.core.theme.ClusterZones;
 import com.cockpitlab.core.theme.HudZones;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.droid.Pack;
+
+import android.net.Uri;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -36,7 +39,8 @@ final class ProjectPage extends Page {
     private TextView warn, mapNote;
     /** 新画法的几排，和旧版画法的主题。车机用哪种就显示哪种 */
     private LinearLayout looks, old, themes;
-    private HudZonesEditor hudEditor;
+    private ZonesEditor clusterEditor, hudEditor;
+    private MediaPanel mediaPanel;
     private TextView heatState, heatNote, heatOnBtn, heatOffBtn, heatSetBtn, heatLearnBtn, heatClearBtn, heatDumpBtn;
     private String themeKey = "";
     private Thread shots;
@@ -295,9 +299,13 @@ final class ProjectPage extends Page {
         p.addView(looks, Kit.wide(0));
         rows.clear();
         new Row("theme", "仪表主题", false);
+        clusterEditor = ZonesEditor.forCluster(a, link);
+        looks.addView(clusterEditor.root, Kit.wide(0));
         new Row("hud", "HUD 样式", false);
-        hudEditor = new HudZonesEditor(a, link);
+        hudEditor = ZonesEditor.forHud(a, link);
         looks.addView(hudEditor.root, Kit.wide(0));
+        mediaPanel = new MediaPanel(a, link);
+        looks.addView(mediaPanel.root, Kit.wide(0));
         looks.addView(Kit.title(a, "导航"), Kit.wide(28));
         new Row("clusterNav", "仪表", true);
         new Row("hudNav", "HUD", true);
@@ -336,9 +344,12 @@ final class ProjectPage extends Page {
         Kit.show(looks, !l.isEmpty());
         Kit.show(old, l.isEmpty());
         for (Row r : rows) r.update(Json.str(web, r.key, ""), Json.arr(l.get(r.key)));
+        if (clusterEditor != null) clusterEditor.update(web);
         if (hudEditor != null) hudEditor.update(web);
+        if (mediaPanel != null) mediaPanel.update(web, link.list("media"));
+        boolean clusterMap = Json.bool(web, "clusterCustom", false) ? ClusterZones.has(Json.str(web, "clusterZones", ""), "map") : Json.str(web, "clusterNav", "").equals("map");
         boolean hudMap = Json.bool(web, "hudCustom", false) ? HudZones.has(Json.str(web, "hudZones", ""), "map") : Json.str(web, "hudNav", "").equals("map");
-        Kit.show(mapNote, !Json.bool(web, "mapOk", false) && (Json.str(web, "clusterNav", "").equals("map") || hudMap));
+        Kit.show(mapNote, !Json.bool(web, "mapOk", false) && (clusterMap || hudMap));
         String now = Json.str(st, "theme", "");
         StringBuilder k = new StringBuilder(now);
         for (Object o : link.list("themes")) k.append('|').append(Json.str(Json.obj(o), "id", "")).append(Json.str(Json.obj(o), "name", ""));
@@ -352,6 +363,8 @@ final class ProjectPage extends Page {
             themes.addView(t, Kit.at(Kit.WRAP, Kit.WRAP, 0, themes.getChildCount() == 0 ? 0 : 8, 0, 0, 0));
         }
     }
+
+    void uploadMedia(List<Uri> uris) { if (mediaPanel != null) mediaPanel.upload(uris); }
 
     private void updateHeat(Map<String, Object> sh) {
         if (heatState == null) return;
