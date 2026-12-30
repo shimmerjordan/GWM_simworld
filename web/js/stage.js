@@ -60,8 +60,8 @@ function Stage(host, which, opt) {
     car.lock.F = D.lockF ? 1 : 0; car.lock.C = D.lockC ? 1 : 0; car.lock.R = D.lockR ? 1 : 0; car.drive.engine = D.engOn ? .8 + .2 * Math.sin(D.t * 12) : 0; car.drive.motor = D.pwr != null ? Math.min(1, Math.abs(D.pwr) / 60) : 0;
     car.wheelTint = [0, 1, 2, 3].map(i => D.tyre[i].bad ? [1.4 * (.6 + .4 * Math.sin(D.t * 6)), .08, .04] : null); shoot(dt); if (th.car.each) th.car.each(car, D, me); car.draw(D.t);
   }
-  /* HUD 用：原厂 HUD 关着（或设置里说可以全用）就用满屏的排法，否则避开原厂的字 */
-  me.free = () => !!(me.set.hudFree || D.hudOn === false);
+  /* HUD 用：原厂 HUD 图层始终在最上且坦克 400 关掉总开关会直接灭屏，仅按用户设置 hudFree 决定是否满屏 */
+  me.free = () => !!me.set.hudFree;
   /* 主题的窗口、车位可以跟着排法变 */
   const pick = v => typeof v === 'function' ? v(D, me) : v;
   /* 导航画面占了窗口：把窗口里的东西都藏起来，露出底下的投屏 */
@@ -77,8 +77,14 @@ function Stage(host, which, opt) {
     if (car && car.ready && !m && th.car && me.box) { drive3d(D.dt); put(glV); } const k = (th.key || P2.key)(D, me) + '|' + me.view + '|' + !!m; if (k !== slowKey || t0 - slowAt > 1000) { slowKey = k; slowAt = t0; gs.clearRect(0, 0, W, H); if (th.slow) { gs.save(); th.slow(gs, D, me); gs.restore(); } if (which === 'cluster') badge(gs); put(slowV); }
     if (fastV.each) fastV.each(fast); else { fast(gf); put(fastV); }
     if (veil && (full(m) || t0 - veil > 4000)) { veil = 0; host.style.transition = 'opacity .3s'; light(); }
-    frames++; busy += performance.now() - t0; if (t0 - ft > 1000) { me.fps = Math.round(frames * 1000 / (t0 - ft)); me.cost = busy / frames; frames = 0; busy = 0; if (ft && !document.hidden && me.set.auto !== false && car) { if (me.fps < 40 && q > .5) { q -= .1; size(); } else if (me.fps > 57 && q < 1) { q = Math.min(1, q + .05); size(); } } ft = t0; me.q = q; }
+    frames++; busy += performance.now() - t0; if (t0 - ft > 1000) { me.fps = Math.round(frames * 1000 / (t0 - ft)); me.cost = busy / frames; frames = 0; busy = 0; if (ft && !document.hidden && me.set.auto !== false && car) { if (me.fps < 36 && q > .7) { q = Math.max(.7, +(q - .1).toFixed(2)); size(); } else if (me.fps > 52 && q < 1) { q = Math.min(1, +(q + .05).toFixed(2)); size(); } } ft = t0; me.q = q; }
   };
-  function badge(g) { if (D.demo) { P2.rr(g, 905, 652, 110, 24, 12); g.fillStyle = 'rgba(255,170,30,.92)'; g.fill(); P2.t(g, '演示数据', 960, 665, 15, '#231500'); } else if (!D.live && Live.mode) P2.t(g, '没有实车数据', 960, 662, 16, 'rgba(255,255,255,.6)'); }
+  function badge(g) {
+    if (D.steerHeat) {
+      if (th && th.partial) { if (!me.mapped) { P2.pill(g, 666, 510, 84, 28, 'rgba(18,14,10,.78)', 'rgba(255,154,46,.78)', 1.4, 14); P2.icon(g, 'steerHeat', 640, 510, 18, '#ff9a2e'); P2.t(g, '加热', 678, 511, 15, '#ffd7a3'); } }
+      else { P2.pill(g, 1326, 586, 84, 28, 'rgba(18,14,10,.78)', 'rgba(255,154,46,.78)', 1.4, 14); P2.icon(g, 'steerHeat', 1300, 586, 18, '#ff9a2e'); P2.t(g, '加热', 1338, 587, 15, '#ffd7a3'); }
+    }
+    if (D.demo) { P2.rr(g, 905, 652, 110, 24, 12); g.fillStyle = 'rgba(255,170,30,.92)'; g.fill(); P2.t(g, '演示数据', 960, 665, 15, '#231500'); } else if (!D.live && Live.mode) P2.t(g, '没有实车数据', 960, 662, 16, 'rgba(255,255,255,.6)');
+  }
   return me;
 }

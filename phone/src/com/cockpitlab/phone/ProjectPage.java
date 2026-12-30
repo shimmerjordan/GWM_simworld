@@ -268,7 +268,7 @@ final class ProjectPage extends Page {
         looks.addView(Kit.title(a, "导航"), Kit.wide(28));
         new Row("clusterNav", "仪表", true);
         new Row("hudNav", "HUD", true);
-        mapNote = Kit.text(a, "地图画面还没有允许，到车机的“导航”页点“允许”。", 14, Kit.SUB, false);
+        mapNote = Kit.text(a, "地图画面还没有允许，到车机「导航」页顶部点「允许地图画面」。", 14, Kit.SUB, false);
         looks.addView(mapNote, Kit.wide(8));
 
         old = Kit.col(a);

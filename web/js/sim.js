@@ -40,7 +40,7 @@ $$('#view button').forEach(b => b.onclick = () => pick(b.dataset.v)); $$('#lay b
 new ResizeObserver(place).observe($('#m')); pick(view);
 
 /* 重放采集时虚拟车是停着的，原厂那几层改按录像里的值画 */
-const LEVER = {P: 0, D: 5, N: 6, R: 7, M: 8}, MODES = ['std', 'all', 'snow', 'mud', 'sand', 'low'], tape = {run: 0, x: 0, y: 0};
+const LEVER = {P: 0, D: 5, N: 6, R: 7, M: 8}, MODES = ['std', '4h', 'snow', 'mud', 'sand', 'low'], tape = {run: 0, x: 0, y: 0};
 function taped(s, dt) {
   const a = Feed.all, v = (k, d, max) => a[k] && !(max && Feed.now() - a[k][1] > max) ? a[k][0] : d, real = v('speed', 0), h = v('heading', 0), step = v('speed', 0, 2000) / 3.6 * dt, n = {};
   tape.run += step; tape.x += step * Math.sin(h * Math.PI / 180); tape.y += step * Math.cos(h * Math.PI / 180);
@@ -73,8 +73,9 @@ const side = $('#side'); side.innerHTML = `
 <section><h2>车身</h2><svg class=car width=150 height=214 viewBox="0 0 150 214"><rect x=46 y=10 width=58 height=196 rx=14 /><rect x=54 y=60 width=42 height=22 rx=5 /><rect x=54 y=96 width=42 height=74 rx=5 />${DOORS.map(d => `<path class=p data-t=${d[0]} d="${d[1]}"/>` + (d[2] ? `<text x=${d[3]} y=${d[4]}>${d[2]}</text>` : '')).join('')}</svg>
 <div class=row><button data-t=pos>示宽灯</button><button data-t=low>近光</button><button data-t=high>远光</button></div><div class=row id=turn><button data-v=2>左转</button><button data-v=3>双闪</button><button data-v=1>右转</button></div><div class=row><button data-t=lock>锁车</button><button data-t=belt>没系安全带</button><button data-t=power>点火</button></div></section>
 <section><h2>车况</h2><div class=row><label>油量</label><input type=range data-k=fuel min=0 max=100 step=.1><output></output></div><div class=row><label>电量</label><input type=range data-k=soc min=0 max=100 step=1><output></output></div>
-<div class=row><label>驾驶模式</label><select data-k=mode><option value=0>标准<option value=1>全地形<option value=2>雪地<option value=3>泥地<option value=4>沙地<option value=5>4L 低速</select><select data-k=four><option value=2>2H<option value=3>4H<option value=4>4L</select></div>
+<div class=row><label>驾驶模式</label><select data-k=mode><option value=0>标准 (2H)<option value=1>标准四驱 (4H)<option value=2>雪地<option value=3>泥地<option value=4>沙地<option value=5>4L 低速</select><select data-k=four><option value=2>2H<option value=3>4H<option value=4>4L</select></div>
 <div class=row><label>动力</label><select data-k=hyb><option value=0>混动<option value=1>纯电<option value=2>智能</select><button data-t=lockR>后锁</button><button data-t=espOff>关 ESP</button></div>
+<div class=row><button data-t=steerHeat>方向盘加热</button><button data-t=acOn>空调</button></div>
 <div class=row><label>左前胎压</label><input type=range data-k=tp0 min=120 max=360 step=1><output></output></div><div class=row><label>坡度</label><input type=range data-k=pitch min=-35 max=35 step=.5><output></output></div><div class=row><label>侧倾</label><input type=range data-k=roll min=-35 max=35 step=.5><output></output></div>
 <div class=row><button data-t=nav>正在导航</button><button data-t=music>正在放歌</button></div></section>
 <section><h2>原厂 HUD 的开关</h2><div class=row><button data-t=hudSw>总开关</button><button data-t=hudDrv>辅助驾驶显示</button><button data-t=hudNavi>导航显示</button></div></section>

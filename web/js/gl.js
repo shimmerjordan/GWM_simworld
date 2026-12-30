@@ -72,7 +72,7 @@ void main(){
 #ifdef SKIN
   /* 贴图里纯绿的地方是车漆，绿的深浅是细节，换成选的颜色 */
   vec3 tx = texture2D(uTex, vT).rgb; float pm = smoothstep(.10, .32, tx.g - max(tx.r, tx.b)); vec3 raw = pow(mix(tx, vec3(min(tx.r, tx.b)), step(.03, tx.g - max(tx.r, tx.b)) * (1. - pm)), vec3(2.2));
-  bas = mix(raw, uPaint * mix(.45, 1., tx.g), pm); coat = mix(.30, 1., pm); rough = mix(.55, .30, pm); emi *= mix(1., clamp(max(tx.r, max(tx.g, tx.b)) * 1.9 - .25, .04, 1.), uLit);
+  bas = mix(raw, uPaint * mix(.45, 1., tx.g), pm); coat = mix(.32, 1., pm); rough = mix(.48, .22, pm); emi *= mix(1., clamp(max(tx.r, max(tx.g, tx.b)) * 1.9 - .25, .04, 1.), uLit);
 #endif
 #ifdef INNER
   if (!gl_FrontFacing) { bas = vec3(.012, .013, .015); coat = 0.; rough = 1.; metal = 0.; n = -n; nv = clamp(dot(n, v), 0., 1.); emi = vec3(0.); }
@@ -102,8 +102,8 @@ void main(){
   vec3 dif = base * (1. - metal) * (amb * ao + uKeyC * max(nl, 0.) * .85 * mix(.35, 1., ao));
   vec3 r = reflect(-v, n); float fr = pow(1. - nv, 5.);
   vec3 spec = env(r, rough) * mix(vec3(.04), base, metal) * (1. + metal * .6);
-  vec3 cl = env(r, .02) * coat * (.045 + .955 * fr);
-  vec3 h = normalize(uKey + v); float sp = pow(max(dot(n, h), 0.), mix(420., 12., sqrt(rough)));
+  vec3 cl = env(r, .016) * coat * (.055 + .945 * fr);
+  vec3 h = normalize(uKey + v); float sp = pow(max(dot(n, h), 0.), mix(480., 16., sqrt(rough)));
   vec3 c = dif + (spec + cl) * mix(.25, 1., ao) + uKeyC * sp * (coat * .9 + metal * .5) * ao + emi;
   float a = uAlpha;
 #ifdef GLASS

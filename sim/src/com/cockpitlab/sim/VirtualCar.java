@@ -60,7 +60,8 @@ public final class VirtualCar {
         q.driven = true;
         Object[] d = {"throttle", 0, "brake", 0, "wheel", 0, "lever", 5, "dFL", 0, "dFR", 0, "dRL", 0, "dRR", 0, "dT", 0, "dH", 0, "pos", 1, "low", 1, "high", 0, "turn", 0,
                 "lock", 1, "belt", 0, "mode", 0, "four", 2, "lockR", 0, "espOff", 0, "hyb", 2, "regen", 2, "hudSw", 1, "hudDrv", 1, "hudNavi", 1, "fuel", 63.4, "soc", 71,
-                "tp0", 238, "tp1", 236, "tp2", 241, "tp3", 240, "acc", 0, "accSet", 80, "pitch", 0, "roll", 0, "traffic", 1, "lanes", 1, "nav", 1, "music", 1, "power", 1};
+                "tp0", 238, "tp1", 236, "tp2", 241, "tp3", 240, "acc", 0, "accSet", 80, "pitch", 0, "roll", 0, "traffic", 1, "lanes", 1, "nav", 1, "music", 1, "power", 1,
+                "steerHeat", 0, "acOn", 0, "acFan", 2};
         for (int i = 0; i < d.length; i += 2) in.put((String) d[i], ((Number) d[i + 1]).doubleValue());
     }
 
@@ -262,8 +263,8 @@ public final class VirtualCar {
                 (int) in("lever"), v * 3.6, eng == 2 ? 1 : 0, on ? 2 : 0));
     }
 
-    private static final int[] MODE_PRO = {28, 29, 2, 3, 4, 5}, MODE_CLST = {6, 8, 12, 5, 7, 9}, MODE_TT = {23, 24, 5, 6, 7, 8};
-    static final List<String> MODES = List.of("std", "all", "snow", "mud", "sand", "low");
+    private static final int[] MODE_PRO = {28, 29, 2, 3, 4, 5}, MODE_KNOB = {10, 15, 12, 11, 13, 0}, MODE_CLST = {6, 8, 12, 5, 7, 9}, MODE_TT = {23, 24, 5, 6, 7, 8};
+    static final List<String> MODES = List.of("std", "4h", "snow", "mud", "sand", "low");
 
     private void write() {
         // 车速：总线精度 0.05625 km/h
@@ -340,6 +341,8 @@ public final class VirtualCar {
 
         // 动力、模式
         pro(4915229, eng);
+        int evL = eng == 2 ? 0 : 1;
+        if (fresh("evLamp", evL)) log.log("SAFETY.340023", "SAFETY", "[setTTStatus][3460]SafetyApplication::setTTStatus, TT id = 62, StatusPre = " + (1 - evL) + ", StatusCurr = " + evL);
         pro(6422537, (int) in("hyb"));
         pro(6488086, (int) in("regen"));
         pro(8323082, in("four") == 4 ? 6 : (int) in("four"));
@@ -348,10 +351,18 @@ public final class VirtualCar {
         pro(5242882, lever == 0 ? 1 : 0);
         int m = Math.max(0, Math.min(5, (int) in("mode")));
         if (fresh("mode", m)) {
+            pro(3866646, String.valueOf(MODE_KNOB[m]));
             log.log(CLST, "CLST", "[BroadcastDriveMode4L][378]ClusterBaseServer: nDriveMode = " + MODE_CLST[m]);
             pro(5505045, String.valueOf(MODE_PRO[m]));
+            log.log(HUD, "HUD", "Drive mode received. DriveMode, before:" + MODE_TT[m] + ", current:" + MODE_TT[m]);
             log.log("safteTT.426046", "safteTT", "(onBroadcast:102) tt_drive_mode = " + MODE_TT[m]);
         }
+        // 方向盘加热与空调（2026-12-30 实车验证）
+        pro(4194331, (int) in("steerHeat"));
+        int acOn = (int) in("acOn");
+        pro(3407893, acOn);
+        pro(3407887, acOn > 0 ? Math.max(1, (int) in("acFan")) : 0);
+        if (fresh("acKw", acOn)) pro(9306201, f6(acOn > 0 ? 0.85 : 0.0));
         double amp = Math.round(amps * 5) / 5.0, vol = Math.round(volt * 4) / 4.0;
         if (every("amp", 0.5) && fresh("amp", amp)) pro(3997716, f6(amp));
         if (every("volt", 0.5) && fresh("volt", vol)) pro(7340033, f6(vol));

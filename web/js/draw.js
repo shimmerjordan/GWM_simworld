@@ -46,6 +46,7 @@ const P2 = {
       case 'door': g.beginPath(); g.moveTo(5, 20); g.lineTo(5, 11); g.lineTo(11, 4); g.lineTo(19, 4); g.lineTo(19, 20); g.closePath(); g.stroke(); L(5, 11, 19, 11); L(14, 14, 16.5, 14); break;
       case 'belt': C(12, 5.4, 2.6); g.beginPath(); g.moveTo(6, 20); g.quadraticCurveTo(6, 10, 12, 10); g.quadraticCurveTo(18, 10, 18, 20); g.stroke(); L(8.5, 11.5, 16.5, 20); break;
       case 'wheel': C(12, 12, 9); C(12, 12, 2.4); L(3.2, 11, 9.7, 12); L(20.8, 11, 14.3, 12); L(12, 14.5, 12, 21); break;
+      case 'steerHeat': C(12, 14, 7.2); C(12, 14, 1.8); L(5.2, 13.2, 10.2, 14); L(18.8, 13.2, 13.8, 14); L(12, 15.8, 12, 21); for (const wx of [7.5, 12, 16.5]) { g.beginPath(); g.moveTo(wx, 6.2); g.quadraticCurveTo(wx - 1.4, 4.4, wx, 2.6); g.stroke(); } break;
       case 'clock': C(12, 12, 9); L(12, 7, 12, 12, 15.6, 14); break;
       case 'flag': L(6, 21, 6, 3.5); g.beginPath(); g.moveTo(6, 4); g.lineTo(19, 4); g.lineTo(16, 8.5); g.lineTo(19, 13); g.lineTo(6, 13); g.closePath(); g.fill(); break;
       case 'mount': g.beginPath(); g.moveTo(2, 20); g.lineTo(9, 7); g.lineTo(13, 14); g.lineTo(15.5, 10.5); g.lineTo(22, 20); g.closePath(); g.stroke(); break;
@@ -86,7 +87,7 @@ const P2 = {
   /* 横着的罗盘带 */
   compass(g, D, x, y, w, col, hot, o) { o = o || {}; const h = D.heading; if (h == null) return; g.save(); g.beginPath(); g.rect(x - w / 2, y - 30, w, 60); g.clip(); const k = w / 110; for (let a = Math.floor((h - 60) / 5) * 5; a <= h + 60; a += 5) { const q = x + (a - h) * k, big = a % 45 === 0, al = Math.max(0, 1 - Math.pow(Math.abs(q - x) / (w / 2), 2)); g.globalAlpha = al; g.fillStyle = col; g.fillRect(q - .7, y + (big ? 2 : 6), 1.4, big ? 10 : 6); if (big) P2.t(g, P2.dir((a + 360) % 360), q, y - 8, o.size || 15, col, o); } g.restore(); g.fillStyle = hot; g.beginPath(); g.moveTo(x, y + 13); g.lineTo(x + 5, y + 21); g.lineTo(x - 5, y + 21); g.closePath(); g.fill(); },
   /* 慢变的数，变了才重画文字层 */
-  key: D => [D.gear, D.gearN, D.mode, D.hyb, D.four, D.soc, D.fuel, D.ev, D.dte, D.odo, D.trip && D.trip.toFixed(1), D.air, D.clock, D.revs ? D.rear : '', D.limit, D.over, D.nav.icon, P2.dist(D.nav.dist), D.nav.road, D.warn.join(), D.lockF, D.lockC, D.lockR, D.acc.on, D.acc.set, D.live, D.engOn, D.cons, D.volt, D.regen, D.epb, D.tyre.map(t => (t.p || 0).toFixed(1) + t.t).join()].join('|'),
+  key: D => [D.gear, D.gearN, D.mode, D.hyb, D.four, D.soc, D.fuel, D.ev, D.dte, D.odo, D.trip && D.trip.toFixed(1), D.air, D.clock, D.revs ? D.rear : '', D.limit, D.over, D.nav.icon, P2.dist(D.nav.dist), D.nav.road, D.warn.join(), D.lockF, D.lockC, D.lockR, D.acc.on, D.acc.set, D.live, D.engOn, D.steerHeat, D.cons, D.volt, D.regen, D.epb, D.tyre.map(t => (t.p || 0).toFixed(1) + t.t).join()].join('|'),
   /* 转向灯箭头，d = -1 左，1 右 */
   sig(g, x, y, s, d, col, glow) { g.save(); g.translate(x, y); g.scale(d * s / 40, s / 40); P2.poly(g, [[20, 0], [1, -17], [1, -7.5], [-18, -7.5], [-18, 7.5], [1, 7.5], [1, 17]]); g.fillStyle = col; if (glow !== 0) { g.shadowColor = col; g.shadowBlur = glow || 14; } g.fill(); g.restore(); },
   pill(g, x, y, w, h, bg, line, lw, r) { P2.rr(g, x - w / 2, y - h / 2, w, h, r == null ? h / 2 : r); if (bg) { g.fillStyle = bg; g.fill(); } if (line) { g.strokeStyle = line; g.lineWidth = lw || 1.5; g.stroke(); } },

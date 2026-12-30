@@ -36,21 +36,44 @@ const Live = (function () {
 
   /* ---------------------------------------------------------------- 每一帧的状态 */
   const D = me.D = {t: 0, dt: 0, spd: null, spdF: 0, real: 0, pwr: null, pwrF: 0, pw: {on: false, v: 0, p: 0, k: 0}, gear: null, gearN: 0, run: 0, bend: 0, steerF: 0, doors: {doorFL: 0, doorFR: 0, doorRL: 0, doorRR: 0, tail: 0, hood: 0}, open: {doorFL: 0, doorFR: 0, doorRL: 0, doorRR: 0, tail: 0, hood: 0},
-    lamp: {drl: 0, low: 0, high: 0, turnL: 0, turnR: 0, tail: 0, brake: 0, back: 0}, tyre: [{}, {}, {}, {}], cars: [], lane: {l: 1, r: 1, curve: 0, w: 3.6}, nav: {}, acc: {}, pitchF: 0, rollF: 0, g: [0, 0], blink: 0, warn: []};
-  const MODES = {std: '标准', eco: '经济', sport: '运动', snow: '雪地', mud: '泥地', sand: '沙地', all: '全地形', low: '4L 低速', rock: '岩石', tow: '拖挂'}, HYB = ['混动', '纯电', '智能'], FOUR = {2: '2H', 3: '4H', 4: '4L'};
-  let last = 0, est = 0, acc = 0, estAt = 0, seenAt = 0, seenV = 0, hd = null;
+    lamp: {drl: 0, low: 0, high: 0, turnL: 0, turnR: 0, tail: 0, brake: 0, back: 0}, tyre: [{}, {}, {}, {}], cars: [], lane: {l: 1, r: 1, curve: 0, w: 3.6}, nav: {}, acc: {}, pitchF: 0, rollF: 0, g: [0, 0], blink: 0, warn: [],
+    rpmEst: null, rpmReal: false, steerHeat: false, acOn: false, acFan: null, acAuto: false, acComp: false, acRearOn: false, acRearFan: null, acKw: null, avmOn: false, avmView: null, evLamp: null};
+  const MODES = {std: '标准', '4h': '标准四驱', eco: '经济', sport: '运动', snow: '雪地', mud: '泥地', sand: '沙地', all: '全地形', low: '4L 低速', rock: '岩石', tow: '拖挂'}, HYB = ['混动', '纯电', '智能'], FOUR = {2: '2H', 3: '4H', 4: '4L'};
+  let last = 0, est = 0, acc = 0, estAt = 0, seenAt = 0, seenV = 0, hd = null, rpmF = 0, rpmValid = false;
   const near = (a, b, t, dt) => b + (a - b) * Math.exp(-dt / t);
-  /* 动力表。output 是原厂动力表的指针，百分数，发动机和电机都算；power 是电池的千瓦。
-     主题只画一种表盘，刻度从 −60 到 150，这里把两种数都换到这把尺上：D.pw.v 是写出来的数，p 是指针位置，k 是满刻度的几成。
-     平时开车指针多在 −30% 到 30% 之间，所以这一段刻度画得宽 */
-  const STEP = [-100, -30, 0, 10, 20, 40, 70, 100], METER = {
+  /* 动力表。output 是原厂动力表的指针，百分数，发动机和电机都算；power 是电池的千瓦；
+     rpm 是按 265/65 R18 轮胎和 9AT 齿比在 D/M 挡直驱行驶时推算的发动机转速（熄火显 0，怠速/非直驱显 --）。
+     主题只画一种表盘，刻度从 −60 到 150，这里把三种数都换到这把尺上：D.pw.v 是写出来的数，p 是指针位置，k 是满刻度的几成。 */
+  const STEP = [-100, -30, 0, 10, 20, 40, 70, 100], RPM_STEP = [0, 1000, 2000, 3000, 4000, 6000];
+  const RPM_RATIO = [0, 5.288, 3.243, 2.252, 1.636, 1.211, 1.000, 0.867, 0.717, 0.598], RPM_TIRE = 2.5186, RPM_FINAL = 4.1;
+  const METER = {
     output: {u: '%', name: '动力输出', back: '回收', full: 150, marks: STEP.map(v => '' + Math.abs(v)), pos: v => { let i = 1; while (i < 7 && v > STEP[i]) i++; return 30 * (i - 3 + (v - STEP[i - 1]) / (STEP[i] - STEP[i - 1])); }},
-    power: {u: 'kW', name: '电功率', back: '充电', full: 120, marks: ['60', '30', '0', '30', '60', '90', '120', '150'], pos: v => v}};
+    power: {u: 'kW', name: '电功率', back: '充电', full: 120, marks: ['60', '30', '0', '30', '60', '90', '120', '150'], pos: v => v},
+    rpm: {u: 'rpm', name: '推算转速', back: '', full: 150, marks: ['', '', '0', '1k', '2k', '3k', '4k', '6k'], pos: v => { if (!(v > 0)) return 0; let i = 1; while (i < 5 && v > RPM_STEP[i]) i++; return 30 * (i - 1 + (v - RPM_STEP[i - 1]) / (RPM_STEP[i] - RPM_STEP[i - 1])); }}
+  };
   let outF = 0, lack = 0; Object.assign(D.pw, METER.output, {id: 'output', text: '--'});
+  function calcRpm(dt) {
+    D.rpmReal = D.rpm != null;
+    if (D.rpm != null) { rpmF = rpmValid ? near(rpmF, D.rpm, .12, dt) : D.rpm; rpmValid = true; D.rpmEst = Math.round(rpmF); return; }
+    if (D.eng === 0 || D.engOn === false) { rpmF = near(rpmF, 0, .14, dt); rpmValid = true; D.rpmEst = 0; return; }
+    if (D.engOn && (D.gear === 'D' || D.gear === 'M') && D.gearN >= 1 && D.gearN <= 9 && D.real >= 8 && D.four !== '4L') {
+      const r = Math.max(650, Math.min(6500, (D.real / 3.6) / RPM_TIRE * 60 * RPM_FINAL * RPM_RATIO[D.gearN]));
+      rpmF = rpmValid && rpmF > 100 ? near(rpmF, r, .14, dt) : r; rpmValid = true; D.rpmEst = Math.round(rpmF); return;
+    }
+    rpmValid = false; rpmF = near(rpmF, 0, .2, dt); D.rpmEst = null;
+  }
   function meter(dt) {
     const M = D.pw, v = me.get('output'); outF = near(outF, v == null ? 0 : v, .12, dt);
+    const want = me.meter || (me.set && me.set.meter) || 'output';
     /* 充电时原厂指针无效，8 秒没有就先改显示电功率 */
-    lack = v != null || D.pwr == null ? 0 : lack + dt; const id = (me.meter || me.set && me.set.meter) === 'power' || lack > 8 ? 'power' : 'output'; if (id !== M.id) Object.assign(M, METER[id], {id});
+    lack = v != null || D.pwr == null ? 0 : lack + dt;
+    const id = want === 'rpm' ? 'rpm' : (want === 'power' || lack > 8 ? 'power' : 'output');
+    if (id !== M.id) Object.assign(M, METER[id], {id});
+    if (id === 'rpm') {
+      M.on = D.rpmEst != null; M.v = M.on ? rpmF : 0; M.p = M.on ? M.pos(M.v) : 0;
+      M.k = M.on ? Math.max(0, Math.min(1, M.p / M.full)) : 0; M.text = M.on ? '' + D.rpmEst : '--';
+      return;
+    }
     M.on = (id === 'power' ? D.pwr : v) != null; M.v = id === 'power' ? D.pwrF : outF; M.p = M.pos(M.v); M.k = Math.max(-1, Math.min(1, M.p < 0 ? M.p / 60 : M.p / M.full)); M.text = M.on ? '' + (Math.round(M.v) || 0) : '--';
   }
   me.frame = function () {
@@ -65,7 +88,7 @@ const Live = (function () {
       const f = est < .3 ? 0 : est * 1.03 + 1.25, sh = g('shown'); D.spdF = f; let n = Math.floor(f + .5);
       if (D.spd != null && Math.abs(f - D.spd) < .62) n = D.spd; if (sh != null && now - raw.shown[1] < 450 && Math.abs(sh - f) < 2.5) n = Math.round(sh); D.spd = n;
     } else { D.spd = null; D.real = 0; est = near(est, 0, .3, dt); D.spdF = est < .3 ? 0 : est * 1.03 + 1.25; estAt = 0; acc = 0; }
-    D.run += D.real / 3.6 * dt; const p = g('power'); D.pwr = p; D.pwrF = near(D.pwrF, p == null ? 0 : p, .12, dt); meter(dt);
+    D.run += D.real / 3.6 * dt; const p = g('power'); D.pwr = p; D.pwrF = near(D.pwrF, p == null ? 0 : p, .12, dt);
     /* 纵向加速度由车速算：日志里那一项一秒只有两次 */
     if (s && now - seenAt > 500) acc = 0; D.g[0] = near(D.g[0], acc / 3.6 / 9.81, .18, dt); D.g[1] = near(D.g[1], D.real > 2 ? Math.max(-1, Math.min(1, D.real * D.real / 12.96 * Math.tan(D.steerF / 15.5 * Math.PI / 180) / 2.85 / 9.81)) : 0, .15, dt); D.kmh = D.spd == null ? '--' : '' + D.spd;
     /* 挡位 */
@@ -73,6 +96,8 @@ const Live = (function () {
     D.soc = o('soc'); D.fuel = o('fuel'); D.ev = o('ev'); D.dte = o('dte'); if (D.dte == null) D.dte = o('range'); D.range = D.ev != null && D.dte != null ? D.ev + D.dte : D.dte != null ? D.dte : D.ev; D.odo = o('odo'); D.trip = o('trip'); D.tripT = o('tripT'); D.faded = !D.live;
     D.volt = g('volt'); D.amp = g('amp'); D.kwh = g('kwh'); D.cons = g('cons'); D.out = g('outTemp'); D.cabin = g('cabin'); D.water = g('coolant'); D.rpm = g('rpm'); D.eng = g('eng'); D.engOn = D.eng != null ? D.eng > 0 && D.eng < 8 : D.rpm != null ? D.rpm > 300 : null;
     const hy = g('hyb'); D.hyb = hy == null ? null : HYB[hy] || null; const mo = g('mode'); D.modeId = mo; D.mode = mo == null ? null : MODES[mo] || null; D.four = FOUR[g('four')] || null; D.off = mo === 'mud' || mo === 'sand' || mo === 'all' || mo === 'low' || mo === 'rock';
+    D.steerHeat = g('steerHeat') > 0; D.acOn = g('acOn') > 0; D.acFan = g('acFan'); D.acAuto = g('acAuto') > 0; D.acComp = g('acComp') > 0; D.acRearOn = g('acRearOn') > 0; D.acRearFan = g('acRearFan'); D.acKw = g('acKw'); D.avmOn = g('avmOn') > 0; D.avmView = g('avmView'); D.evLamp = g('evLamp');
+    calcRpm(dt); meter(dt);
     D.lockR = g('lockR') > 0; D.lockF = g('lockF') > 0; D.lockC = D.four === '4L' || D.four === '4H'; D.espOff = g('espOff') > 0; D.epb = g('epb') > 0; D.hold = g('hold') > 0; D.regen = g('regen');
     for (let i = 0; i < 4; i++) { const y = D.tyre[i], kp = o('tp' + i); y.p = kp == null || kp <= 0 ? null : kp / 100; y.t = o('tt' + i); y.bad = y.p != null && (y.p < 1.9 || y.p > 3.2); y.hot = y.t != null && y.t > 75; }
     /* 门：实际状态和动画用的角度分开 */

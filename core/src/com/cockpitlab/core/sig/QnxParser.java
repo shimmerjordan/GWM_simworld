@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * 解析 2024 款坦克400 Hi4-T 车外 QNX 系统（slog2info）的只读实时日志。
- * 规则都用 2026-12-29 的实车采集核对过；没有直接证据、靠推断的，在旁边写明“推断”。
+ * 规则都用 2026-12-29 / 2026-12-30 的实车采集核对过；没有直接证据、靠推断的，在旁边写明“推断”。
  *
  * 一秒有五百多行，所以不用正则：先看是哪个程序写的，再按编号或关键字取数。
  */
@@ -79,6 +79,7 @@ public final class QnxParser {
         if (line.startsWith("GAUGE.", p)) return gauge(line, p, now, history, out);
         if (line.startsWith("HUD.", p)) return hud(line, p, out);
         if (line.startsWith("vt_avm", p)) return avm(line, p, now, out);
+        if (line.startsWith("SAFETY.", p)) return safety(line, p, now, history, out);
         return false;
     }
 
@@ -175,11 +176,21 @@ public final class QnxParser {
                 steer(out);
                 return true;
             case 3276821: if (!history) out.live("accel", v); return true;
+            case 3407880: if (i == 0 || i == 1) { out.live("acAuto", i); return true; } return false;
+            case 3407881: if (i == 0 || i == 1) { out.live("acComp", i); return true; } return false;
+            case 3407887: if (i >= 0 && i <= 15) { out.live("acFan", i); return true; } return false;
+            case 3407893: if (i == 0 || i == 1) { out.live("acOn", i); return true; } return false;
+            case 3407898: if (i == 0 || i == 1) { out.live("acRearOn", i); return true; } return false;
+            case 3407900: if (i >= 0 && i <= 15) { out.live("acRearFan", i); return true; } return false;
+            case 3407906: if (i == 0 || i == 1) { out.live("acSync", i); return true; } return false;
             case 3407913: if (in(v, -50, 90)) out.live("cabin", v); return true;
+            case 3407926: if (i == 0 || i == 1) { out.live("acRearAuto", i); return true; } return false;
             case 3866645: out.live("lock", i); return true;
+            case 3866646: return mode(i == 10 ? "std" : i == 15 ? "4h" : i == 12 ? "snow" : i == 11 ? "mud" : i == 13 ? "sand" : i == 0 ? "low" : null, out);
             case 3866745: out.live("pos", i); return true;
             case 3866777: out.live("high", i); return true;
             case 3866778: out.live("low", i); return true;
+            case 4194331: if (i == 0 || i == 1) { out.live("steerHeat", i); return true; } return false;
             case 7536642: out.live("brake", i); return true;
             case 7012366: if (!history && in(v, 0, 200)) out.live("cons", v); return true;
             case 4915229: out.live("eng", i); return true;
@@ -188,13 +199,15 @@ public final class QnxParser {
             case 6488088: out.live("flow", i); return true;
             case 5177346: out.live("lockR", i); return true;
             case 8323082: out.live("four", i == 6 ? 4 : i); return true;
-            case 5505045: return mode(i == 28 ? "std" : i == 2 ? "snow" : i == 3 ? "mud" : i == 4 ? "sand" : i == 29 ? "all" : i == 5 ? "low" : null, out);
+            case 5505045: return mode(i == 28 ? "std" : i == 2 ? "snow" : i == 3 ? "mud" : i == 4 ? "sand" : i == 29 ? "4h" : i == 5 ? "low" : null, out);
+            case 6619681: if (i == 1 || i == 2) { out.live("steerHeatReq", i == 2 ? 1 : 0); return true; } return false;
             case 65538: out.live("espOff", i); return true;
             case 5242882: out.live("epb", i); return true;
             case 7798788: if (!history) out.live("rear", i == 255 ? -1 : i); return true;
             case 65575: out.live("belt", i); return true;
             case 65578: return hood(s, b, now, out);
             case 6553607: out.live("hudSw", i); return true;
+            case 9306201: if (in(v, 0, 20)) { out.live("acKw", v); return true; } return false;
             default: return false;
         }
     }
@@ -400,7 +413,7 @@ public final class QnxParser {
         v = val(s, "nDriveMode =", p);
         if (!Double.isNaN(v)) {
             int i = (int) v;
-            return mode(i == 6 ? "std" : i == 12 ? "snow" : i == 5 ? "mud" : i == 7 ? "sand" : i == 8 ? "all" : i == 9 ? "low" : null, out);
+            return mode(i == 6 ? "std" : i == 12 ? "snow" : i == 5 ? "mud" : i == 7 ? "sand" : i == 8 ? "4h" : i == 9 ? "low" : null, out);
         }
         v = val(s, "ePowerMode =", p);
         return !Double.isNaN(v) && ignition((int) v, out);
@@ -413,6 +426,13 @@ public final class QnxParser {
             out.live("hudDrv", val(s, "DriverDisplaySwitch:", k));
             out.live("hudNavi", val(s, "NaviDisplaySwitch:", k));
             return true;
+        }
+        k = s.indexOf("DriveMode, before:", p);
+        if (k > 0) {
+            double v = val(s, "current:", k);
+            if (Double.isNaN(v)) return false;
+            int i = (int) v;
+            return mode(i == 23 ? "std" : i == 24 ? "4h" : i == 5 ? "snow" : i == 6 ? "mud" : i == 7 ? "sand" : i == 8 ? "low" : null, out);
         }
         k = s.indexOf("ADAS pilot data", p);
         if (k < 0) return false;
@@ -488,20 +508,53 @@ public final class QnxParser {
         return true;
     }
 
-    /** 环视程序报的五个门，名字写得很清楚 */
+    /** 环视程序：五个门、360 开关和当前视角 */
     private boolean avm(String s, int p, long now, Sink out) {
         int k = s.indexOf("DriverDoorSts:", p);
-        if (k < 0) return false;
-        int d = 0;
-        String[] key = {"DriverDoorSts:", "PsngrDoorSts:", "LHRDoorSts:", "RHRDoorSts:", "TrunkDoorSts:"}, to = {"dFL", "dFR", "dRL", "dRR", "dT"};
-        for (int i = 0; i < 5; i++) {
-            double v = val(s, key[i], k);
-            if (v > 0) d |= 1 << i;
-            out.live(to[i], v > 0 ? 1 : 0);
+        if (k > 0) {
+            int d = 0;
+            String[] key = {"DriverDoorSts:", "PsngrDoorSts:", "LHRDoorSts:", "RHRDoorSts:", "TrunkDoorSts:"}, to = {"dFL", "dFR", "dRL", "dRR", "dT"};
+            for (int i = 0; i < 5; i++) {
+                double v = val(s, key[i], k);
+                if (v > 0) d |= 1 << i;
+                out.live(to[i], v > 0 ? 1 : 0);
+            }
+            doors = d;
+            hood(now, out);
+            return true;
         }
-        doors = d;
-        hood(now, out);
-        return true;
+        k = s.indexOf("[VTVDO_DisplayOnOff]", p);
+        if (k > 0) {
+            int e = s.indexOf(']', k + 20);
+            if (e > 0) {
+                double v = num(s, e + 1);
+                if (v == 0 || v == 1) { out.live("avmOn", (int) v); return true; }
+            }
+            return false;
+        }
+        k = s.indexOf("renderId:", p);
+        if (k > 0 && k + 9 < s.length()) {
+            String view = s.indexOf("FRONT", k + 9) > 0 ? "front" : s.indexOf("REAR", k + 9) > 0 ? "rear"
+                    : s.indexOf("LEFT", k + 9) > 0 ? "left" : s.indexOf("RIGHT", k + 9) > 0 ? "right" : null;
+            if (view != null) { out.json("avmView", view); return true; }
+        }
+        return false;
+    }
+
+    /** 安全报警灯服务：EV 指示灯、后差速锁灯、转向灯兜底（2026-12-30 实车验证） */
+    private boolean safety(String s, int p, long now, boolean history, Sink out) {
+        int k = s.indexOf("setTTStatus, TT id = ", p);
+        if (k < 0) return false;
+        double id = num(s, k + 21), cur = val(s, "StatusCurr = ", k);
+        if (Double.isNaN(id) || Double.isNaN(cur)) return false;
+        int v = cur > 0 ? 1 : 0;
+        switch ((int) id) {
+            case 62: out.live("evLamp", v); return true;
+            case 84: out.live("lockR", v); return true;
+            case 38: lamp(true, v > 0, now, history, out); return true;
+            case 39: lamp(false, v > 0, now, history, out); return true;
+            default: return false;
+        }
     }
 
     // ------------------------------------------------------------ 续命

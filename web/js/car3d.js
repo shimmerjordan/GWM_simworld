@@ -29,7 +29,38 @@ function Car3D(canvas, opt) {
     P.toon = G.prog('toon', GLSL.carV, GLSL.env + GLSL.carF, ['TOON']); P.holo = G.prog('holo', GLSL.carV, GLSL.env + GLSL.carF, G.deriv ? ['HOLO', 'EDGE'] : ['HOLO']);
     P.gnd = G.prog('gnd', GLSL.gndV, GLSL.gndF); P.glow = G.prog('glow', GLSL.glowV, GLSL.glowF); P.prop = G.prog('prop', GLSL.propV, GLSL.propF);
   }
-  let meshes = [], jam = [], jamAt = {}, meta = null, data = null, skin = null;
+  let meshes = [], jam = [], jamAt = {}, meta = null, data = null, skin = null, attrMask = -1;
+  let buckets = {op0: [], op1: [], op0NoIn: [], op1NoIn: [], gl0: [], gl1: [], ch0: [], ch1: []};
+  function setMask(want) {
+    if (want === attrMask) return;
+    for (let l = 0; l < 4; l++) {
+      const bit = 1 << l, on = (want & bit) !== 0;
+      if (attrMask < 0 || on !== ((attrMask & bit) !== 0)) {
+        if (on) gl.enableVertexAttribArray(l); else gl.disableVertexAttribArray(l);
+      }
+    }
+    attrMask = want;
+  }
+  function buildBuckets() {
+    const b = {op0: [], op1: [], op0NoIn: [], op1NoIn: [], gl0: [], gl1: [], ch0: [], ch1: []};
+    const two = m => (m.col ? m.col[4] : (LOOKS[m.mat === 'skin' ? 'paint' : m.mat] || LOOKS.paint)[4]) || (m.uv && meta && meta.inner && m.part !== 'wheel' ? 1 : 0);
+    for (const m of meshes) {
+      m.two = two(m);
+      m.lit = m.mat === 'tail' || m.mat === 'brake' ? 1 : 0;
+      m.wheel = m.part === 'wheel';
+      m.wheelGlow = m.mat === 'rubber' || m.mat === 'rim' || m.mat === 'skin';
+      m.stripeOk = m.mat === 'paint' && (m.part === 'body' || m.part === 'hood' || m.part === 'tail');
+      if (m.part === 'other') continue;
+      if (m.part === 'chassis') (m.uv ? b.ch1 : b.ch0).push(m);
+      else if (m.mat === 'glass') (m.uv ? b.gl1 : b.gl0).push(m);
+      else {
+        (m.uv ? b.op1 : b.op0).push(m);
+        if (m.mat !== 'inside' && m.mat !== 'seat') (m.uv ? b.op1NoIn : b.op0NoIn).push(m);
+      }
+    }
+    for (const k in b) b[k].sort((x, y) => x.two - y.two);
+    buckets = b;
+  }
   /* 拆开模型文件，把点和序号交给显卡 */
   function unpack(ab) {
     const dv = new DataView(ab), n = dv.getUint32(4, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(ab, 8, n))), list = []; let v = 8 + n, i = v; h.mesh.forEach(m => { i += m.v * (m.uv ? 16 : 12); });
@@ -40,13 +71,13 @@ function Car3D(canvas, opt) {
   /* 周围的车，单独一个文件，所有车型共用 */
   me.traffic = ab => { const r = unpack(ab); drop(jam); jam = r.list; jamAt = r.h.scale || {}; };
   me.load = function (ab, tpl) {
-    data = ab; const r = unpack(ab), i = r.end; meta = me.meta = r.h; me.tpl = Object.assign({}, meta.template, tpl); drop(meshes); meshes = r.list; me.tris = meshes.reduce((q, m) => q + m.n / 3, 0);
+    data = ab; const r = unpack(ab), i = r.end; meta = me.meta = r.h; me.tpl = Object.assign({}, meta.template, tpl); drop(meshes); meshes = r.list; buildBuckets(); me.tris = meshes.reduce((q, m) => q + m.n / 3, 0);
     const done = () => { me.ready = true; if (me.onready) me.onready(); }; if (skin) gl.deleteTexture(skin); skin = null;
     if (!(meta.tex || []).length) return done();
     const t = meta.tex[0], im = new Image(), u = URL.createObjectURL(new Blob([new Uint8Array(ab, i, t.size)], {type: 'image/webp'}));
     im.onload = () => {
       skin = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, skin); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 4); URL.revokeObjectURL(u); done();
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4)); URL.revokeObjectURL(u); done();
     };
     im.src = u;
   };
@@ -67,8 +98,12 @@ function Car3D(canvas, opt) {
   }
   function attr(p, m) {
     gl.bindBuffer(gl.ARRAY_BUFFER, m.vb); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
-    for (const k in p.a) { const l = p.a[k]; if (l < 0) continue; gl.enableVertexAttribArray(l); if (k === 'aP') gl.vertexAttribPointer(l, 3, gl.SHORT, true, m.st, 0); else if (k === 'aA') gl.vertexAttribPointer(l, 1, gl.UNSIGNED_SHORT, true, m.st, 6); else if (k === 'aT') gl.vertexAttribPointer(l, 2, gl.UNSIGNED_SHORT, true, m.st, 12); else gl.vertexAttribPointer(l, 3, gl.BYTE, true, m.st, 8); }
-    for (let l = 0; l < 4; l++) if (l !== p.a.aP && l !== p.a.aA && l !== p.a.aN && l !== p.a.aT) gl.disableVertexAttribArray(l);
+    let want = 0; const a = p.a;
+    if (a.aP >= 0) { want |= 1 << a.aP; gl.vertexAttribPointer(a.aP, 3, gl.SHORT, true, m.st, 0); }
+    if (a.aA >= 0) { want |= 1 << a.aA; gl.vertexAttribPointer(a.aA, 1, gl.UNSIGNED_SHORT, true, m.st, 6); }
+    if (a.aN >= 0) { want |= 1 << a.aN; gl.vertexAttribPointer(a.aN, 3, gl.BYTE, true, m.st, 8); }
+    if (a.aT >= 0) { want |= 1 << a.aT; gl.vertexAttribPointer(a.aT, 2, gl.UNSIGNED_SHORT, true, m.st, 12); }
+    setMask(want);
   }
   function common(p, L, V, eye, t) {
     gl.useProgram(p.p); const u = p.u;
@@ -79,40 +114,46 @@ function Car3D(canvas, opt) {
     if (u.uStripe) { const s = L.stripe; gl.uniform4f(u.uStripe, s ? s.x || 0 : 0, s ? s.w : 0, s ? s.gap : 0, 0); if (s && u.uStripeC) gl.uniform3fv(u.uStripeC, lin(s.color)); }
   }
   function mat(L, k) { const b = LOOKS[k], o = L.mats[k]; return o ? [o[0] || b[0], o[1] == null ? b[1] : o[1], o[2] == null ? b[2] : o[2], o[3] == null ? b[3] : o[3], b[4]] : b; }
+  const ZERO3 = [0, 0, 0], EBUF = [0, 0, 0];
   function emit(k, part) {
     const l = me.lamp, e = EMIT[k]; let v = 0;
     if (e) { v = l[k]; if (k === 'tail') v = Math.max(l.tail * .55, l.brake * 1.5); }
-    if (v > 0) { const c = lin(e[0]); return [c[0] * e[1] * v, c[1] * e[1] * v, c[2] * e[1] * v]; }
-    if (k === 'lockF' || k === 'lockC' || k === 'lockR') { const q = me.lock[k[4]]; if (q > 0) return [2.2 * q, .55 * q, .04 * q]; }
-    if (k === 'engine' && me.drive.engine > 0) return [.7 * me.drive.engine, .22 * me.drive.engine, .02];
-    if (k === 'motor' && me.drive.motor > 0) return [.02, .35 * me.drive.motor, .8 * me.drive.motor];
+    if (v > 0) { const c = lin(e[0]), s = e[1] * v; EBUF[0] = c[0] * s; EBUF[1] = c[1] * s; EBUF[2] = c[2] * s; return EBUF; }
+    if (k === 'lockF' || k === 'lockC' || k === 'lockR') { const q = me.lock[k[4]]; if (q > 0) { EBUF[0] = 2.2 * q; EBUF[1] = .55 * q; EBUF[2] = .04 * q; return EBUF; } }
+    if (k === 'engine' && me.drive.engine > 0) { EBUF[0] = .7 * me.drive.engine; EBUF[1] = .22 * me.drive.engine; EBUF[2] = .02; return EBUF; }
+    if (k === 'motor' && me.drive.motor > 0) { EBUF[0] = .02; EBUF[1] = .35 * me.drive.motor; EBUF[2] = .8 * me.drive.motor; return EBUF; }
     const g = me.partGlow[part]; if (g) return g;
-    return [0, 0, 0];
+    return ZERO3;
   }
-  const TWIN = () => ({real: P.realT, toon: P.toonT, holo: P.holoT});
-  function meshesOf(p, L, ms, filter, X, alpha) {
-    pass(p, L, ms, m => !m.uv && filter(m), X, alpha); if (!skin) return;
+  function meshesOf(p, L, ms, plain, textured, X, alpha) {
+    if (plain.length) pass(p, L, ms, plain, X, alpha);
+    if (!skin || !textured.length) return;
     const q = p === P.real ? P.realT : p === P.toon ? P.toonT : p === P.holo ? P.holoT : null; if (!q) return;
-    common(q, L, me.view.vp, me.view.eye, me.now); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, skin); gl.uniform1i(q.u.uTex, 0); gl.uniform3fv(q.u.uPaint, lin(L.paint || me.tpl.paint || '#eef0f2')); pass(q, L, ms, m => m.uv && filter(m), X, alpha); gl.useProgram(p.p);
+    common(q, L, me.view.vp, me.view.eye, me.now); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, skin); gl.uniform1i(q.u.uTex, 0); gl.uniform3fv(q.u.uPaint, lin(L.paint || me.tpl.paint || '#eef0f2')); pass(q, L, ms, textured, X, alpha); gl.useProgram(p.p);
   }
-  function pass(p, L, ms, filter, X, alpha) {
-    const u = p.u; let last = null;
-    for (const m of meshes) {
-      if (!filter(m)) continue;
-      const q = m.col || mat(L, m.mat === 'skin' ? 'paint' : m.mat), e = emit(m.mat, m.part); if (u.uLit) gl.uniform1f(u.uLit, m.mat === 'tail' || m.mat === 'brake' ? 1 : 0); const list = m.part === 'wheel' ? ms.wheels : [ms[m.part]];
+  function pass(p, L, ms, list, X, alpha) {
+    const u = p.u, aVal = alpha == null ? 1 : alpha, xVal = X || 0, st = L.stripe; let last = -1;
+    if (u.uAlpha) gl.uniform1f(u.uAlpha, aVal);
+    if (u.uX) gl.uniform1f(u.uX, xVal);
+    for (let idx = 0; idx < list.length; idx++) {
+      const m = list[idx], q = m.col || mat(L, m.mat === 'skin' ? 'paint' : m.mat), e = emit(m.mat, m.part);
+      if (u.uLit) gl.uniform1f(u.uLit, m.lit);
       attr(p, m);
       if (u.uBase) gl.uniform3fv(u.uBase, lin(m.mat === 'paint' && L.paint ? L.paint : q[0]));
-      if (u.uMat) gl.uniform4f(u.uMat, q[1], q[2], q[3], q[4]); if (u.uEmit) gl.uniform3fv(u.uEmit, e);
-      if (u.uAlpha) gl.uniform1f(u.uAlpha, alpha == null ? 1 : alpha); if (u.uX) gl.uniform1f(u.uX, X || 0);
-      if (u.uStripe && L.stripe) gl.uniform4f(u.uStripe, L.stripe.x || 0, L.stripe.w, L.stripe.gap, m.mat === 'paint' && (m.part === 'body' || m.part === 'hood' || (m.part === 'tail' && L.stripe.tail)) ? 1 : 0);
-      const two = q[4] || (m.uv && meta.inner && m.part !== 'wheel' ? 1 : 0); if (two !== last) { last = two; if (last) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE); }
-      list.forEach((M, i) => {
-        if (m.part === 'wheel' && u.uEmit) { const w = me.wheelTint[i]; if (w && (m.mat === 'rubber' || m.mat === 'rim' || m.mat === 'skin')) gl.uniform3fv(u.uEmit, w); else gl.uniform3fv(u.uEmit, e); }
-        gl.uniformMatrix4fv(u.uM, false, M); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++;
-      });
+      if (u.uMat) gl.uniform4f(u.uMat, q[1], q[2], q[3], q[4]);
+      if (u.uEmit) gl.uniform3fv(u.uEmit, e);
+      if (u.uStripe && st) gl.uniform4f(u.uStripe, st.x || 0, st.w, st.gap, m.stripeOk && (m.part !== 'tail' || st.tail) ? 1 : 0);
+      const two = q[4] || m.two; if (two !== last) { last = two; if (last) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE); }
+      if (m.wheel) {
+        for (let i = 0; i < 4; i++) {
+          if (u.uEmit) { const w = me.wheelTint[i]; gl.uniform3fv(u.uEmit, w && m.wheelGlow ? w : e); }
+          gl.uniformMatrix4fv(u.uM, false, ms.wheels[i]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++;
+        }
+      } else {
+        gl.uniformMatrix4fv(u.uM, false, ms[m.part]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++;
+      }
     }
   }
-  const OPAQUE = m => m.mat !== 'glass' && m.part !== 'chassis' && m.part !== 'other', GLASS = m => m.mat === 'glass' && m.part !== 'other', CHASSIS = m => m.part === 'chassis', OTHER = m => m.part === 'other';
   me.camera = function () {
     const c = me.cam, asp = canvas.width / canvas.height, cp = Math.cos(c.pitch);
     const eye = [c.at[0] + c.dist * cp * Math.sin(c.yaw), c.at[1] + c.dist * Math.sin(c.pitch), c.at[2] + c.dist * cp * Math.cos(c.yaw)];
@@ -132,30 +173,30 @@ function Car3D(canvas, opt) {
     const tilt = M4.all(M4.rx(me.tiltX), M4.rz(me.tiltZ)), ms = parts(tilt), main = L.style === 'toon' ? P.toon : L.style === 'holo' ? P.holo : P.real;
     /* 倒影 */
     if (L.reflect > 0 && L.style === 'real') {
-      const rm = parts(M4.mul(M4.scale(1, -1, 1), tilt)); gl.cullFace(gl.FRONT); common(P.real, L, vp, eye, t); meshesOf(P.real, L, rm, m => OPAQUE(m) && m.mat !== 'inside' && m.mat !== 'seat', 0, L.reflect); gl.cullFace(gl.BACK); gl.enable(gl.CULL_FACE); gl.clear(gl.DEPTH_BUFFER_BIT);
+      const rm = parts(M4.mul(M4.scale(1, -1, 1), tilt)); gl.cullFace(gl.FRONT); common(P.real, L, vp, eye, t); meshesOf(P.real, L, rm, buckets.op0NoIn, buckets.op1NoIn, 0, L.reflect); gl.cullFace(gl.BACK); gl.enable(gl.CULL_FACE); gl.clear(gl.DEPTH_BUFFER_BIT);
     }
     if (L.ground) ground(L, vp, t);
     if (props) scenery(L, vp, eye);
     if (me.others.length) others(L, vp, eye, t, main);
     if (me.xray > .01 || L.style === 'holo' && L.fill < 1) {
-      common(P.real, L, vp, eye, t); if (me.xray > .01) meshesOf(P.real, L, ms, CHASSIS, 0);
+      common(P.real, L, vp, eye, t); if (me.xray > .01) meshesOf(P.real, L, ms, buckets.ch0, buckets.ch1, 0);
       gl.depthMask(false); const p = L.style === 'holo' ? P.holo : P.real; common(p, L, vp, eye, t);
-      if (L.style === 'holo') { gl.depthMask(true); gl.colorMask(false, false, false, false); meshesOf(p, L, ms, OPAQUE, L.fill); gl.colorMask(true, true, true, true); gl.depthFunc(gl.LEQUAL); }
-      meshesOf(p, L, ms, m => OPAQUE(m) && m.mat !== 'inside' && m.mat !== 'seat', L.style === 'holo' ? L.fill : me.xray, 1);
+      if (L.style === 'holo') { gl.depthMask(true); gl.colorMask(false, false, false, false); meshesOf(p, L, ms, buckets.op0, buckets.op1, L.fill); gl.colorMask(true, true, true, true); gl.depthFunc(gl.LEQUAL); }
+      meshesOf(p, L, ms, buckets.op0NoIn, buckets.op1NoIn, L.style === 'holo' ? L.fill : me.xray, 1);
       gl.depthFunc(gl.LESS); gl.depthMask(true);
     } else {
       /* 卡通描边：先记下车占的像素，再把放大一圈的车画在这些像素之外，只留外轮廓 */
       const ol = L.style === 'toon' && L.outline > 0; if (ol) { gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); }
-      common(main, L, vp, eye, t); meshesOf(main, L, ms, OPAQUE, L.style === 'holo' ? L.fill : 0);
-      const g = L.style === 'real' ? P.glass : main; common(g, L, vp, eye, t); gl.depthMask(false); meshesOf(g, L, ms, GLASS, L.style === 'holo' ? L.fill * .5 : 0, L.style === 'real' ? .80 : L.style === 'toon' ? .92 : 1); gl.depthMask(true);
+      common(main, L, vp, eye, t); meshesOf(main, L, ms, buckets.op0, buckets.op1, L.style === 'holo' ? L.fill : 0);
+      const g = L.style === 'real' ? P.glass : main; common(g, L, vp, eye, t); gl.depthMask(false); meshesOf(g, L, ms, buckets.gl0, buckets.gl1, L.style === 'holo' ? L.fill * .5 : 0, L.style === 'real' ? .80 : L.style === 'toon' ? .92 : 1); gl.depthMask(true);
       if (ol) { gl.stencilFunc(gl.NOTEQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP); common(main, L, vp, eye, t); for (const o of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { gl.uniform2f(main.u.uGrow, o[0] * L.outline * 2 / canvas.width, o[1] * L.outline * 2 / canvas.height); outlineMeshes(main, L, ms); } gl.disable(gl.STENCIL_TEST); }
     }
     if (L.glow > 0) glows(L, vp, eye, ms.body);
     gl.disable(gl.CULL_FACE); if (me.after) me.after(vp, ms);
   };
   function outlineMeshes(p, L, ms) {
-    const u = p.u; gl.disable(gl.CULL_FACE); gl.uniform3fv(u.uBase, [0, 0, 0]); gl.uniform3fv(u.uEmit, lin(L.outlineColor || '#2b2140')); gl.uniform4f(u.uMat, 0, 0, 1, 0); gl.uniform1f(u.uAlpha, 1); gl.uniform1f(u.uX, 0); if (u.uHor) gl.uniform3fv(u.uHor, [0, 0, 0]);
-    for (const m of meshes) { if (!OPAQUE(m) || m.mat === 'inside' || m.mat === 'seat') continue; attr(p, m); (m.part === 'wheel' ? ms.wheels : [ms[m.part]]).forEach(M => { gl.uniformMatrix4fv(u.uM, false, M); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++; }); } gl.enable(gl.CULL_FACE);
+    const u = p.u; gl.disable(gl.CULL_FACE); gl.uniform3fv(u.uBase, ZERO3); gl.uniform3fv(u.uEmit, lin(L.outlineColor || '#2b2140')); gl.uniform4f(u.uMat, 0, 0, 1, 0); gl.uniform1f(u.uAlpha, 1); gl.uniform1f(u.uX, 0); if (u.uHor) gl.uniform3fv(u.uHor, ZERO3);
+    for (const grp of [buckets.op0NoIn, buckets.op1NoIn]) for (const m of grp) { attr(p, m); if (m.wheel) for (let i = 0; i < 4; i++) { gl.uniformMatrix4fv(u.uM, false, ms.wheels[i]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++; } else { gl.uniformMatrix4fv(u.uM, false, ms[m.part]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++; } } gl.enable(gl.CULL_FACE);
   }
   function others(L, vp, eye, t, p) {
     const u = p.u; common(p, L, vp, eye, t);
@@ -179,7 +220,7 @@ function Car3D(canvas, opt) {
   const rnd = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
   function scenery(L, vp, eye) {
     const p = P.prop, u = p.u, c = props.cfg, gap = c.gap || 7, far = c.far || 90, n0 = Math.floor((me.run - 8) / gap), f = V3.unit(V3.sub(me.cam.at, eye)), rt = V3.unit(V3.cross(f, [0, 1, 0]));
-    gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); gl.enableVertexAttribArray(p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0); for (const k of [0, 1, 2, 3]) if (k !== p.a.aQ) gl.disableVertexAttribArray(k);
+    gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); setMask(1 << p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(u.uVP, false, vp); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, props.tex); gl.uniform1i(u.uTex, 0); gl.disable(gl.CULL_FACE); gl.depthMask(false); const fog = lin(c.fog || L.hor).map(x => Math.pow(x, 1 / 2.2));
     for (let i = n0 + Math.ceil(far / gap); i > n0; i--) for (const sd of [-1, 1]) {
       const id = i * 2 + (sd > 0 ? 1 : 0), it = c.list[Math.floor(rnd(id) * c.list.length)]; if (rnd(id + .37) > (c.dense || .8) || it.side && it.side !== sd) continue;
@@ -192,8 +233,7 @@ function Car3D(canvas, opt) {
   }
   const CARS = new Float32Array(24);
   function ground(L, vp, t) {
-    const p = P.gnd, u = p.u, l = me.lamp; gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); gl.enableVertexAttribArray(p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
-    for (const k of [0, 1, 2, 3]) if (k !== p.a.aQ) gl.disableVertexAttribArray(k);
+    const p = P.gnd, u = p.u, l = me.lamp; gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); setMask(1 << p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(u.uVP, false, vp); const R = L.fade[1] * 1.05; gl.uniform4f(u.uRect, 0, L.fade[1] > 30 ? -R * .35 : 0, L.fade[1] > 30 ? R * .5 : R, R);
     gl.uniform4fv(u.uG, L.g); gl.uniform4fv(u.uFade, L.fade); gl.uniform3fv(u.uC0, lin(L.c0)); gl.uniform3fv(u.uC1, lin(L.c1)); gl.uniform3fv(u.uC2, lin(L.c2));
     gl.uniform1f(u.uCurve, me.curve); gl.uniform1f(u.uRun, me.run % 9000); if (u.uTime) gl.uniform1f(u.uTime, t % 1000); gl.uniform1f(u.uShadow, L.shadow); gl.uniform4f(u.uLane, me.laneL, me.laneR, me.laneW, me.laneW * 1.62);
@@ -202,8 +242,7 @@ function Car3D(canvas, opt) {
     gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.depthMask(true); gl.enable(gl.CULL_FACE); me.calls++;
   }
   function glows(L, vp, eye, body) {
-    const p = P.glow, u = p.u, l = me.lamp; gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); gl.enableVertexAttribArray(p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
-    for (const k of [0, 1, 2, 3]) if (k !== p.a.aQ) gl.disableVertexAttribArray(k);
+    const p = P.glow, u = p.u, l = me.lamp; gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); setMask(1 << p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(u.uVP, false, vp); gl.depthMask(false); gl.disable(gl.CULL_FACE); if (G.keep) gl.blendFunc(gl.ONE, gl.ONE);
     const f = V3.unit(V3.sub(me.cam.at, eye)), rt = V3.unit(V3.cross(f, [0, 1, 0])), up = V3.cross(rt, f);
     for (const g of meta.glow || []) {

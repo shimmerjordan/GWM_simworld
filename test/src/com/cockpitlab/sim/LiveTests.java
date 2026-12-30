@@ -58,7 +58,19 @@ final class LiveTests {
             "Dec 29 18:31:08.976                     HUD.684108                  HUD*     0  ADAS pilot data received. LeftColor:0, RightColor:0, AccStatus:3, AccSpeedStatus:1, AccSpeed:30, TjaIcaStatus:0, TjaIcaAngle:0, Tjaicaicu3state:0, BSDRightRearWarning:0, BSDLeftRearWarning:1",
             "Dec 29 19:44:01.622                     HUD.684108                  HUD      0  Broadcast settings to HMI. DisplaySwitch:1, DriverDisplaySwitch:0, NaviDisplaySwitch:1, PhoneDisplaySwitch:0, RotationLevel:9, HeightLevel:9",
             "Dec 29 18:31:10.069                   GAUGE.684106                GAUGE*     0  ProcessSpeedo speedo.VehSpdCalculated 19 speedo.VehSpdMax 2600 speedo.VehSpdUnit 0 speedo.VehRunningSts 0 speedo.RedDispaly 0 speedo.VehSpdReal 62 speedo.VehSpdAnalog 19",
-            "Dec 29 18:33:02.400                    CLST.471108                 CLST      0  [BroadcastODO][443]ClusterBaseServer: ODO value = 12681, uints = 0, valid = 0, hev_value = 10824"};
+            "Dec 29 18:33:02.400                    CLST.471108                 CLST      0  [BroadcastODO][443]ClusterBaseServer: ODO value = 12681, uints = 0, valid = 0, hev_value = 10824",
+            "Dec 30 15:47:09.550                    PRO.1650808                  PRO      0  broadcast 4194331,0 1 ;  ",
+            "Dec 30 15:47:09.631                    PRO.1650808                  PRO      0  broadcast 6619681,0 2 ;  ",
+            "Dec 30 15:48:04.588               vt_avm.413756..0                 slog      0  [VTVDO_DisplayOnOff][631]1",
+            "Dec 30 15:48:10.200               vt_avm.413756..0                 slog      0  [AVM_DispIdInfotest][200]renderId:DISPLAY_2DRIGHT",
+            "Dec 30 16:35:10.150                    PRO.1650808                  PRO      0  broadcast 3407893,0 1 ;  ",
+            "Dec 30 16:35:10.150                    PRO.1650808                  PRO      0  broadcast 3407887,0 4 ;  ",
+            "Dec 30 16:35:22.469                    PRO.1650808                  PRO      0  broadcast 9306201,0 0.010000 ;  ",
+            "Dec 30 16:36:05.139                    PRO.1650808                  PRO      0  broadcast 3866646,0 15 ;  ",
+            "Dec 30 16:36:05.345                    PRO.1650808                  PRO      0  broadcast 5505045,0 29 ;  ",
+            "Dec 30 16:36:05.350                     HUD.655435                  HUD      0  Drive mode received. DriveMode, before:7, current:24",
+            "Dec 30 16:36:40.500                  SAFETY.340023               SAFETY      0  [setTTStatus][3460]SafetyApplication::setTTStatus, TT id = 84, StatusPre = 0, StatusCurr = 1",
+            "Dec 30 16:31:04.335                  SAFETY.340023               SAFETY      0  [setTTStatus][3460]SafetyApplication::setTTStatus, TT id = 62, StatusPre = 1, StatusCurr = 0"};
 
     static void add() {
         SUITES.put("实时数据", g -> {
@@ -114,7 +126,7 @@ final class LiveTests {
                 for (String s : SAMPLES) p.feed(s, 9000, false, o);
                 eq(222.0, o.v.get("tp0"));
                 eq(17.0, o.v.get("tt0"));
-                eq("snow", o.v.get("mode"));
+                eq("4h", o.v.get("mode"));
                 eq(103.0, o.v.get("ev"));
                 eq(533.0, o.v.get("range"));
                 eq(1.0, o.v.get("hudSw"));
@@ -122,6 +134,77 @@ final class LiveTests {
                 eq(1.0, o.v.get("acc"));
                 eq(1.0, o.v.get("bsdL"));
                 eq(0.0, o.v.get("bsdR"));
+                eq(1.0, o.v.get("steerHeat"));
+                eq(1.0, o.v.get("steerHeatReq"));
+                eq(1.0, o.v.get("avmOn"));
+                eq("right", o.v.get("avmView"));
+                eq(1.0, o.v.get("acOn"));
+                eq(4.0, o.v.get("acFan"));
+                eq(0.01, o.v.get("acKw"));
+                eq(1.0, o.v.get("lockR"));
+                eq(0.0, o.v.get("evLamp"));
+            });
+            g.test("日志解析：1230实车驾驶模式全表、加热空调与环视、安全指示灯", () -> {
+                QnxParser p = new QnxParser();
+                Got o = new Got();
+                // 4H / 2H / 雪地 / 泥地 / 沙地 / 4L 四路来源一致
+                int[][] modes = {{10, 28, 6, 23}, {15, 29, 8, 24}, {12, 2, 12, 5}, {11, 3, 5, 6}, {13, 4, 7, 7}, {0, 5, 9, 8}};
+                String[] names = {"std", "4h", "snow", "mud", "sand", "low"};
+                for (int i = 0; i < names.length; i++) {
+                    o.v.clear();
+                    p.feed(pro("3866646,0 " + modes[i][0]), 1000, false, o);
+                    eq(names[i], o.v.get("mode"));
+                    o.v.clear();
+                    p.feed(pro("5505045,0 " + modes[i][1]), 1010, false, o);
+                    eq(names[i], o.v.get("mode"));
+                    o.v.clear();
+                    p.feed("Dec 30 16:36:05.159                    CLST.467011                 CLST      0  [BroadcastDriveMode4L][378]ClusterBaseServer: nDriveMode = " + modes[i][2], 1020, false, o);
+                    eq(names[i], o.v.get("mode"));
+                    o.v.clear();
+                    p.feed("Dec 30 16:36:05.350                     HUD.655435                  HUD      0  Drive mode received. DriveMode, before:23, current:" + modes[i][3], 1030, false, o);
+                    eq(names[i], o.v.get("mode"));
+                }
+                // 方向盘加热与前后空调
+                p.feed(pro("4194331,0 1"), 2000, false, o);
+                eq(1.0, o.v.get("steerHeat"));
+                p.feed(pro("4194331,0 0"), 2100, false, o);
+                eq(0.0, o.v.get("steerHeat"));
+                p.feed(pro("6619681,0 2"), 2200, false, o);
+                eq(1.0, o.v.get("steerHeatReq"));
+                p.feed(pro("6619681,0 1"), 2300, false, o);
+                eq(0.0, o.v.get("steerHeatReq"));
+                p.feed(pro("3407893,0 1"), 2400, false, o);
+                p.feed(pro("3407880,0 1"), 2400, false, o);
+                p.feed(pro("3407881,0 1"), 2400, false, o);
+                p.feed(pro("3407887,0 6"), 2400, false, o);
+                p.feed(pro("3407898,0 1"), 2400, false, o);
+                p.feed(pro("3407900,0 4"), 2400, false, o);
+                p.feed(pro("3407906,0 1"), 2400, false, o);
+                p.feed(pro("3407926,0 1"), 2400, false, o);
+                p.feed(pro("9306201,0 1.250000"), 2400, false, o);
+                eq(1.0, o.v.get("acOn"));
+                eq(1.0, o.v.get("acAuto"));
+                eq(1.0, o.v.get("acComp"));
+                eq(6.0, o.v.get("acFan"));
+                eq(1.0, o.v.get("acRearOn"));
+                eq(4.0, o.v.get("acRearFan"));
+                eq(1.0, o.v.get("acSync"));
+                eq(1.0, o.v.get("acRearAuto"));
+                eq(1.25, o.v.get("acKw"));
+                // 360 环视开/关与四视角
+                p.feed("Dec 30 15:48:04.588               vt_avm.413756..0                 slog      0  [VTVDO_DisplayOnOff][631]1", 3000, false, o);
+                eq(1.0, o.v.get("avmOn"));
+                for (String[] pair : new String[][]{{"FRONT", "front"}, {"REAR", "rear"}, {"LEFT", "left"}, {"RIGHT", "right"}}) {
+                    p.feed("Dec 30 15:48:10.200               vt_avm.413756..0                 slog      0  [AVM_DispIdInfotest][200]renderId:DISPLAY_2D" + pair[0], 3100, false, o);
+                    eq(pair[1], o.v.get("avmView"));
+                }
+                p.feed("Dec 30 15:48:50.715               vt_avm.413756..0                 slog      0  [VTVDO_DisplayOnOff][631]0", 3200, false, o);
+                eq(0.0, o.v.get("avmOn"));
+                // SAFETY 转向灯兜底（38=左, 39=右）
+                p.feed("Dec 30 16:37:50.304                  SAFETY.340023               SAFETY      0  [setTTStatus][3460]SafetyApplication::setTTStatus, TT id = 39, StatusPre = 0, StatusCurr = 1", 4000, false, o);
+                eq(1.0, o.v.get("turn"));
+                p.feed("Dec 30 16:37:50.304                  SAFETY.340023               SAFETY      0  [setTTStatus][3460]SafetyApplication::setTTStatus, TT id = 38, StatusPre = 0, StatusCurr = 1", 4010, false, o);
+                eq(3.0, o.v.get("turn"));
             });
             g.test("转向灯：灯泡一亮一灭，还原成开着没有", () -> {
                 QnxParser p = new QnxParser();
@@ -279,6 +362,8 @@ final class LiveTests {
                 eq("output", c.web().get("meter"));
                 ask(api, "web", "set", Json.map("meter", "power"));
                 eq("power", c.web().get("meter"));
+                ask(api, "web", "set", Json.map("meter", "rpm"));
+                eq("rpm", c.web().get("meter"));
                 ask(api, "demo", "on", true, "scene", "trail");
                 eq("trail", c.web().get("demo"));
                 ask(api, "demo", "on", false);
@@ -361,12 +446,12 @@ final class LiveTests {
                 doit(at, "{\"do\":\"cut\",\"on\":false}");
                 T.await("日志接回来", 15000, () -> QnxParser.SRC.equals(from(s)));
             });
-            g.test("开门、松安全带", () -> {
+            g.test("开门、松安全带、方向盘加热与空调", () -> {
                 doit(at, "{\"do\":\"scene\",\"id\":\"park\"}");
-                doit(at, "{\"set\":{\"dFR\":1,\"dT\":1,\"belt\":1}}");
-                until(at, "右前门、尾门开了", 8000, x -> num(x, "dFR") == 1 && num(x, "dT") == 1 && num(x, "dFL") == 0 && num(x, "belt") == 1);
-                doit(at, "{\"set\":{\"dFR\":0,\"dT\":0,\"belt\":0}}");
-                until(at, "关上了", 8000, x -> num(x, "dFR") == 0 && num(x, "dT") == 0 && num(x, "belt") == 0);
+                doit(at, "{\"set\":{\"dFR\":1,\"dT\":1,\"belt\":1,\"steerHeat\":1,\"acOn\":1,\"acFan\":4}}");
+                until(at, "右前门、尾门、加热、空调开了", 8000, x -> num(x, "dFR") == 1 && num(x, "dT") == 1 && num(x, "dFL") == 0 && num(x, "belt") == 1 && num(x, "steerHeat") == 1 && num(x, "acOn") == 1 && num(x, "acFan") == 4);
+                doit(at, "{\"set\":{\"dFR\":0,\"dT\":0,\"belt\":0,\"steerHeat\":0,\"acOn\":0}}");
+                until(at, "关上了", 8000, x -> num(x, "dFR") == 0 && num(x, "dT") == 0 && num(x, "belt") == 0 && num(x, "steerHeat") == 0 && num(x, "acOn") == 0);
             });
             g.test("重放采集：值按录的来，虚拟的导航和定位不混进来", () -> {
                 doit(at, "{\"do\":\"scene\",\"id\":\"city\"}");
