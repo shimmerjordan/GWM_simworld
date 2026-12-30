@@ -134,6 +134,7 @@ public final class Cockpit {
         if (prefs.bool("carlink", false)) carLink(true); else linkSource();
         if (prefs.bool("qnxlink", false)) qnxLink(true); else qnxSource();
         pf.runUi(new Runnable() { @Override public void run() { uiThread = Thread.currentThread(); } });
+        takeOver();
         spawn("cockpit-tick", new Runnable() { @Override public void run() { loop(); } });
         spawn("cockpit-disk", new Runnable() { @Override public void run() { disk(); } });
     }
@@ -156,6 +157,37 @@ public final class Cockpit {
         halt();
         box.step("退出", "正常退出");
         box.close();
+    }
+
+    // ------------------------------------------------------------ 换新版：这一份停下，新的一份接着投
+
+    private static final long RESUME_MS = 3 * 60000;
+    private volatile boolean leaving;
+
+    /** 现在不能换新版的原因，能换就是 null */
+    public String holdUpdate() {
+        if (Boolean.FALSE.equals(truth.parked(pf.up()))) return "停好车、挂 P 挡以后再换";
+        return cap.busy() ? "正在采集，采完再换" : null;
+    }
+
+    /** 马上要重新启动。记下正在投哪几块，收回来，正常退出 */
+    public void handOver() {
+        leaving = true;
+        List<Object> l = new ArrayList<Object>(left);
+        for (Guard.Out o : guard.all()) if (o.state.equals(Guard.ON)) l.add(o.name);
+        if (!l.isEmpty()) prefs.set("resume", Json.map("at", pf.wall(), "outs", l));
+        stop();
+    }
+
+    /** 上一份刚交过来的：它在投的接着投。隔久了就不算，免得哪天突然亮起来 */
+    private void takeOver() {
+        Map<String, Object> m = Json.obj(prefs.raw("resume"));
+        if (m.isEmpty()) return;
+        prefs.set("resume", null);
+        if (Math.abs(pf.wall() - Json.num(m, "at", 0)) > RESUME_MS) return;
+        for (Object o : Json.arr(m.get("outs"))) left.add(String.valueOf(o));
+        // 平时等界面打开再投回去；离开应用也留着画面的，现在就投
+        if (!foregroundOnly()) pf.runUi(new Runnable() { @Override public void run() { if (running) back(); } });
     }
 
     /** 只停线程和端口，不碰投屏标记。仿真器用它模拟断电和崩溃 */
@@ -433,6 +465,10 @@ public final class Cockpit {
     /** 应用回到前台时由 Activity 调用，把离开时收回的投回去。倒车影像盖住中控也算离开，不能每次都让人重新点 */
     public void onForeground() {
         away = false;
+        back();
+    }
+
+    private void back() {
         List<String> l = new ArrayList<String>(left);
         left.clear();
         for (String o : l) again(guard.out(o));
@@ -535,6 +571,7 @@ public final class Cockpit {
         boolean overlay = prefs.bool("overlay", false);
         String who = Theme.screenName(out);
         if (cap.busy()) throw new Guard.Refused("busy", "正在采集，录的是原车画面，录完再投");
+        if (leaving) throw new Guard.Refused("busy", "正在换新版，马上就好");
         String need = pf.missing(s, overlay);
         if (need != null) throw new Guard.Refused("need", need);
         box.step("投屏", who + "：准备投到显示屏 " + s.id + "（" + s.name + " " + s.w + "×" + s.h + (overlay ? "，悬浮窗方式" : "") + "）");
@@ -853,8 +890,11 @@ public final class Cockpit {
         return Json.map("version", pf.version(), "name", hello().get("name"), "safeMode", guard.safeMode(), "findings", guard.findings(),
                 "demo", sig.isDemo(), "scene", demo.scene(), "parked", pk, "outs", outs, "screens", scr, "signals", vals,
                 "sources", srcs, "run", run, "theme", theme.id, "themes", th, "roots", files.roots(), "seq", box.lastSeq(), "logError", box.writeError(),
-                "capture", cap.phase(), "web", web(), "looks", oldDraw() ? null : Looks.all());
+                "capture", cap.phase(), "web", web(), "looks", oldDraw() ? null : Looks.all(), "up", update());
     }
+
+    /** 应用更新到哪一步了，没有这个功能就是 null */
+    public Map<String, Object> update() { return pf.updates() == null ? null : pf.updates().state(); }
 
     /** 诊断报告。去掉配对信息；不含车架号、位置和序列号 */
     public Map<String, Object> report() {

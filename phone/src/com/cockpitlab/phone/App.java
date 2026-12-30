@@ -6,6 +6,7 @@ import android.content.Context;
 public final class App extends Application {
     Link link;
     Transfers transfers;
+    Updates updates;
 
     static App of(Context c) { return (App) c.getApplicationContext(); }
 
@@ -14,5 +15,6 @@ public final class App extends Application {
         Kit.init(this);
         link = new Link(this);
         transfers = new Transfers(this, link);
+        updates = new Updates(this, link, transfers);
     }
 }

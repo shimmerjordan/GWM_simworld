@@ -59,15 +59,25 @@ jobs:
         run: |
           python3 tools/build.py car phone sim car-test 2>&1 | tee log.txt || { grep -A3 -E '失败|error' log.txt | head -20 | sed 's/^/::error::/'; exit 1; }
           echo "::notice title=打包::$(grep dist/ log.txt | paste -sd '；')"
-          cd dist && sha256sum * | tee SHA256.txt
+          (cd dist && sha256sum * | tee SHA256.txt)
+          # 更新自检用的：一个旧的，一个新的，几个坏的
+          python3 tools/build.py ladder 2>&1 | tee log.txt || { grep -A3 -E '失败|error' log.txt | head -20 | sed 's/^/::error::/'; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: 安装包
-          path: dist
+          path: |
+            dist
+            !dist/up-*
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: 更新自检的包
+          path: dist/up-*
+          if-no-files-found: error
+          retention-days: 7
 
   car:
-    name: 在车机模拟器里采集一遍
+    name: 在车机模拟器里采集、更新一遍
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -77,6 +87,8 @@ jobs:
         with: {distribution: temurin, java-version: 17}
       - uses: actions/download-artifact@v8
         with: {name: 安装包, path: dist}
+      - uses: actions/download-artifact@v8
+        with: {name: 更新自检的包, path: dist}
       - name: 打开 KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -94,6 +106,9 @@ jobs:
             { tail -5 log.txt; tail -15 emu/emulator.log; } | sed 's/^/::error::/'; exit 1; }
       - name: 装上应用，采集，核对
         run: python3 tools/smoke.py car
+      - name: 旧版换新版，坏的退回来
+        if: '!cancelled()'
+        run: python3 tools/smoke_up.py car
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with: {name: 自检-车机, path: "out/smoke\n采集\nemu/emulator.log", retention-days: 7}
@@ -107,14 +122,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: 在安卓 9 手机上点着采集一遍, api: 28, profile: pixel_3}
-          - {name: 在安卓 16 手机上点着采集一遍, api: 36, profile: pixel_7}
+          - {name: 在安卓 9 手机上点着采集、更新一遍, api: 28, profile: pixel_3}
+          - {name: 在安卓 16 手机上点着采集、更新一遍, api: 36, profile: pixel_7}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with: {distribution: temurin, java-version: 17}
       - uses: actions/download-artifact@v8
         with: {name: 安装包, path: dist}
+      - uses: actions/download-artifact@v8
+        with: {name: 更新自检的包, path: dist}
       - name: 打开 KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -127,7 +144,8 @@ jobs:
           profile: ${{ matrix.profile }}
           cores: 4
           ram-size: 4096M
-          script: python3 tools/smoke.py phone
+          # 每行单独执行，所以写在一行里：两样都跑完，有一样没过就算没过
+          script: python3 tools/smoke.py phone; a=$?; python3 tools/smoke_up.py phone && exit $a
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with: {name: '自检-手机-${{ matrix.api }}', path: "out/smoke\n采集", retention-days: 7}

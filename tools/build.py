@@ -4,6 +4,7 @@
 用法：python tools/build.py [car] [phone] [sim]     不写就全部构建，产物在 dist/ 里
       python tools/build.py test [正则]            编译并运行测试，正则用来只跑名字匹配的几组
       python tools/build.py car-test               车机应用的可调试版，只给模拟器自检用，不发布
+      python tools/build.py ladder                 更新自检用的一组包：旧的、新的、几个坏的，也不发布
 
 JDK 和安卓 SDK 先找 toolchain/，没有就用系统里装好的（JAVA_HOME、ANDROID_HOME）。
 """
@@ -30,6 +31,8 @@ KEYS = ROOT / 'keys'
 EXE = '.exe' if os.name == 'nt' else ''
 # 坦克400 上，非白名单应用连车厂的车辆服务会触发整机重启，所以成品里一个字都不许出现
 FORBIDDEN = [b'com.gwm.android.adapter', b'gwm_adapter', b'IGwmAdapterService']
+# 应用去哪里查新版：接口的地址、网页的地址
+SITE = ('https://api.github.com/repos/shimmerjordan/tank400_simworld', 'https://github.com/shimmerjordan/tank400_simworld')
 # 只在电脑上用的网页，不进安装包
 PC_PAGES = {'sim.html', 'garage.html', 'js/sim.js', 'js/factory.js', 'js/garage.js', 'js/glb.js'}
 # 车机自带的浏览器内核是 66 版，这些新写法它不认识，页面会整个打不开或者排乱
@@ -58,8 +61,19 @@ def run(cmd, **kw):
     return p.stdout
 
 
+def wipe(d):
+    """删掉一个文件夹。Windows 上只读的文件删不掉，先改成能写"""
+    def again(f, path, e):
+        try:
+            os.chmod(path, 0o700)
+            f(path)
+        except OSError:
+            pass
+    shutil.rmtree(d, onerror=again)
+
+
 def fresh(d):
-    shutil.rmtree(d, ignore_errors=True)
+    wipe(d)
     d.mkdir(parents=True)
     return d
 
@@ -118,18 +132,51 @@ def pages():
     return out
 
 
-def apk(name, module, api, min_api, title, debug=False):
+def shell(module):
+    """清单、图标、字体的指纹。这些换代码换不掉，和车上装着的一样，新版才能不经过系统安装界面自己换上"""
+    m = re.sub(r'(?s)<!--.*?-->|android:version(Code|Name)="[^"]*"', '', (ROOT / module / 'AndroidManifest.xml').read_text(encoding='utf-8'))
+    h = hashlib.sha256(' '.join(m.split()).encode())
+    for d in (ROOT / module / 'res', ROOT / 'assets/fonts'):
+        # 按写出来的路径排，Windows 和 Linux 上顺序才一样
+        for f in sorted((p for p in d.rglob('*') if p.is_file()), key=lambda p: p.relative_to(d).as_posix()):
+            b = f.read_bytes()
+            h.update(f.relative_to(d).as_posix().encode() + b'\0' + (b.replace(b'\r\n', b'\n') if f.suffix in ('.xml', '.txt') else b))
+    return h.hexdigest()[:16]
+
+
+def apk(name, module, api, min_api, title, debug=False, code=0, ver='', site=SITE, frame='', twist=None):
+    """code、ver、site、frame、twist 只给更新自检用的包用：换版本号，换查新版的地址，换指纹，改掉源码里的几个字"""
     t = time.time()
     need('build-tools/35.0.1', f'platforms/android-{api}')
     w = fresh(OUT / name)
     jar = SDK / f'platforms/android-{api}/android.jar'
+    man = (ROOT / module / 'AndroidManifest.xml').read_text(encoding='utf-8')
+    if code:
+        man = re.sub(r'versionCode="\d+"', f'versionCode="{code}"', re.sub(r'versionName="[^"]+"', f'versionName="{ver}"', man))
+    if site != SITE and 'usesCleartextTraffic' not in man:
+        man = man.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+    code, ver = int(re.search(r'versionCode="(\d+)"', man)[1]), re.search(r'versionName="([^"]+)"', man)[1]
+    (w / 'AndroidManifest.xml').write_text(man, encoding='utf-8', newline='\n')
     run([BT / f'aapt2{EXE}', 'compile', '--dir', ROOT / module / 'res', '-o', w / 'res.zip'])
     (w / 'gen').mkdir()
-    run([BT / f'aapt2{EXE}', 'link', '-o', w / 'base.apk', '-I', jar, '--manifest', ROOT / module / 'AndroidManifest.xml',
+    run([BT / f'aapt2{EXE}', 'link', '-o', w / 'base.apk', '-I', jar, '--manifest', w / 'AndroidManifest.xml',
          '--java', w / 'gen', '--auto-add-overlay', *(['--debug-mode'] if debug else []), w / 'res.zip'])
     # 核心也对着安卓的接口编译，用到车机上没有的类当场就报错
     classes = fresh(w / 'classes')
-    javac(classes, sources('core/src', f'{module}/src') + [str(p) for p in (w / 'gen').rglob('*.java')],
+    (w / 'gen/com/cockpitlab/droid').mkdir(parents=True)
+    (w / 'gen/com/cockpitlab/droid/Ver.java').write_text(
+        '/** 由 tools/build.py 按清单里的版本写出来 */\npackage com.cockpitlab.droid;\n\nfinal class Ver {\n'
+        f'    static final int CODE = {code};\n    static final String NAME = "{ver}", API = "{site[0]}", WEB = "{site[1]}";\n}}\n', encoding='utf-8')
+    srcs = sources('core/src', 'droid/src', f'{module}/src') + [str(p) for p in (w / 'gen').rglob('*.java')]
+    swap = {}
+    for p, (old, new) in (twist or {}).items():
+        text = (ROOT / p).read_text(encoding='utf-8')
+        if old not in text:
+            raise RuntimeError(f'{p} 里没有“{old}”')
+        swap[str(ROOT / p)] = f = w / 'twist' / p
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text.replace(old, new, 1), encoding='utf-8')
+    javac(classes, [str(swap.get(s, s)) for s in srcs],
           ['-source', '8', '-target', '8', '-bootclasspath', jar, '-classpath', BT / 'core-lambda-stubs.jar'])
     with zipfile.ZipFile(w / 'classes.jar', 'w') as z:
         for p in classes.rglob('*.class'):
@@ -145,22 +192,22 @@ def apk(name, module, api, min_api, title, debug=False):
     with zipfile.ZipFile(w / 'base.apk', 'a', zipfile.ZIP_DEFLATED) as z:
         for d in sorted((w / 'dex').glob('*.dex')):
             z.write(d, d.name)
+        z.writestr('assets/shell', frame or shell(module))
         for f in sorted((ROOT / 'assets/fonts').iterdir()):
             z.write(f, f'assets/fonts/{f.name}')
         for f in sorted((ROOT / 'web/art/thumb').iterdir()) if module == 'phone' else []:
             z.write(f, f'assets/thumb/{f.name}', zipfile.ZIP_STORED)
         for f in pages() if module == 'car' else []:
             # 已经压过的不再压，读起来快
-            z.write(f, f'assets/{f.relative_to(ROOT).as_posix()}', zipfile.ZIP_STORED if f.suffix in ('.webp', '.woff2') else None)
+            z.write(swap.get(str(f), f), f'assets/{f.relative_to(ROOT).as_posix()}', zipfile.ZIP_STORED if f.suffix in ('.webp', '.woff2') else None)
     run([BT / f'zipalign{EXE}', '-f', '-p', '4', w / 'base.apk', w / 'aligned.apk'])
-    ver = re.search(r'versionName="([^"]+)"', (ROOT / module / 'AndroidManifest.xml').read_text(encoding='utf-8')).group(1)
     DIST.mkdir(exist_ok=True)
     out = DIST / f'{title}-{ver}.apk'
     run([java('java'), '-jar', BT / 'lib/apksigner.jar', 'sign', *signers(w, module), '--v1-signing-enabled', 'true',
          '--v2-signing-enabled', 'true', '--min-sdk-version', min_api, '--out', out, w / 'aligned.apk'])
     run([java('java'), '-jar', BT / 'lib/apksigner.jar', 'verify', '--min-sdk-version', min_api, out])
-    for x in DIST.glob('*.idsig'):
-        x.unlink()
+    # 只删自己的，几个包可能在同时打
+    Path(f'{out}.idsig').unlink(missing_ok=True)
     mark = hashlib.sha256(repr(sorted(inside(out).items())).encode()).hexdigest()[:12]
     return f'{out.relative_to(ROOT).as_posix()}  {out.stat().st_size / 1024:.0f} KB  内容 {mark}  {time.time() - t:.1f} 秒'
 
@@ -209,7 +256,7 @@ def test(only):
     only = [re.sub(r'[^\x00-\x7f]', lambda m: f'\\u{ord(m[0]):04x}', x) for x in only]
     p = subprocess.run([java('java'), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', f'-Dtmp={w / "tmp"}', '-Djava.awt.headless=true', '-cp',
                         os.pathsep.join([str(core), str(app)]), 'com.cockpitlab.sim.T', *only], cwd=ROOT)
-    shutil.rmtree(w / 'tmp', ignore_errors=True)
+    wipe(w / 'tmp')
     return p.returncode
 
 
@@ -218,18 +265,33 @@ JOBS = {
     'phone': lambda: apk('phone', 'phone', 35, '26', 'cockpit-phone'),
     'sim': sim,
 }
-# 不写名字时不会构建它
+# 不写名字时不会构建它们
 EXTRA = {'car-test': lambda: apk('car-test', 'car', 28, '26', 'test-car', debug=True)}
+
+
+def ladder():
+    """更新自检用的包，都去电脑上假的 GitHub 查新版（见 smoke_up.py）。old 是很旧的一版，new 就是现在的代码，后面几个各有各的坏法"""
+    start = {m: {f'{m}/src/com/cockpitlab/{m}/App.java': ('super.onCreate();', 'super.onCreate(); if (true) throw new IllegalStateException("自检：一启动就闪退");')} for m in ('car', 'phone')}
+    for m, api in (('car', 28), ('phone', 35)):
+        for k, kw in {'old': dict(code=1, ver='0.0.1'), 'new': {}, 'crash': dict(code=901, ver='9.0.1', twist=start[m]),
+                      'blank': dict(code=902, ver='9.0.2', twist={'web/center.html': ('<div id=car>', '<!--')}), 'moved': dict(code=903, ver='9.0.3', frame='另一份清单')}.items():
+            if m == 'car' or k != 'blank':
+                EXTRA[f'{m}-{k}'] = lambda m=m, api=api, k=k, kw=kw: apk(f'{m}-{k}', m, api, '26', f'up-{m}-{k}', debug=True, site=('http://127.0.0.1:47403/repos/o/r', 'http://127.0.0.1:47403/o/r'), **kw)
+
+
+ladder()
 
 
 def main():
     if sys.argv[1:2] == ['test']:
         sys.exit(test(sys.argv[2:]))
     known = {**JOBS, **EXTRA}
-    unknown = [a for a in sys.argv[1:] if a not in known]
+    unknown = [a for a in sys.argv[1:] if a not in known and sys.argv[1:] != ['ladder']]
     if unknown:
         sys.exit(f'不认识：{unknown}，可选 {list(known)}')
     want = sys.argv[1:] or list(JOBS)
+    if want == ['ladder']:
+        want = [k for k in EXTRA if k != 'car-test']
     keystore()
     bad = 0
     with cf.ThreadPoolExecutor(3) as ex:

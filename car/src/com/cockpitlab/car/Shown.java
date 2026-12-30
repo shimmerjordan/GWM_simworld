@@ -10,6 +10,9 @@ interface Shown {
     /** 马上收回，不等刷屏 */
     void closeImmediate();
 
+    /** 收回以后，已经刷干净、走掉了 */
+    boolean over();
+
     /** 画面送不出去时返回原因，正常返回 null。每秒问一次 */
     String trouble();
 

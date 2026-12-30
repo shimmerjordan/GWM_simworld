@@ -58,7 +58,8 @@ public final class CockpitService extends Service {
 
     private final Runnable check = new Runnable() {
         @Override public void run() {
-            boolean live = c.anyLive(), dbg = c.debugOn(), front = App.of(CockpitService.this).platform().activity != null, cap = c.cap.busy();
+            AndroidPlatform p = App.of(CockpitService.this).platform();
+            boolean live = c.anyLive(), dbg = c.debugOn(), front = p.activity != null || p.updates().busy(), cap = c.cap.busy();
             String t = cap ? "正在采集" : live && dbg ? "正在投屏，手机调试开着" : live ? "正在投屏" : dbg ? "手机调试开着" : "待机";
             if (!t.equals(shown)) { shown = t; getSystemService(NotificationManager.class).notify(1, note(t)); }
             idle = live || dbg || front || autoPending || cap ? 0 : idle + 1;

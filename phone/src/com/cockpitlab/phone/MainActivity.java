@@ -13,11 +13,13 @@ import android.os.Bundle;
 import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.cockpitlab.core.json.Json;
+import com.cockpitlab.droid.Self;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -38,11 +40,13 @@ public final class MainActivity extends Activity implements Link.Watcher {
     /** 从别的应用分享进来、还没连上车机时先放着 */
     private List<Uri> waiting = new ArrayList<>();
     Dialog pin;
+    Updates.Board board;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Kit.init(this);
         link = App.of(this).link;
+        board = App.of(this).updates.new Board(this);
         connect = new ConnectPage(this);
         pages = new Page[]{new ProjectPage(this), new FilesPage(this), new DataPage(this), new CapturePage(this), new LogPage(this)};
         if (b != null) tab = b.getInt("tab", 0);
@@ -63,6 +67,7 @@ public final class MainActivity extends Activity implements Link.Watcher {
         lost.setBackgroundColor(Kit.RED);
         lost.setPadding(Kit.dp(18), Kit.dp(8), Kit.dp(18), Kit.dp(8));
         root.addView(lost, Kit.wide(0));
+        root.addView(board.bar, Kit.wide(0));
         body = new FrameLayout(this);
         root.addView(body, Kit.at(Kit.FULL, 0, 1, 0, 0, 0, 0));
 
@@ -81,6 +86,13 @@ public final class MainActivity extends Activity implements Link.Watcher {
         }
         root.addView(tabs, Kit.wide(0));
         setContentView(root);
+        root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                root.getViewTreeObserver().removeOnPreDrawListener(this);
+                Self.shown(MainActivity.this);
+                return true;
+            }
+        });
         take(getIntent());
         if (b == null && link.mode == Link.NONE && !link.cars.isEmpty()) link.connect(link.cars.get(0));
     }
@@ -93,18 +105,21 @@ public final class MainActivity extends Activity implements Link.Watcher {
         super.onStart();
         link.visible(true);
         link.watch(this);
+        board.start();
         if (now != null && !now.shown) { now.shown = true; now.show(); }
     }
 
     @Override protected void onStop() {
         super.onStop();
         link.unwatch(this);
+        board.stop();
         link.visible(false);
         if (now != null) { now.shown = false; now.hide(); }
     }
 
     @Override protected void onDestroy() {
         if (pin != null) pin.dismiss();
+        board.end();
         super.onDestroy();
     }
 

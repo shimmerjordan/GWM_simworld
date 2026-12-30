@@ -178,6 +178,8 @@ final class OutWindow implements Shown, SurfaceHolder.Callback2 {
         try { pres.dismiss(); } catch (RuntimeException ignore) { }
     }
 
+    @Override public boolean over() { return dismissed; }
+
     /** 画面送不出去时返回原因 */
     @Override public String trouble() {
         long ms = feeder.waiting();

@@ -14,6 +14,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import com.cockpitlab.droid.Pack;
+
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -80,7 +82,7 @@ final class Pages {
         String p = u.getPath();
         try {
             if (u.toString().startsWith(AT) && p != null && !p.contains("..")) {
-                if (p.startsWith("/web/")) return ok(p, app.getAssets().open(p.substring(1)));
+                if (p.startsWith("/web/")) return ok(p, Pack.open(app, p.substring(1)));
                 File dir = new File(app.getFilesDir(), "cockpit/garage");
                 if (p.equals("/photo") || p.matches("/cars/[a-z0-9-]{1,32}/model\\.bin")) return ok(p, new FileInputStream(new File(dir, p)));
             }

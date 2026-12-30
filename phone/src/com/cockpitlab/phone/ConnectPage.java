@@ -64,6 +64,7 @@ final class ConnectPage extends Page {
         r.addView(Kit.button(a, "连接", Kit.PLAIN, v -> typed()));
         p.addView(r, Kit.wide(10));
         p.addView(Kit.text(a, "地址写在车机“调试”页上。", 13, Kit.SUB, false), Kit.wide(8));
+        p.addView(a.board.line(App.of(a).updates.me, "座舱助手"), Kit.wide(32));
         return s;
     }
 

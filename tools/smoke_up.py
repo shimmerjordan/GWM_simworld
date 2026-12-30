@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""更新自检：在模拟器里装一个很旧的版本，让它自己换成现在的，再给它几个坏的，看会不会退回来。
+新版从电脑上一个假的 GitHub 下载，不碰真的发布页。先构建一次 python tools/build.py ladder。
+
+  python tools/smoke_up.py car      车机模拟器，先 python tools/emu.py start
+  python tools/smoke_up.py phone    手机模拟器，要能 root。两个应用都装，手机先更新自己，再把新版送去车机
+
+模拟器里原来装着的应用会先被卸掉。截图和日志放在 out/smoke/ 里。
+"""
+import hashlib
+import html
+import http.server
+import json
+import re
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import build
+import release
+import smoke
+from car import Car
+from smoke import CAR, CI, ME, OUT, PHONE, TOKEN, adb, apk, finish, note, nodes, own, paired, press, say, screen, seek, sh, shot, tap
+
+PORT = 47403
+NOTES = '- 新：应用自己会更新了\n- 修：**几处**小问题，[说明](https://example.com)'
+# 界面上看到的更新说明，已经去掉排版符号
+PLAIN = '修：几处小问题，说明'
+
+
+# ---------------------------------------------------------------- 假的 GitHub
+
+
+class Site(http.server.ThreadingHTTPServer):
+    """接口、发布页和下载，回的内容和真的一样。从 ADB 的通道连过来：Windows 上模拟器自己的网络，大文件会丢字节"""
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(('127.0.0.1', PORT), Page)
+        self.files, self.version, self.shut, self.cut, self.log = {}, '', False, 0, []
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        smoke.WIRES.append(('reverse', f'tcp:{PORT}', f'tcp:{PORT}'))
+        smoke.wire()
+
+    def offer(self, kind, shut=False, cut=0):
+        """最新一版换成 kind 这一种。shut 是接口说查得太勤，cut 是下载时断几次线"""
+        self.files = {a: apk(f'up-{a}-{kind}-*.apk') for a in ('car', 'phone') if a == 'car' or kind != 'blank'}
+        self.version = re.search(r'-([\d.]+)\.apk$', self.files['car'].name)[1]
+        self.shut, self.cut, self.log = shut, cut, []
+        return self.version
+
+
+class Page(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *a):
+        pass
+
+    def back(self, code, body=b'', kind='application/json', **head):
+        body = body if isinstance(body, bytes) else body.encode()
+        self.send_response(code)
+        for k, v in {'Content-Type': kind, 'Content-Length': len(body), **{k.replace('_', '-'): v for k, v in head.items()}}.items():
+            self.send_header(k, str(v))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        s, p = self.server, self.path
+        s.log.append((p, self.headers.get('Range', ''), self.headers.get('User-Agent', '')))
+        at = f'http://{self.headers["Host"]}'
+        names = {release.name(a, s.version): f for a, f in s.files.items()}
+        if p == '/repos/o/r/releases/latest':
+            if s.shut:
+                return self.back(403, '{"message":"API rate limit exceeded"}')
+            return self.back(200, json.dumps({'tag_name': 'v' + s.version, 'body': NOTES + '\n\n**怎么用：** 看说明', 'assets': [
+                {'name': n, 'size': f.stat().st_size, 'digest': 'sha256:' + hashlib.sha256(f.read_bytes()).hexdigest(), 'url': f'{at}/repos/o/r/releases/assets/{n}'}
+                for n, f in names.items()]}))
+        n = p.rsplit('/', 1)[-1]
+        if p == '/o/r/releases/latest/download/update.json':
+            return self.back(302, Location=f'{at}/o/r/releases/download/v{s.version}/update.json')
+        if p == f'/o/r/releases/download/v{s.version}/update.json':
+            return self.back(200, release.side(s.version, NOTES, s.files))
+        if n in names and p in (f'/repos/o/r/releases/assets/{n}', f'/o/r/releases/download/v{s.version}/{n}'):
+            return self.back(302, Location=f'{at}/objects/{n}')
+        if n in names and p == f'/objects/{n}':
+            return self.send(names[n].read_bytes())
+        self.back(404, '{}')
+
+    def send(self, all):
+        m = re.fullmatch(r'bytes=(\d+)-', self.headers.get('Range', ''))
+        a = int(m[1]) if m else 0
+        body = all[a:]
+        self.send_response(206 if m else 200)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Content-Type', 'application/octet-stream')
+        if m:
+            self.send_header('Content-Range', f'bytes {a}-{len(all) - 1}/{len(all)}')
+        self.end_headers()
+        if self.server.cut:
+            self.server.cut -= 1
+            self.wfile.write(body[:len(body) // 3])
+            self.close_connection = True
+            return
+        # 慢一点，看得到进度
+        step = max(len(body) // 12, 1)
+        for i in range(0, len(body), step):
+            self.wfile.write(body[i:i + step])
+            time.sleep(.12)
+
+
+# ---------------------------------------------------------------- 看应用
+
+
+def until(get, ok, limit=60, gap=.5):
+    """一直取，取到合意的为止。应用正在重启时取不到，接着等。返回最后取到的"""
+    end, v = time.time() + limit, None
+    while time.time() < end:
+        try:
+            v = get()
+            if ok(v):
+                return v
+        except Exception as e:  # 重启时什么错都可能有
+            v = v or {'error': repr(e)}
+        time.sleep(gap)
+    return v or {}
+
+
+def state(c):
+    s = c.get('/api/state')
+    return {**{'up': {}}, **s}
+
+
+def installed(pkg):
+    m = re.search(r'versionName=(\S+)', sh(f'dumpsys package {pkg}'))
+    return m[1] if m else ''
+
+
+def front():
+    """正显示着的界面"""
+    m = re.search(r'(?:mResumedActivity|topResumedActivity|ResumedActivity)[:=] ?\S*\{\S+ \S+ (\S+)', sh('dumpsys activity activities'))
+    return m[1] if m else ''
+
+
+def crashes(want, pkg):
+    """只有特意做坏的那一次闪退。看完清掉，后面再有就是真的"""
+    l = sh('logcat -d -b crash')
+    # 车机镜像自带的桌面有时也闪退，只数我们的
+    n = l.count(f'Process: {pkg}')
+    say(want in l and n == 1, '闪退的只有做坏的那一版', f'{n} 次：{l[-3000:]}')
+    sh('logcat -b crash -c')
+
+
+def clean():
+    l = sh('logcat -d -b crash')
+    (OUT / '更新-logcat.txt').write_text(sh('logcat -d', timeout=90), encoding='utf-8')
+    say('com.cockpitlab' not in l, '没有别的闪退', l[-1500:])
+    a = re.findall(r'ANR in com\.cockpitlab\S*.*', (OUT / '更新-logcat.txt').read_text(encoding='utf-8'))
+    say(not a, '没有卡死', '\n'.join(a[:3]))
+
+
+def install(f):
+    say('Success' in adb('install', '-r', '-g', f, timeout=180, check=False), f'装上 {f.name}')
+
+
+# ---------------------------------------------------------------- 车机
+
+
+def car():
+    site, me = Site(), sh('am get-current-user') or '0'
+    runas = lambda cmd: sh(f"run-as {CAR} --user {me} sh -c '{cmd}'")
+    home = f'-n {CAR}/.MainActivity'
+    old, new = apk('up-car-old-*.apk'), site.offer('new', cut=2)
+    note(f'安卓 {sh("getprop ro.build.version.release")}，当前用户 {me}，要换到 {new}')
+    sh(f'pm uninstall {CAR}')
+    install(old)
+    runas(f'mkdir -p files/cockpit && echo {smoke.b64(paired())} | base64 -d > files/cockpit/settings.json')
+    sh('logcat -G 8M; logcat -c; logcat -b crash -c')
+    sh('am start -W ' + home)
+    smoke.link()
+    c = Car(smoke.AT, TOKEN)
+    look = lambda ok, limit=60: until(lambda: state(c), ok, limit)
+    slots = lambda: json.loads(runas('cat no_backup/run/slots.json') or '{}')
+
+    s = look(lambda s: s['up'].get('ask'), 40)
+    say(s['version'] == '0.0.1' and s['up'].get('ver') == new and PLAIN in s['up'].get('notes', ''), '打开应用，自己查到了新版', str(s.get('up')))
+    # 先投着仪表，看换的时候收不收、换完回不回
+    c.do('demo', on=True)
+    at = next(o['pick'] for o in s['outs'] if o['id'] == 'cluster')
+    c.do('project', out='cluster', display=at, parked=True)
+    c.do('confirm', out='cluster')
+    on = lambda s: next(o['state'] for o in s['outs'] if o['id'] == 'cluster') == 'on'
+    say(on(look(on)), '投着仪表')
+    time.sleep(4)
+    shot('更新-有新版')
+    # 系统量不出网页里按钮的位置，点画面上固定的地方
+    c.do('tap', x=BUTTON[0], y=BUTTON[1])
+    t = time.time()
+    s = until(lambda: state(c), lambda s: s['up'].get('step') == 'get' and s['up'].get('done', 0) > 0, 8, .2)
+    if not say(s['up'].get('step') == 'get', '点了更新，开始下载', str(s['up'])):
+        c.do('update', do='get')
+    shot('更新-下载')
+    s = look(lambda s: s['version'] == new, 90)
+    say(s.get('version') == new, f'自己换成了 {new}，重新打开了', str(s.get('up')))
+    note(f'从点更新到新版能用，{time.time() - t:.0f} 秒')
+    got = [r for p, r, ua in site.log if p.startswith('/objects/')]
+    say(len(got) == 3 and all(got[1:]), '下载断了两次，都从断的地方接着下', str(got))
+    say(all(re.fullmatch(r'app-update', ua) for p, r, ua in site.log), '查和下载时不带任何个人信息', str({ua for p, r, ua in site.log}))
+    s = look(on, 40)
+    say(on(s), '换完以后，仪表自己投回去了', str(s.get('outs')))
+    say(installed(CAR) == '0.0.1' and front().endswith('.MainActivity'), '系统里装着的没动，界面开着', f'{installed(CAR)} {front()}')
+    time.sleep(2)
+    shot('更新-换好了')
+    # 界面出来二十秒没事，才算换成功
+    m = until(slots, lambda m: m['now'].get('fresh') is False, 40)
+    say(m.get('now', {}).get('fresh') is False and 'back' not in m, '新版站稳了', str(m))
+    c.do('stop', out='cluster')
+
+    sh(f'am force-stop {CAR}')
+    note('再打开一次：' + sh('am start -W ' + home).replace('\n', '，')[-90:])
+    s = look(lambda s: s['version'] == new, 40)
+    say(s.get('version') == new and not s['up'].get('did'), '关掉再打开，还是新版', str(s.get('up')))
+
+    # 一启动就闪退的。接口不让查，走网页上那一份
+    v = site.offer('crash', shut=True)
+    c.do('update', do='look')
+    look(lambda s: s['up'].get('ask'), 20)
+    say('/o/r/releases/latest/download/update.json' in [p for p, r, ua in site.log], '接口不让查时，改看网页上那一份')
+    c.do('update', do='get')
+    s = look(lambda s: s['up'].get('back'), 90)
+    say(s.get('version') == new and s['up'].get('back') == v and '自检：一启动就闪退' in s['up'].get('fault', ''), '闪退的新版，自己退了回来', str(s.get('up')))
+    until(front, lambda f: f.endswith('.MainActivity'), 15)
+    say(front().endswith('.MainActivity'), '退回来以后，界面又打开了', front())
+    time.sleep(8)
+    shot('更新-退回来了')
+    c.do('update', do='ok')
+    c.do('update', do='look')
+    time.sleep(3)
+    s = state(c)
+    say(not s['up'].get('back'), '说过一次就不再说', str(s['up']))
+    crashes('自检：一启动就闪退', CAR)
+
+    # 界面出不来的
+    v = site.offer('blank')
+    c.do('update', do='look')
+    look(lambda s: s['up'].get('ask'), 20)
+    c.do('update', do='get')
+    s = look(lambda s: s['version'] == v, 60)
+    say(s.get('version') == v, f'换上了界面出不来的 {v}', str(s.get('up')))
+    s = look(lambda s: s['up'].get('back'), 120)
+    say(s.get('version') == new and s['up'].get('back') == v and '界面一直没有出来' in s['up'].get('fault', ''), '界面出不来的新版，也自己退了回来', str(s.get('up')))
+    c.do('update', do='ok')
+
+    # 清单变了，只能走系统的安装界面
+    v = site.offer('moved')
+    sh(f'appops set --user {me} {CAR} REQUEST_INSTALL_PACKAGES allow')
+    c.do('update', do='look')
+    look(lambda s: s['up'].get('ask'), 20)
+    c.do('update', do='get')
+    s = look(lambda s: s['up'].get('step') in ('told', 'bad'), 60)
+    time.sleep(3)
+    shot('更新-系统安装界面')
+    say(s['up'].get('step') == 'told' and 'packageinstaller' in front(), '清单变了的新版，打开了系统的安装界面', f'{s.get("up")} {front()}')
+    if press('(?i)install|update|安装|更新|继续', 15, must=False):
+        until(lambda: installed(CAR), lambda x: x == v, 60)
+        say(installed(CAR) == v, '在安装界面上点了，就装上了', installed(CAR))
+        sh('am start -W ' + home)
+        s = look(lambda s: s['version'] == v, 40)
+        say(s.get('version') == v, '装上的就是现在跑的', str(s.get('version')))
+        time.sleep(2)
+        say(not runas('ls no_backup/run').strip().endswith('.apk'), '以前自己换上的安装包删掉了', runas('ls no_backup/run'))
+    clean()
+    return finish('车机更新自检')
+
+
+# 中控页上“更新”按钮的位置，按整个画面的比例。更新说明就是上面的 NOTES，所以位置不变
+BUTTON = (.64, .638)
+
+
+# ---------------------------------------------------------------- 手机
+
+
+def row(name):
+    """投屏页最下面写着版本的一行，返回它后面“检查更新”的位置"""
+    for _ in range(14):
+        l = nodes()
+        y0 = next((y for t, x, y in l if re.fullmatch(name, t)), None)
+        at = [(x, y) for t, x, y in l if t == '检查更新' and y0 and abs(y - y0) < 100]
+        if at:
+            return at[0]
+        sh('input swipe 540 1500 540 700 300')
+        time.sleep(.5)
+    return None
+
+
+def phone():
+    smoke.host()
+    adb('root', check=False)
+    time.sleep(2)
+    adb('wait-for-device')
+    note(f'安卓 {sh("getprop ro.build.version.release")}（API {sh("getprop ro.build.version.sdk")}）')
+    sh('settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0')
+    site = Site()
+    new = site.offer('new', cut=1)
+    for a, p in (('car', CAR), ('phone', PHONE)):
+        sh(f'pm uninstall {p}')
+        install(apk(f'up-{a}-old-*.apk'))
+    own(CAR, 'files/cockpit/settings.json', paired())
+    own(PHONE, 'shared_prefs/cars.xml', "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map><string name=\"dev\">" + ME + '</string><string name="list">'
+        + html.escape(json.dumps([{'id': ME, 'name': '自检', 'host': '127.0.0.1', 'port': 47401, 'token': TOKEN}], ensure_ascii=False)) + '</string></map>')
+    sh('logcat -G 8M; logcat -c; logcat -b crash -c')
+    sh(f'am start -W -n {CAR}/.MainActivity')
+    smoke.link()
+    c = Car(smoke.AT, TOKEN)
+    look = lambda ok, limit=60: until(lambda: state(c), ok, limit)
+    home = f'am start -W -n {PHONE}/.MainActivity'
+    slots = lambda: json.loads(sh(f'cat /data/data/{PHONE}/no_backup/run/slots.json') or '{}')
+    v_ = re.escape(new)
+    sh(home)
+
+    # 手机自己
+    say(bool(seek(f'手机应用有新版 {v_}', 40)), '手机打开后，自己查到了新版', screen)
+    shot('手机更新-有新版')
+    say(any(PLAIN in t for t, x, y in nodes()), '写着新版改了什么', screen)
+    press('更新')
+    say(bool(seek(f'车机应用有新版 {v_}，点这里更新', 90)), '手机换好了自己，接着说车机也有新版', screen)
+    say(slots().get('now', {}).get('name') == new and installed(PHONE) == '0.0.1', '手机跑的是新版，系统里装着的没动', f'{slots()} {installed(PHONE)}')
+    shot('手机更新-车机有新版')
+
+    # 送去车机
+    press(f'车机应用有新版 {v_}，点这里更新')
+    say(bool(seek(f'车机应用有新版 {v_}', 10)), '点了提示条，问要不要更新车机', screen)
+    press('更新')
+    time.sleep(1.5)
+    shot('手机更新-传到车机')
+    s = look(lambda s: s['version'] == new, 120)
+    say(s.get('version') == new, '新版送到车机，车机自己换上了', str(s.get('up')))
+    until(lambda: c.get('/api/files', root='inbox')['items'], lambda l: not l, 20)
+    l = c.get('/api/files', root='inbox')['items']
+    say(not l, '车机收件夹里没有留下安装包', str(l))
+    say(not seek('.*更新到.*|没有更新成', 3), '手机上的对话框自己关了', screen)
+    m = until(slots, lambda m: m['now'].get('fresh') is False, 40)
+    say(m.get('now', {}).get('fresh') is False, '手机的新版站稳了', str(m))
+
+    # 一启动就闪退的
+    v = site.offer('crash', shut=True)
+    press('投屏', 20)
+    at = row('手机　座舱助手 ' + v_)
+    if say(at, '投屏页最下面能检查更新', screen):
+        shot('手机更新-版本')
+        tap(*at)
+        press('更新', 20)
+        say(bool(seek(f'{re.escape(v)} 打不开，已退回 {v_}', 90)), '闪退的新版，自己退了回来，还说了一声', screen)
+        shot('手机更新-退回来了')
+        press('知道了')
+        crashes('自检：一启动就闪退', PHONE)
+
+    # 清单变了，只能走系统的安装界面
+    v = site.offer('moved')
+    press('投屏', 20)
+    at = row('手机　座舱助手 ' + v_)
+    if at:
+        tap(*at)
+        press('更新', 20)
+        time.sleep(6)
+        shot('手机更新-允许安装')
+        say('ExternalSources' in front() or 'settings' in front().lower(), '头一次先打开“允许安装应用”那一页', front())
+        sh(f'appops set {PHONE} REQUEST_INSTALL_PACKAGES allow')
+        sh(home)
+        # 新系统改了这个权限会把应用关掉，回来时重新问要不要更新
+        press('再试一次|更新', 30)
+        press('(?i)install|update|安装|更新|继续', 30)
+        until(lambda: installed(PHONE), lambda x: x == v, 60)
+        say(installed(PHONE) == v, '在系统的安装界面上点了，就装上了', installed(PHONE))
+        sh(home)
+        say(bool(seek('投屏', 30)), '装上的打得开', screen)
+        time.sleep(2)
+        say(not sh(f'ls /data/data/{PHONE}/no_backup/run/*.apk 2>/dev/null'), '以前自己换上的安装包删掉了', sh(f'ls /data/data/{PHONE}/no_backup/run'))
+    clean()
+    return finish(f'手机更新自检（API {sh("getprop ro.build.version.sdk")}）')
+
+
+if __name__ == '__main__':
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')
+    what = {'car': car, 'phone': phone}.get(' '.join(sys.argv[1:]))
+    if not what:
+        raise SystemExit(__doc__)
+    OUT.mkdir(parents=True, exist_ok=True)
+    try:
+        code = what()
+    except Exception:
+        say(False, '自检脚本没有出错', traceback.format_exc()[-2500:])
+        code = finish('更新自检中断')
+    sys.exit(code)

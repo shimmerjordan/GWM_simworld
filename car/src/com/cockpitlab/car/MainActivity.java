@@ -12,6 +12,7 @@ import android.view.View;
 import android.webkit.WebView;
 
 import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.droid.Self;
 
 /** 中控界面。平时是网页画的中控页；“采集和调试”由核心自己画，这里只转交画布和触摸。 */
 public final class MainActivity extends Activity {
@@ -77,6 +78,7 @@ public final class MainActivity extends Activity {
         fit();
         App.of(this).wake(null);
         App.of(this).platform().activity = this;
+        App.of(this).platform().updates().look(false);
         if (App.of(this).running()) c.onForeground();
         // 正在采集：直接打开采集页，让车上的人看见到哪一步了
         if (tools == null && c.cap.busy()) { c.ui.go("capture"); tools(true); }
@@ -121,11 +123,13 @@ public final class MainActivity extends Activity {
     private static final class CenterView extends View {
         private final AGfx g = new AGfx();
         final Cockpit c;
+        private boolean drawn;
 
         CenterView(Context ctx, Cockpit c) { super(ctx); this.c = c; }
 
         @Override protected void onDraw(Canvas canvas) {
             c.ui.draw(g.on(canvas), getWidth(), getHeight());
+            if (!drawn) { drawn = true; Self.shown(getContext()); }
             // 采集时屏幕别自己灭
             if (getKeepScreenOn() != c.cap.busy()) setKeepScreenOn(c.cap.busy());
             long wait = c.ui.idle();

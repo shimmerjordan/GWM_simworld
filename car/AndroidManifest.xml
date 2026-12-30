@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.cockpitlab.car"
-    android:versionCode="5"
-    android:versionName="0.3.2">
+    android:versionCode="6"
+    android:versionName="0.4.0">
 
     <!-- 必须写明 28：坦克400 的车机会把没写的应用放进 810×320 的小窗 -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
@@ -37,6 +37,7 @@
     <application
         android:name=".App"
         android:allowBackup="false"
+        android:appComponentFactory="com.cockpitlab.droid.Starter"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -58,6 +59,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- 换了新版以后重新打开应用 -->
+        <activity
+            android:name="com.cockpitlab.droid.Relay"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":relay">
+            <meta-data android:name="distractionOptimized" android:value="true" />
         </activity>
 
         <service android:name=".CockpitService" android:exported="false" />

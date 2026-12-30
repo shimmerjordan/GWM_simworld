@@ -48,6 +48,8 @@ public final class SimPlatform implements Platform {
         public volatile int adb = 1;
         /** 读到叫这个名字的参数时一直不回来 */
         volatile String stuck = "";
+        /** 应用自己的更新，只有测试里有 */
+        volatile com.cockpitlab.core.up.Updater updates;
         /** 正在录的时间线，虚拟车有变化就往里写 */
         volatile Tape tape;
 
@@ -154,6 +156,8 @@ public final class SimPlatform implements Platform {
         return Json.map("platform", "电脑仿真器", "java", System.getProperty("java.version"));
     }
 
+    @Override public com.cockpitlab.core.up.Updater updates() { return m.updates; }
+
     @Override public String install(File apk) {
         m.lastInstall = apk.getName();
         return "仿真器：真车上会打开系统安装界面 " + apk.getName();
@@ -189,7 +193,7 @@ public final class SimPlatform implements Platform {
     }
 
     @Override public void panic(String why) { m.onPanic.accept(why); }
-    @Override public String version() { return "0.3.2"; }
+    @Override public String version() { return "0.4.0"; }
     @Override public long wall() { return System.currentTimeMillis() + m.skew; }
     @Override public long up() { return (System.nanoTime() - m.bootAt) / 1000000 + m.skew + 60000; }
     @Override public String bootId() { return "boot-" + boot; }

@@ -4,6 +4,7 @@ import com.cockpitlab.core.cap.Capture;
 import com.cockpitlab.core.cap.Tape;
 import com.cockpitlab.core.gfx.Gfx;
 import com.cockpitlab.core.guard.Guard;
+import com.cockpitlab.core.up.Updater;
 
 import java.io.Closeable;
 import java.io.File;
@@ -76,7 +77,10 @@ public interface Platform extends Guard.Clock {
     /** 诊断报告里的环境信息，不含车架号、位置、序列号 */
     Map<String, Object> facts();
 
-    /** 打开系统安装界面，最后一步由人在车机屏幕上确认。返回给用户看的话 */
+    /** 应用自己的更新。仿真器里没有，返回 null */
+    default Updater updates() { return null; }
+
+    /** 装一个安装包。是本应用的新版就自己换上，别的打开系统安装界面，最后一步由人在车机屏幕上确认。返回给用户看的话 */
     String install(File apk) throws Exception;
 
     void askText(String title, String initial, TextBack back);

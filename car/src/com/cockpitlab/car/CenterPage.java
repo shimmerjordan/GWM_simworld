@@ -20,6 +20,7 @@ import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.Garage;
 import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.net.PageApi;
+import com.cockpitlab.droid.Self;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -89,7 +90,7 @@ final class CenterPage extends FrameLayout {
             if (!s.isEmpty()) told = link;
             return s;
         }
-        @JavascriptInterface public void ready() { }
+        @JavascriptInterface public void ready() { post(() -> Self.shown(a)); }
         @JavascriptInterface public void probe() {
             post(() -> { if (web != null) Probe.run(a.getWindow(), web, (two, three, seen) -> { if (web != null) web.evaluateJavascript("probed(" + two + "," + three + ",'" + seen + "')", null); }); });
         }

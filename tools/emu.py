@@ -231,7 +231,7 @@ def check():
     gen = ROOT / 'out/build/car/gen'
     if not gen.exists():
         raise SystemExit('先构建一次：python tools/build.py car')
-    jar = build.dexjar('check', build.sources('core/src', 'car/src', 'car/test') + [str(p) for p in gen.rglob('*.java')])
+    jar = build.dexjar('check', build.sources('core/src', 'droid/src', 'car/src', 'car/test') + [str(p) for p in gen.rglob('*.java')])
     adb('push', jar, '/data/local/tmp/check.jar')
     print(adb('shell', 'CLASSPATH=/data/local/tmp/check.jar app_process / com.cockpitlab.car.FeederCheck 2>&1', check=False))
 

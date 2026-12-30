@@ -68,6 +68,12 @@ def name(app, v):
     return f'cockpit-{app}-{v}.apk'
 
 
+def side(v, text, files):
+    """和安装包放在一起的 update.json。GitHub 接口不让查的时候，应用看它，格式见 core 里的 Release.side。files：{car: 安装包, phone: 安装包}"""
+    return json.dumps({'version': v, 'notes': text, **{a: {'name': name(a, v), 'size': f.stat().st_size, 'sha256': hashlib.sha256(f.read_bytes()).hexdigest()}
+                                                       for a, f in files.items()}}, ensure_ascii=False, indent=1)
+
+
 def check_apk(f, app, v, code):
     """签名、包名、版本都要对，而且不能是可调试版"""
     java, bt = build.java('java'), build.BT
@@ -172,12 +178,14 @@ def publish():
             if diff:
                 die(f'{f.name} 和自检过的那一份不一样：{"、".join(diff[:8])}')
             print(f'{f.name}：签名和版本对，内容和自检过的一样')
+        # 应用按名字找安装包，更新说明取“怎么用”前面的部分
+        (ROOT / 'release/update.json').write_text(side(v, notes(v), {a: ROOT / 'release' / name(a, v) for a in APPS}), encoding='utf-8')
         text = notes(v) + f'\n\n**怎么用：** 车机装 `{name("car", v)}`，手机装 `{name("phone", v)}`。第一次投屏先看[上车测试](https://github.com/{repo}/blob/v{v}/docs/上车测试.md)，录数据看[采集](https://github.com/{repo}/blob/v{v}/docs/采集.md)。'
-        run('gh', 'release', 'create', f'v{v}', *want, '--repo', repo, '--target', base, '--latest', '--title', f'座舱工坊 {v}', '--notes', text)
+        run('gh', 'release', 'create', f'v{v}', *want, 'release/update.json', '--repo', repo, '--target', base, '--latest', '--title', f'座舱工坊 {v}', '--notes', text)
         # 发布页上不显示文件名，显示这句话，一看就知道该下哪个
+        labels = {'update.json': '应用自己查新版用的，不用下载', **{name(a, v): f'{APPS[a][1]}：{name(a, v)}' for a in APPS}}
         for x in json.loads(run('gh', 'api', f'repos/{repo}/releases/tags/v{v}'))['assets']:
-            a = next(a for a in APPS if x['name'] == name(a, v))
-            run('gh', 'api', '-X', 'PATCH', f'repos/{repo}/releases/assets/{x["id"]}', '-f', f'label={APPS[a][1]}：{x["name"]}', check=False)
+            run('gh', 'api', '-X', 'PATCH', f'repos/{repo}/releases/assets/{x["id"]}', '-f', f'label={labels[x["name"]]}', check=False)
         print(f'::notice::{v} 发布好了：https://github.com/{repo}/releases/tag/v{v}')
     finally:
         # 成没成都删掉临时分支，没成的改好再推

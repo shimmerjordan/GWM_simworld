@@ -156,6 +156,7 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
     }
 
     boolean ended() { return ended; }
+    @Override public boolean over() { return ended; }
 
     /** 上一个还没走完时，走完了再做 r */
     void then(Runnable r) { after = r; }

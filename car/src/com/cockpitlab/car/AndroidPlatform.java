@@ -34,6 +34,9 @@ import com.cockpitlab.core.cap.Capture;
 import com.cockpitlab.core.cap.Tape;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.theme.Theme;
+import com.cockpitlab.core.up.Updater;
+import com.cockpitlab.droid.Pack;
+import com.cockpitlab.droid.Self;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -56,10 +59,11 @@ final class AndroidPlatform implements Platform {
     private final Map<String, WebOut> pages = new java.util.concurrent.ConcurrentHashMap<String, WebOut>();
     MapCast cast;
     private final String boot;
-    private final String version;
     private final String installed;
     private volatile List<Screen> screens;
     private Cockpit cockpit;
+    private Renew renew;
+    private Updater updates;
     private CarLink link;
     private boolean asked;
     /** 正在显示的中控界面，用来弹输入框 */
@@ -85,18 +89,18 @@ final class AndroidPlatform implements Platform {
         int n = Settings.Global.getInt(app.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
         // 个别系统不提供开机次数，退而用开机时刻，取整到 10 分钟
         boot = n >= 0 ? "n" + n : "t" + (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 600000;
-        String v = "?";
         long at = 0;
-        try {
-            PackageInfo p = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
-            v = p.versionName;
-            at = p.lastUpdateTime;
-        } catch (PackageManager.NameNotFoundException e) { /* 自己总是装着的 */ }
-        version = v;
-        installed = Long.toString(at, 36);
+        try { at = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).lastUpdateTime; }
+        catch (PackageManager.NameNotFoundException e) { /* 自己总是装着的 */ }
+        // 自己换上新版时，系统记的安装时间不变
+        installed = Long.toString(at, 36) + "-" + Self.code();
     }
 
-    void attach(Cockpit c) { cockpit = c; cast = new MapCast(app, c); }
+    void attach(Cockpit c) {
+        cockpit = c;
+        cast = new MapCast(app, c);
+        updates = new Updater(renew = new Renew(app, this, c), Self.net());
+    }
 
     /** 画法：空的是自动，soft 是网页的兼容画法，old 是不用网页的旧版。对下一次投屏生效 */
     void draw(String v) {
@@ -194,6 +198,12 @@ final class AndroidPlatform implements Platform {
         }
     }
 
+    /** 收回的画面都已经走干净。在主线程上调用 */
+    boolean quiet() {
+        for (Shown w : closing.values()) if (!w.over()) return false;
+        return windows.isEmpty();
+    }
+
     @Override public byte[] grab(String screen, int width) {
         if (screen.equals(Theme.CENTER)) {
             MainActivity a = page();
@@ -204,7 +214,7 @@ final class AndroidPlatform implements Platform {
     }
 
     @Override public byte[] asset(String path) {
-        try (java.io.InputStream in = app.getAssets().open(path)) {
+        try (java.io.InputStream in = Pack.open(app, path)) {
             java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
             byte[] b = new byte[16384];
             for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
@@ -294,6 +304,7 @@ final class AndroidPlatform implements Platform {
         m.put("windows", ws);
         PackageInfo wv = WebView.getCurrentWebViewPackage();
         m.put("webview", wv == null ? "没有" : wv.packageName + " " + wv.versionName);
+        m.put("running", Self.story(app));
         return m;
     }
 
@@ -308,10 +319,20 @@ final class AndroidPlatform implements Platform {
 
     boolean open(Intent i) { return go(i); }
 
+    @Override public Updater updates() { return updates; }
+
     @Override public String install(File apk) throws Exception {
+        String v = renew.fits(apk), wait = cockpit.holdUpdate();
+        if (v == null) return installer(apk);
+        if (!updates.take(apk, v)) throw new IllegalStateException("正在更新，等一下再试");
+        return "车机收到了 " + v + "，" + (wait == null ? "正在换上，几秒后自己重新打开" : wait);
+    }
+
+    /** 打开系统的安装界面 */
+    String installer(File apk) {
         if (!app.getPackageManager().canRequestPackageInstalls()
                 && go(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.getPackageName()))))
-            return "先在车机屏幕上允许“安装未知应用”，再点一次安装";
+            return "先在车机屏幕上允许“安装未知应用”，再试一次";
         Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(ApkProvider.uri(apk), "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if (!go(i)) throw new IllegalStateException("这台车机没有开放系统安装界面，只能用 ADB 安装");
@@ -360,9 +381,12 @@ final class AndroidPlatform implements Platform {
     @Override public boolean extra(String line, Capture.Sheet s) throws Exception { return new Collect(app, this).extra(line, s); }
 
     /** 直接结束进程：系统会立刻收走全部窗口，原车画面就回来了 */
-    @Override public void panic(String why) { Process.killProcess(Process.myPid()); }
+    @Override public void panic(String why) {
+        Self.stuck(app, why);
+        Process.killProcess(Process.myPid());
+    }
 
-    @Override public String version() { return version; }
+    @Override public String version() { return Self.name(); }
     @Override public long wall() { return System.currentTimeMillis(); }
     @Override public long up() { return SystemClock.elapsedRealtime(); }
     @Override public String bootId() { return boot; }

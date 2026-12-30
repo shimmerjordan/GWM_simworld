@@ -212,7 +212,7 @@ public final class DebugApi implements HttpServer.Handler {
     /** 日志里给人看的名字 */
     private static String actName(String act) {
         String[] a = {"pick", "选屏", "project", "投屏", "confirm", "画面正常，保留", "stop", "停止", "restore", "恢复原厂", "unlock", "解除锁定", "demo", "切换数据", "scene", "换场景",
-                "theme", "换主题", "qnxlink", "QNX 实车数据", "web", "改画面设置", "fgonly", "仅前台投屏", "install", "安装"};
+                "theme", "换主题", "qnxlink", "QNX 实车数据", "web", "改画面设置", "fgonly", "仅前台投屏", "install", "安装", "update", "更新"};
         for (int i = 0; i < a.length; i += 2) if (a[i].equals(act)) return a[i + 1];
         return act;
     }
@@ -241,6 +241,10 @@ public final class DebugApi implements HttpServer.Handler {
             if (!c.pf.tap(x, y)) c.ui.remoteTap(x, y);
         } else if (act.equals("tools")) {
             if (!c.pf.tools(Json.bool(m, "on", true))) throw new Halt(409, "座舱工坊没有在车机上打开");
+        }
+        else if (act.equals("update")) {
+            if (c.pf.updates() == null || !c.pf.updates().act(Json.str(m, "do", ""))) throw new Halt(400, "没有这个动作");
+            return Json.map("ok", true, "up", c.update());
         }
         else if (act.equals("install")) {
             File f = c.files.resolve(Json.str(m, "root", "inbox"), Json.str(m, "path", ""), false);

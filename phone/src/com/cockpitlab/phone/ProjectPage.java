@@ -18,6 +18,7 @@ import android.widget.TextView;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
 import com.cockpitlab.core.theme.Theme;
+import com.cockpitlab.droid.Pack;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -232,7 +233,7 @@ final class ProjectPage extends Page {
     /** 样图和名字 */
     private View card(String pic, String name, boolean on) {
         Bitmap b = pics.get(pic);
-        if (b == null) try (InputStream in = a.getAssets().open("thumb/" + pic + ".webp")) { pics.put(pic, b = BitmapFactory.decodeStream(in)); } catch (IOException e) { b = null; }
+        if (b == null) try (InputStream in = Pack.open(a, "thumb/" + pic + ".webp")) { pics.put(pic, b = BitmapFactory.decodeStream(in)); } catch (IOException e) { b = null; }
         if (b == null) return word(name, on);
         LinearLayout c = Kit.col(a);
         ImageView i = new ImageView(a);
@@ -282,6 +283,9 @@ final class ProjectPage extends Page {
         p.addView(Kit.title(a, "车机上的座舱工坊"), Kit.wide(28));
         p.addView(Kit.text(a, "在手机上看它的界面，点哪里就等于在车机上点哪里。", 14, Kit.SUB, false), Kit.wide(4));
         p.addView(Kit.button(a, "打开遥控", Kit.PLAIN, v -> a.startActivity(new Intent(a, RemoteActivity.class))), Kit.wide(10));
+        p.addView(Kit.title(a, "版本"), Kit.wide(28));
+        p.addView(a.board.line(App.of(a).updates.car, "车机　座舱工坊"), Kit.wide(8));
+        p.addView(a.board.line(App.of(a).updates.me, "手机　座舱助手"), Kit.wide(8));
         return s;
     }
 
