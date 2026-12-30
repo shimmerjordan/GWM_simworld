@@ -14,6 +14,22 @@ const web = set => { S.set = Object.assign({}, S.set, set); draw(); return run({
 const THEMES = [['offroad', '越野', '铸铝表圈、戈壁黄昏，带坡度和三把锁', '#ff9a2e'], ['cat', '萌猫', '软陶表盘，猫脸会眨眼、看路，动力越大脸越红', '#ff9fb6'], ['race', '赛道', '一排功率灯、大挡位，带 G 值和零百计时', '#ff3a2c'], ['gt', '跑车', '碳纤维面板，中间一只黄色大表', '#ffd21f'], ['mecha', '机甲', '装甲板和六角仪表，窗口里是全息投影的车', '#5fe6ff'], ['neon', '霓虹', '雨夜街道，灯管表圈', '#ff4fd0'],
   ['jade', '国风', '玉盘鎏金、水墨远山，挡位用毛笔字', '#53c096'], ['retro', '复古', '胡桃木、镀铬表圈，滚轮里程表', '#d9ab58'], ['swiss', '平面', '大字和色块，最清楚，也最省性能', '#ff5040'], ['stock', '原厂加 3D', '原厂仪表全部保留，只在中间加一块', '#4aa8ff'], ['photo', '自选图片', '用自己的照片做背景', '#7cd4ff']];
 const HUDS = [['clean', '清晰', '白字蓝线，信息最全'], ['mini', '极简', '只留车速、挡位和转向'], ['race', '赛道', '一排功率灯，斜体大字'], ['mecha', '机甲', '六角框、青色线条'], ['cat', '萌猫', '圆圆的字，旁边有只猫'], ['jade', '国风', '金字、毛笔挡位'], ['trail', '越野', '坡度、侧倾和三把锁']];
+const HUD_ITEMS = [['nav', '转向提示'], ['map', '地图画面'], ['gear', '挡位'], ['energy', '油量电量'], ['power', '动力/转速'], ['speed', '车速'], ['info', '行车信息'], ['offroad', '越野姿态'], ['status', '续航告警'], ['turn', '转向灯'], ['heat', '加热空调'], ['tyre', '四轮胎压']];
+const DEF_ZONES = 'heat:28,8,64,22;power:136,8,208,20;nav:28,36,86,156;gear:363,36,76,46;energy:363,86,76,106;status:48,200,386,26';
+const zName = id => { for (let i = 0; i < HUD_ITEMS.length; i++) if (HUD_ITEMS[i][0] === id) return HUD_ITEMS[i][1]; return id; };
+function parseZones(raw) {
+  const s = raw == null ? DEF_ZONES : '' + raw, out = []; if (!s) return out;
+  s.split(';').forEach(p => {
+    const k = p.indexOf(':'); if (k <= 0 || out.length >= 8) return;
+    const a = p.slice(k + 1).split(','); if (a.length !== 4) return;
+    const w = Math.max(28, Math.min(480, Math.round(+a[2] || 60))), h = Math.max(18, Math.min(240, Math.round(+a[3] || 30)));
+    const x = Math.max(0, Math.min(480 - w, Math.round(+a[0] || 0))), y = Math.max(0, Math.min(240 - h, Math.round(+a[1] || 0)));
+    out.push({what: p.slice(0, k), x: x, y: y, w: w, h: h});
+  });
+  return out;
+}
+const fmtZones = l => l.slice(0, 8).map(z => z.what + ':' + Math.round(z.x) + ',' + Math.round(z.y) + ',' + Math.round(z.w) + ',' + Math.round(z.h)).join(';');
+let zSel = 0, zAdd = 0, zDrag = null, zTimer = 0;
 const PAINT = [['', '#e9ebee', '跟车型'], ['#f1f2f3', '#f1f2f3', '白'], ['#17191b', '#17191b', '黑'], ['#8b9197', '#8b9197', '灰'], ['#4a5a48', '#4a5a48', '军绿'], ['#b9a27a', '#b9a27a', '沙'], ['#2c4a6e', '#2c4a6e', '蓝'], ['#8e1f1c', '#8e1f1c', '红'], ['#d9731f', '#d9731f', '橙'], ['#e8b7c4', '#e8b7c4', '粉']];
 let CARS = [{id: 'tank400'}, {id: 'suv'}], MINE = [];
 const tplOf = {}; for (const c of CARS) fetch('/web/models/' + c.id + '/template.json').then(r => r.json()).then(t => { tplOf[c.id] = t; draw(); }).catch(() => 0);
@@ -35,9 +51,21 @@ const FMT = {hudX: v => (v > 0 ? '右 ' : v < 0 ? '左 ' : '') + Math.abs(v), hu
 /* 旧版画法用的是另一套主题 */
 const scr = o => { const p = out(o).pick, q = (S.screens || []).filter(x => x.id === p)[0]; return q ? '屏 ' + q.id + '，' + q.w + '×' + q.h : '没有找到'; };
 const OLD = () => S.draw === 'old' ? '<div class=box><div class=line><div class=x>现在是旧版画法<small>旧版的主题在“采集和调试”里换，下面这些用不上</small></div><button data-do=tools>打开</button></div></div>' : '';
+function hudZoneBox(s) {
+  const zs = parseZones(s.hudZones); if (zSel >= zs.length) zSel = Math.max(0, zs.length - 1); const cur = zs[zSel];
+  if (!s.hudCustom) return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>自定义手绘区域（车机与手机同步）</b><small>自己在 480×240 画布上画框、拖位置，指定每块区域显示什么</small></div>' + sw('hudCustom', false) + '</div></div>';
+  return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>自定义手绘区域（车机与手机实时同步）</b><small>' + (zAdd ? '请在下方画布按住拖动，画出一个新区域…' : '空白处拖动新建区域；点选区域后可拖动移位或拉四角调大小（最多 8 个）') + '</small></div>' + sw('hudCustom', true) + '</div>'
+    + '<canvas id=hudPad class=hpad width=960 height=480></canvas>'
+    + '<div class=zbar><button data-zdo=add' + (zAdd ? ' class=on' : '') + (zs.length >= 8 ? ' disabled' : '') + '>' + (zAdd ? '正在画新区域…' : '+ 画新区域') + '</button>'
+    + (cur ? '<button class=bad data-zdo=del>删除区域 ' + (zSel + 1) + '</button>' : '')
+    + '<button data-zdo=reset>恢复避让预设</button><button data-zdo=clear>清空重画</button></div>'
+    + (zs.length ? '<div class=zbar style="margin-top:10px">' + zs.map((z, i) => '<button data-zsel=' + i + (i === zSel ? ' class=on' : '') + '>' + (i + 1) + ' · ' + esc(zName(z.what)) + '</button>').join('') + '</div>' : '<p style="margin-top:12px">当前没有区域，直接在上方画布按住拖出一个框即可。</p>')
+    + (cur ? '<h3 style="margin-top:16px">区域 ' + (zSel + 1) + ' 显示什么　<small style="color:var(--dm);font-weight:400">(' + cur.x + ',' + cur.y + '　' + cur.w + '×' + cur.h + ')</small></h3><div class=zgrid>' + HUD_ITEMS.map(q => '<button data-zwhat=' + q[0] + (cur.what === q[0] ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>' : '')
+    + '</div>';
+}
 const PAGE = {
   cluster: s => shot('cluster') + OLD() + '<div class=grid>' + THEMES.map(q => card('theme', q, s.theme === q[0], '')).join('') + '</div>' + '<div class=box style="margin-top:18px"><h3>动力表显示什么</h3>' + seg('meter', s.meter, [['output', '动力输出 %'], ['power', '电功率 kW'], ['rpm', '推算转速']]) + '<p style="margin-top:14px">' + (s.meter === 'rpm' ? '按 265/65 R18 轮胎和 9AT 齿比推算，仅 D/M 挡直驱行驶时显示数值（熄火显 0，怠速或 4L 显 --）' : s.meter === 'power' ? '只算电池这一侧，发动机驱动时几乎不动' : '和原厂动力表一样，发动机和电机都算。负数是能量回收') + '</p></div>' + (s.theme === 'photo' ? '<div class=box style="margin-top:18px"><div class=line><div class=x>背景图片<small>' + (s.photo ? '已经选了一张' : '还没有选，先用默认的') + '</small></div><button data-do=photo>选图片</button></div></div>' : ''),
-  hud: s => shot('hud') + OLD() + '<div class="grid h">' + HUDS.map(q => card('hud', q, s.hud === q[0], 'hud-')).join('') + '</div><div class=box style="margin-top:18px"><h3>位置和亮度</h3>' + rng('hudX', '左右', -60, 60, 1, s.hudX, FMT.hudX) + rng('hudY', '上下', -40, 40, 1, s.hudY, FMT.hudY) + rng('hudZoom', '大小', .8, 1.2, .01, s.hudZoom, FMT.hudZoom) + rng('hudDim', '亮度', .3, 1, .05, s.hudDim, FMT.hudDim) + '</div><div class=box><div class=line><div class=x>整屏都给我们用（坦克 400 请保持关闭）<small>坦克 400 原厂 HUD 关掉总开关会直接灭屏且无法关单组件，关闭此项才会避开原厂字</small></div>' + sw('hudFree', s.hudFree) + '</div><p>原厂 HUD 硬件图层在安卓副屏之上，软件无法覆盖。保持关闭时，画面只显示在原厂车速、限速和辅助驾驶四周的避让区。</p></div>',
+  hud: s => shot('hud') + OLD() + '<div class="grid h">' + HUDS.map(q => card('hud', q, s.hud === q[0], 'hud-')).join('') + '</div>' + hudZoneBox(s) + '<div class=box style="margin-top:18px"><h3>整体偏移和亮度</h3>' + rng('hudX', '左右', -60, 60, 1, s.hudX, FMT.hudX) + rng('hudY', '上下', -40, 40, 1, s.hudY, FMT.hudY) + rng('hudZoom', '大小', .8, 1.2, .01, s.hudZoom, FMT.hudZoom) + rng('hudDim', '亮度', .3, 1, .05, s.hudDim, FMT.hudDim) + '</div>' + (s.hudCustom ? '' : '<div class=box><div class=line><div class=x>整屏都给我们用（坦克 400 请保持关闭）<small>坦克 400 原厂 HUD 关掉总开关会直接灭屏且无法关单组件，关闭此项才会避开原厂字</small></div>' + sw('hudFree', s.hudFree) + '</div><p>原厂 HUD 硬件图层在安卓副屏之上，软件无法覆盖。保持关闭时，画面只显示在原厂车速、限速和辅助驾驶四周的避让区。</p></div>'),
   nav: s => { const N = [['off', '不显示'], ['turn', '转向提示'], ['map', '地图画面']], n = S.nav || {}; return '<div class=box><h3>地图画面（推荐，兼容原厂高德）</h3><div class=line><div class=x>' + (s.mapOk ? '正在取中控屏上的画面' : '还没有允许，点右侧按钮开启') + '<small>把中控屏上的地图搬到仪表或 HUD，原厂高德和任意导航都能用（投地图时切回导航不会收回仪表）</small></div>' + (s.mapOk ? '<button data-do=mapStop>停止</button>' : '<button class=go data-do=mapAsk>允许地图画面</button>') + '</div><div style="margin-top:16px">' + seg('mapPart', s.mapPart, [['all', '整个屏'], ['left', '左边一半'], ['mid', '中间'], ['right', '右边一半']]) + '</div></div><div class=box><h3>仪表显示方式</h3>' + seg('clusterNav', s.clusterNav, N) + '</div><div class=box><h3>HUD 显示方式</h3>' + seg('hudNav', s.hudNav, N) + (s.hudNav === 'map' && !s.hudFree ? '<p style="margin-top:14px">原厂 HUD 无法关闭单个组件，HUD 仅右侧避让区可用于小窗地图；大尺寸地图建议投在仪表中间窗口。</p>' : '') + '</div>' + (s.clusterNav === 'off' && s.hudNav === 'off' ? '' : '<div class=box>' + LEAVE(S.fgOnly ? '现在一打开导航应用，仪表和 HUD 就变回原厂。要一直看转向提示，把它关掉。投地图画面时不会收回' : '') + '</div>') + '<div class=box><h3>转向提示（需高德公版广播）</h3><div class=line><div class=x>' + (D.nav.on ? '正在收到：' + esc(D.nav.road || '') : '现在没有收到') + '<small>' + esc(n.turn || '原厂「高德地图长城版」不发标准转向广播；用原厂导航请选上方「地图画面」，或另装高德车机公版') + '</small></div>' + (n.widget != null ? '<button data-do=widget>' + (n.widget ? '换一个来源' : '从原厂地图取') + '</button>' : '') + '</div></div>'; },
   car: s => '<div class=box><h3>车型</h3>' + CARS.map(c => c.id).concat(MINE.map(c => 'my.' + c.id)).map(id => { const t = tplOf[id] || {}; return '<div class=line><div class=x>' + esc(carName(id)) + '<small>' + esc(t.credit || (id.slice(0, 3) === 'my.' ? '自己导入的' : '')) + '</small></div>' + (id.slice(0, 3) === 'my.' ? '<button class=bad data-do=dropCar data-o="' + id.slice(3) + '">删除</button>' : '') + (s.car === id ? '<button class=go>正在用</button>' : '<button data-do=useCar data-o="' + id + '">使用</button>') + '</div>'; }).join('') + '</div><div class=box><h3>车身颜色</h3><div class=cols>' + PAINT.map(q => '<i data-paint="' + q[0] + '" title="' + q[2] + '"' + (s.paint === q[0] ? ' class=on' : '') + ' style="background:' + (q[0] ? q[1] : 'linear-gradient(135deg,#f1f2f3 50%,#33383d 50%)') + '"></i>').join('') + '</div></div><div class=box><h3>用别的车型</h3><div class=line><div class=x>导入车型文件<small>在电脑仿真器的“车型模板”里做好，把 .car 文件放进车机的 Download 文件夹</small></div><button data-do=carFiles>查找</button></div></div>',
   sys: s => '<div class=box><h3>数据</h3>' + (S.sources || []).map(q => '<div class=line><div class=x>' + esc(q.name) + '<small>' + esc(q.state) + '</small></div>' + (q.action ? '<button data-do=source data-o="' + esc(q.name) + '">' + esc(q.action) + '</button>' : '') + '</div>').join('') + (S.qnx ? '' : '<div class=line><div class=x>实车数据<small>没有连接，画面上只有手机和车机自己的数据</small></div><button class=go data-do=qnx>连接</button></div>') + '</div><div class=box><div class=line><div class=x>开机后自动投屏<small>只投确认过画面正常的屏</small></div>' + sw('auto', S.auto) + '</div>' + LEAVE() + '</div>' + '<div class=box><h3>投到哪块屏</h3>' + ['cluster', 'hud'].map(o => '<div class=line><div class=x>' + (out(o).name || '') + '<small>' + scr(o) + '</small></div><button data-do=pick data-o=' + o + '>换一块</button></div>').join('') + '</div>' + (S.draw != null ? '<div class=box><h3>画法</h3>' + seg('draw', S.draw, [['', '自动'], ['soft', '兼容'], ['old', '旧版']]) + '<p style="margin-top:14px">画面不正常时才换，下次投屏生效。兼容画法慢一些，旧版没有三维车。</p></div>' : '') + '<div class=box><h3>演示数据</h3>' + seg('demo', s.demo, [['', '关'], ['drive', '行驶'], ['trail', '越野'], ['park', '停车']]) + '</div><div class=box><div class=line><div class=x>恢复原厂画面<small>收回仪表和 HUD，并清掉残影</small></div><button class=bad data-do=restoreAll>恢复</button></div><div class=line><div class=x>采集和调试<small>采集实车数据、看日志、连手机</small></div><button data-do=tools>打开</button></div></div><div class=box>' + VER() + '<p>' + esc((tplOf[s.car] || {}).credit || '') + '</p><p>' + esc((tplOf[s.car] || {}).link || '') + '</p></div>'
@@ -59,7 +87,114 @@ let upKeys = '', upText = ''; function news() {
 }
 let shown = ''; function draw() {
   document.querySelectorAll('#tabs button').forEach(b => b.className = b.dataset.t === tab ? 'on' : ''); if (!S) return; const th = THEMES.filter(q => q[0] === S.set.theme)[0]; document.documentElement.style.setProperty('--ac', th ? th[3] : '#ff9a2e');
-  const h = PAGE[tab](S.set); if (h !== shown && !busy) { const y = $('#body').scrollTop; $('#body').innerHTML = shown = h; $('#body').scrollTop = y; }
+  const h = PAGE[tab](S.set); if (h !== shown && !busy) { const y = $('#body').scrollTop; $('#body').innerHTML = shown = h; $('#body').scrollTop = y; bindHudPad(); } else if (tab === 'hud' && !zDrag) paintHudPad();
+}
+function paintHudPad(list, draft) {
+  const pad = $('#hudPad'); if (!pad || !S) return; const g = pad.getContext('2d'), zs = list || parseZones(S.set.hudZones);
+  g.save(); g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, 480, 240);
+  g.fillStyle = '#090d12'; g.fillRect(0, 0, 480, 240);
+  /* 网格与挡风玻璃可见范围（25–441 × 2–228） */
+  g.strokeStyle = 'rgba(255,255,255,.04)'; g.lineWidth = 1;
+  for (let x = 40; x < 480; x += 40) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 240); g.stroke(); }
+  for (let y = 40; y < 240; y += 40) { g.beginPath(); g.moveTo(0, y); g.lineTo(480, y); g.stroke(); }
+  g.setLineDash([4, 4]); g.strokeStyle = 'rgba(255,255,255,.22)'; g.strokeRect(25, 2, 416, 226);
+  /* 原厂 HUD 固定文字占位参考（不可覆盖） */
+  const oem = [[120, 89, 100, 48, '原厂车速'], [152, 143, 39, 42, '限速'], [225, 33, 132, 101, '原厂车道/前车']];
+  g.font = '600 11px "Noto Sans SC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i = 0; i < oem.length; i++) {
+    const o = oem[i]; g.fillStyle = 'rgba(255,90,72,.09)'; g.fillRect(o[0], o[1], o[2], o[3]);
+    g.strokeStyle = 'rgba(255,106,88,.42)'; g.strokeRect(o[0], o[1], o[2], o[3]);
+    g.fillStyle = 'rgba(255,160,148,.62)'; g.fillText(o[4], o[0] + o[2] / 2, o[1] + o[3] / 2);
+  }
+  g.setLineDash([]);
+  const ac = getComputedStyle(document.documentElement).getPropertyValue('--ac').trim() || '#ff9a2e';
+  for (let i = 0; i < zs.length; i++) {
+    const z = zs[i], on = i === zSel;
+    g.fillStyle = on ? 'rgba(255,154,46,.24)' : 'rgba(91,192,255,.15)';
+    g.fillRect(z.x, z.y, z.w, z.h);
+    g.strokeStyle = on ? ac : '#5bc0ff'; g.lineWidth = on ? 2.2 : 1.4;
+    g.strokeRect(z.x, z.y, z.w, z.h);
+    g.fillStyle = on ? '#ffffff' : '#d6eeff'; g.font = '700 12px "Noto Sans SC",sans-serif';
+    const lbl = (i + 1) + '·' + zName(z.what);
+    g.save(); g.beginPath(); g.rect(z.x + 2, z.y + 2, Math.max(0, z.w - 4), Math.max(0, z.h - 4)); g.clip();
+    g.fillText(lbl, z.x + z.w / 2, z.y + z.h / 2 - (on && z.h >= 34 ? 6 : 0));
+    if (on && z.h >= 34) { g.font = '500 10px "Barlow Condensed",sans-serif'; g.fillStyle = 'rgba(255,255,255,.78)'; g.fillText(z.w + '×' + z.h, z.x + z.w / 2, z.y + z.h / 2 + 8); }
+    g.restore();
+    if (on) {
+      g.fillStyle = ac;
+      [[z.x, z.y], [z.x + z.w, z.y], [z.x, z.y + z.h], [z.x + z.w, z.y + z.h]].forEach(p => g.fillRect(p[0] - 4.5, p[1] - 4.5, 9, 9));
+    }
+  }
+  if (draft && draft.w >= 8 && draft.h >= 8) {
+    g.setLineDash([5, 3]); g.fillStyle = 'rgba(95,208,142,.22)'; g.fillRect(draft.x, draft.y, draft.w, draft.h);
+    g.strokeStyle = '#5fd08e'; g.lineWidth = 2; g.strokeRect(draft.x, draft.y, draft.w, draft.h); g.setLineDash([]);
+    g.fillStyle = '#eafff2'; g.font = '700 11px "Barlow Condensed",sans-serif';
+    g.fillText(draft.w + '×' + draft.h, draft.x + draft.w / 2, draft.y + draft.h / 2);
+  }
+  g.restore();
+}
+function bindHudPad() {
+  const pad = $('#hudPad'); if (!pad) return; paintHudPad();
+  const pt = e => { const r = pad.getBoundingClientRect(); return [Math.max(0, Math.min(480, (e.clientX - r.left) * 480 / (r.width || 480))), Math.max(0, Math.min(240, (e.clientY - r.top) * 240 / (r.height || 240)))]; };
+  const snap = v => Math.round(v / 2) * 2;
+  const pushLive = s => { S.set = Object.assign({}, S.set, {hudCustom: true, hudZones: s}); if (!zTimer) zTimer = setTimeout(() => { zTimer = 0; call({act: 'web', set: {hudCustom: true, hudZones: S.set.hudZones}}).catch(() => 0); }, 60); };
+  pad.onpointerdown = e => {
+    if (!S) return; pad.setPointerCapture(e.pointerId); busy = 1;
+    const p = pt(e), lx = p[0], ly = p[1], zs = parseZones(S.set.hudZones);
+    if (!zAdd && zs[zSel]) {
+      const z = zs[zSel], cs = [['nw', z.x, z.y], ['ne', z.x + z.w, z.y], ['sw', z.x, z.y + z.h], ['se', z.x + z.w, z.y + z.h]];
+      for (let i = 0; i < cs.length; i++) if (Math.abs(lx - cs[i][1]) <= 15 && Math.abs(ly - cs[i][2]) <= 15) {
+        zDrag = {id: e.pointerId, kind: cs[i][0], zs: zs, idx: zSel, ox: lx, oy: ly, bx: z.x, by: z.y, bw: z.w, bh: z.h}; return;
+      }
+    }
+    if (!zAdd) {
+      for (let i = zs.length - 1; i >= 0; i--) {
+        const z = zs[i];
+        if (lx >= z.x && lx <= z.x + z.w && ly >= z.y && ly <= z.y + z.h) {
+          zSel = i; zDrag = {id: e.pointerId, kind: 'move', zs: zs, idx: i, ox: lx, oy: ly, bx: z.x, by: z.y, bw: z.w, bh: z.h};
+          paintHudPad(zs); return;
+        }
+      }
+    }
+    if (zs.length >= 8) { busy = 0; zAdd = 0; say('最多可画 8 个区域'); draw(); return; }
+    zDrag = {id: e.pointerId, kind: 'new', zs: zs, ox: snap(lx), oy: snap(ly), draft: {x: snap(lx), y: snap(ly), w: 0, h: 0}};
+  };
+  pad.onpointermove = e => {
+    if (!zDrag || zDrag.id !== e.pointerId) return;
+    const p = pt(e), lx = snap(p[0]), ly = snap(p[1]), d = zDrag;
+    if (d.kind === 'new') {
+      const x0 = Math.min(d.ox, lx), y0 = Math.min(d.oy, ly), x1 = Math.max(d.ox, lx), y1 = Math.max(d.oy, ly);
+      d.draft = {x: x0, y: y0, w: x1 - x0, h: y1 - y0}; paintHudPad(d.zs, d.draft); return;
+    }
+    const z = d.zs[d.idx], dx = snap(p[0] - d.ox), dy = snap(p[1] - d.oy);
+    if (d.kind === 'move') {
+      z.x = Math.max(0, Math.min(480 - z.w, d.bx + dx)); z.y = Math.max(0, Math.min(240 - z.h, d.by + dy));
+    } else {
+      let x0 = d.bx, y0 = d.by, x1 = d.bx + d.bw, y1 = d.by + d.bh;
+      if (d.kind.indexOf('w') >= 0) x0 = Math.max(0, Math.min(x1 - 28, d.bx + dx));
+      if (d.kind.indexOf('e') >= 0) x1 = Math.min(480, Math.max(x0 + 28, d.bx + d.bw + dx));
+      if (d.kind.indexOf('n') >= 0) y0 = Math.max(0, Math.min(y1 - 18, d.by + dy));
+      if (d.kind.indexOf('s') >= 0) y1 = Math.min(240, Math.max(y0 + 18, d.by + d.bh + dy));
+      z.x = x0; z.y = y0; z.w = x1 - x0; z.h = y1 - y0;
+    }
+    paintHudPad(d.zs); pushLive(fmtZones(d.zs));
+  };
+  const finish = e => {
+    if (!zDrag || zDrag.id !== e.pointerId) return;
+    const d = zDrag; zDrag = null; busy = 0; clearTimeout(zTimer); zTimer = 0;
+    if (d.kind === 'new') {
+      zAdd = 0;
+      if (d.draft.w >= 28 && d.draft.h >= 18 && d.zs.length < 8) {
+        const used = {}; d.zs.forEach(q => { used[q.what] = 1; });
+        let pickWhat = 'gear'; for (let i = 0; i < HUD_ITEMS.length; i++) if (!used[HUD_ITEMS[i][0]]) { pickWhat = HUD_ITEMS[i][0]; break; }
+        d.zs.push({what: pickWhat, x: d.draft.x, y: d.draft.y, w: d.draft.w, h: d.draft.h});
+        zSel = d.zs.length - 1; shown = ''; web({hudCustom: true, hudZones: fmtZones(d.zs)}); return;
+      }
+      shown = ''; draw(); return;
+    }
+    shown = ''; web({hudCustom: true, hudZones: fmtZones(d.zs)});
+  };
+  pad.onpointerup = finish; pad.onpointercancel = finish;
 }
 let busy = 0; const cars = () => call({act: 'cars'}).then(r => { MINE = r.cars || []; for (const c of MINE) tplOf['my.' + c.id] = c; draw(); }, () => 0);
 const DO = {
@@ -73,9 +208,19 @@ const DO = {
 /* 图片缩到 1920×720 再存，省内存 */
 function photo(f) { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { const c = document.createElement('canvas'), k = Math.max(1920 / i.width, 720 / i.height); c.width = 1920; c.height = 720; c.getContext('2d').drawImage(i, (1920 - i.width * k) / 2, (720 - i.height * k) / 2, i.width * k, i.height * k); URL.revokeObjectURL(u); const b = c.toDataURL('image/jpeg', .9); call({act: 'save', kind: 'photo', at: 0, last: true, data: b.slice(b.indexOf(',') + 1)}).then(() => web({photo: '' + Date.now()}), e => say(e.error)); }; i.onerror = () => say('这张图片打不开'); i.src = u; }
 $('#body').addEventListener('click', e => {
-  const x = e.target.closest('[data-do],[data-seg],[data-card],[data-sw],[data-paint]'); if (!x || x.disabled) return; const d = x.dataset;
+  const x = e.target.closest('[data-do],[data-seg],[data-card],[data-sw],[data-paint],[data-zdo],[data-zsel],[data-zwhat]'); if (!x || x.disabled) return; const d = x.dataset;
+  if (d.zsel != null) { zSel = +d.zsel; zAdd = 0; shown = ''; draw(); return; }
+  if (d.zwhat) { const zs = parseZones(S.set.hudZones); if (zs[zSel]) { zs[zSel].what = d.zwhat; zAdd = 0; shown = ''; web({hudCustom: true, hudZones: fmtZones(zs)}); if (d.zwhat === 'map' && !S.set.mapOk) DO.mapAsk(); } return; }
+  if (d.zdo) {
+    const zs = parseZones(S.set.hudZones);
+    if (d.zdo === 'add') { zAdd = zAdd ? 0 : 1; shown = ''; draw(); }
+    else if (d.zdo === 'del' && zs[zSel]) { zs.splice(zSel, 1); zSel = Math.max(0, Math.min(zSel, zs.length - 1)); zAdd = 0; shown = ''; web({hudCustom: true, hudZones: fmtZones(zs)}); }
+    else if (d.zdo === 'reset') { zSel = 0; zAdd = 0; shown = ''; web({hudCustom: true, hudZones: DEF_ZONES}); }
+    else if (d.zdo === 'clear') { zSel = 0; zAdd = 1; shown = ''; web({hudCustom: true, hudZones: ''}); }
+    return;
+  }
   if (d.do) return DO[d.do](d.o); if (d.paint != null) return web({paint: d.paint}); if (d.card) return web({[d.card]: d.v}); if (d.seg === 'demo') return run({act: 'demo', on: !!d.v, scene: d.v || 'drive'}); if (d.seg === 'draw') return run({act: 'draw', v: d.v});
-  if (d.seg) { web({[d.seg]: d.v}); if (d.v === 'map' && !S.set.mapOk) DO.mapAsk(); return; } if (d.sw === 'auto') return run({act: 'auto', on: !S.auto}, !S.auto && S.fgOnly ? '已打开。离开本应用时，画面也留着' : ''); if (d.sw === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (d.sw) return web({[d.sw]: !S.set[d.sw]});
+  if (d.seg) { web({[d.seg]: d.v}); if (d.v === 'map' && !S.set.mapOk) DO.mapAsk(); return; } if (d.sw === 'auto') return run({act: 'auto', on: !S.auto}, !S.auto && S.fgOnly ? '已打开。离开本应用时，画面也留着' : ''); if (d.sw === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (d.sw) { zAdd = 0; shown = ''; return web({[d.sw]: !S.set[d.sw]}); }
 });
 let rt = 0; $('#body').addEventListener('input', e => { const k = e.target.dataset.r; if (!k) return; busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = FMT[k](v); clearTimeout(rt); rt = setTimeout(() => call({act: 'web', set: {[k]: v}}).catch(() => 0), 40); }); $('#body').addEventListener('change', e => { const k = e.target.dataset.r; if (!k) return; busy = 0; web({[k]: +e.target.value}); });
 let pt = 0, heard = null; function poll() { clearTimeout(pt); return call({act: 'state'}).then(r => { const first = !S; S = r; const q = r.say; if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); news(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#top').dataset.e = e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.outs.some(o => o.state === 'trial') || S.up && S.up.step) ? 300 : 1000); }); }
@@ -125,7 +270,9 @@ let last = 0, it = 0, topH = '', spdH = '', infoH = ''; const n0 = (v, d) => v =
   if (iH !== infoH) { infoH = iH; $('#info').innerHTML = iH; }
 }
 function loop(now) {
-  requestAnimationFrame(loop); if (window.held || document.hidden) return; const idle = !(D.real > 0) && now - hand > 1500 && !D.anyOpen && mode !== 'auto'; if (idle && q < 1) q = 1; if (idle && now - last < 90) return; const dt = Math.min(.1, (now - last) / 1000 || .016); last = now; Live.frame(); if (S && Live.set) S.set = Object.assign({}, S.set, busy ? {} : Live.set); if (S) load(S.set.car || 'tank400'); three(dt, now); if (now - it > 200) { it = now; text(); if (tab === 'nav') draw(); }
+  requestAnimationFrame(loop); if (window.held || document.hidden) return; const idle = !(D.real > 0) && now - hand > 1500 && !D.anyOpen && mode !== 'auto'; if (idle && q < 1) q = 1; if (idle && now - last < 90) return; const dt = Math.min(.1, (now - last) / 1000 || .016); last = now; Live.frame();
+  if (S && Live.set && !busy) { const was = S.set.hudZones + '|' + S.set.hudCustom; S.set = Object.assign({}, S.set, Live.set); if (tab === 'hud' && was !== S.set.hudZones + '|' + S.set.hudCustom) draw(); }
+  if (S) load(S.set.car || 'tank400'); three(dt, now); if (now - it > 200) { it = now; text(); if (tab === 'nav') draw(); }
   fr++; if (now - ft > 1000) { const f = fr * 1000 / (now - ft); fr = 0; ft = now; if (seen++ > 3 && !idle) { if (f < 30 && q > .8) q = Math.max(.8, +(q - .05).toFixed(2)); else if (f > 44 && q < 1) q = Math.min(1, +(q + .05).toFixed(2)); } if (window.Bridge && Bridge.stat) Bridge.stat(JSON.stringify({fps: Math.round(f), q, view: mode, theme: 'center'})); }
 }
 mark(); Live.connect(); poll(); requestAnimationFrame(loop); Soft.probe(() => { try { face = Soft.view(cv, true); face.style.width = face.style.height = ''; car = Car3D(cv); if (!car) throw new Error('这台机器的网页内核不支持三维'); fetch('/web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; hold.innerHTML = '<p style="position:absolute;left:0;right:0;top:44%;text-align:center;color:var(--dm)">三维车显示不了：' + esc(e.message) + '</p>'; } });

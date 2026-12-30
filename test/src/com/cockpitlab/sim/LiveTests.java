@@ -364,6 +364,18 @@ final class LiveTests {
                 eq("power", c.web().get("meter"));
                 ask(api, "web", "set", Json.map("meter", "rpm"));
                 eq("rpm", c.web().get("meter"));
+                // HUD 手绘区域：默认避让预设、越界自动裁回 480×240、非法类型拒收、允许清空重画
+                eq(false, c.web().get("hudCustom"));
+                eq(com.cockpitlab.core.theme.HudZones.DEFAULT, c.web().get("hudZones"));
+                ask(api, "web", "set", Json.map("hudCustom", true, "hudZones", "speed:-10,210,500,80;power:30,10,180,32"));
+                eq(true, c.web().get("hudCustom"));
+                eq("speed:0,160,480,80;power:30,10,180,32", c.web().get("hudZones"));
+                ask(api, "web", "set", Json.map("hudZones", "unknown:10,10,50,50"));
+                eq("speed:0,160,480,80;power:30,10,180,32", c.web().get("hudZones"));
+                ask(api, "web", "set", Json.map("hudZones", "../../x:10,10,50,50"));
+                eq("speed:0,160,480,80;power:30,10,180,32", c.web().get("hudZones"));
+                ask(api, "web", "set", Json.map("hudZones", ""));
+                eq("", c.web().get("hudZones"));
                 ask(api, "demo", "on", true, "scene", "trail");
                 eq("trail", c.web().get("demo"));
                 ask(api, "demo", "on", false);

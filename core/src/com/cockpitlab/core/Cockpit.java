@@ -18,6 +18,7 @@ import com.cockpitlab.core.sig.QnxFeed;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.SignalStore;
 import com.cockpitlab.core.sig.Tilt;
+import com.cockpitlab.core.theme.HudZones;
 import com.cockpitlab.core.theme.Looks;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.core.theme.ThemeStore;
@@ -487,7 +488,8 @@ public final class Cockpit {
     private boolean mapShown() {
         if (!mapOk) return false;
         Map<String, Object> m = web();
-        return "map".equals(m.get("clusterNav")) || "map".equals(m.get("hudNav"));
+        boolean hudMap = Boolean.TRUE.equals(m.get("hudCustom")) ? HudZones.has(String.valueOf(m.get("hudZones")), "map") : "map".equals(m.get("hudNav"));
+        return "map".equals(m.get("clusterNav")) || hudMap;
     }
 
     private void linkSource() {
@@ -669,7 +671,8 @@ public final class Cockpit {
     // ------------------------------------------------------------ 网页画面的设置
 
     private static final Map<String, Object> WEB = Json.map("theme", "offroad", "hud", "clean", "clusterNav", "turn", "hudNav", "turn", "car", "tank400",
-            "mapPart", "mid", "meter", "output", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false, "sharp", true);
+            "mapPart", "mid", "meter", "output", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false,
+            "hudCustom", false, "hudZones", HudZones.DEFAULT, "sharp", true);
 
     /** 现在的设置，没设过的用默认值。demo 是演示场景的名字，空串表示用实车数据 */
     public Map<String, Object> web() {
@@ -708,6 +711,13 @@ public final class Cockpit {
             Object def = WEB.get(e.getKey()), v = e.getValue();
             if (def == null) continue;
             if (v == null) { now.remove(e.getKey()); continue; }
+            if ("hudZones".equals(e.getKey())) {
+                if (v instanceof String) {
+                    String z = HudZones.clean((String) v);
+                    if (z != null) now.put("hudZones", z);
+                }
+                continue;
+            }
             boolean ok = def instanceof Boolean ? v instanceof Boolean : def instanceof Number ? v instanceof Number
                     : v instanceof String && ((String) v).length() <= 40 && ((String) v).matches("[\\w#.-]*");
             if (ok) now.put(e.getKey(), v);

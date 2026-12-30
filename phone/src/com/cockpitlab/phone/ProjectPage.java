@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
+import com.cockpitlab.core.theme.HudZones;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.droid.Pack;
 
@@ -35,6 +36,7 @@ final class ProjectPage extends Page {
     private TextView warn, mapNote;
     /** 新画法的几排，和旧版画法的主题。车机用哪种就显示哪种 */
     private LinearLayout looks, old, themes;
+    private HudZonesEditor hudEditor;
     private String themeKey = "";
     private Thread shots;
 
@@ -265,6 +267,8 @@ final class ProjectPage extends Page {
         rows.clear();
         new Row("theme", "仪表主题", false);
         new Row("hud", "HUD 样式", false);
+        hudEditor = new HudZonesEditor(a, link);
+        looks.addView(hudEditor.root, Kit.wide(0));
         looks.addView(Kit.title(a, "导航"), Kit.wide(28));
         new Row("clusterNav", "仪表", true);
         new Row("hudNav", "HUD", true);
@@ -302,7 +306,9 @@ final class ProjectPage extends Page {
         Kit.show(looks, !l.isEmpty());
         Kit.show(old, l.isEmpty());
         for (Row r : rows) r.update(Json.str(web, r.key, ""), Json.arr(l.get(r.key)));
-        Kit.show(mapNote, !Json.bool(web, "mapOk", false) && (Json.str(web, "clusterNav", "").equals("map") || Json.str(web, "hudNav", "").equals("map")));
+        if (hudEditor != null) hudEditor.update(web);
+        boolean hudMap = Json.bool(web, "hudCustom", false) ? HudZones.has(Json.str(web, "hudZones", ""), "map") : Json.str(web, "hudNav", "").equals("map");
+        Kit.show(mapNote, !Json.bool(web, "mapOk", false) && (Json.str(web, "clusterNav", "").equals("map") || hudMap));
         String now = Json.str(st, "theme", "");
         StringBuilder k = new StringBuilder(now);
         for (Object o : link.list("themes")) k.append('|').append(Json.str(Json.obj(o), "id", "")).append(Json.str(Json.obj(o), "name", ""));

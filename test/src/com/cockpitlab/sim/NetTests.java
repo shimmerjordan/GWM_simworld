@@ -410,6 +410,24 @@ final class NetTests {
                 r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("theme", "cat", "hudNav", "map")));
                 Map<String, Object> web = Json.obj(r.cli.get("/api/state").get("web"));
                 eq("cat map turn", Json.str(web, "theme", "") + " " + Json.str(web, "hudNav", "") + " " + Json.str(web, "clusterNav", ""));
+                // HUD 自定义区域显示项名单与中控页一致，且手机与车机双向实时同步
+                int hi = js.indexOf("const HUD_ITEMS = [");
+                java.util.regex.Matcher hm = java.util.regex.Pattern.compile("\\['(\\w+)', '([^']+)'\\]").matcher(js.substring(hi, js.indexOf("];", hi) + 2));
+                int hn = 0;
+                for (Object o : Json.arr(looks.get("hudItems"))) {
+                    yes(hm.find(), "中控页里少了 HUD 区域项 " + o);
+                    eq(hm.group(1) + " " + hm.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
+                    hn++;
+                }
+                yes(hn == 12 && !hm.find(), "hudItems 名单不一致");
+                com.cockpitlab.core.net.PageApi carPage = new com.cockpitlab.core.net.PageApi(r.c);
+                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("hudCustom", true, "hudZones", "gear:360,40,80,50;power:130,8,200,28")));
+                Map<String, Object> carSet = Json.obj(Json.parseObj(carPage.call("{\"act\":\"state\"}")).get("set"));
+                eq(true, carSet.get("hudCustom"));
+                eq("gear:360,40,80,50;power:130,8,200,28", carSet.get("hudZones"));
+                carPage.call("{\"act\":\"web\",\"set\":{\"hudZones\":\"speed:32,40,84,72;offroad:356,40,84,96\"}}");
+                Map<String, Object> phoneWeb = Json.obj(r.cli.get("/api/state").get("web"));
+                eq("speed:32,40,84,72;offroad:356,40,84,96", phoneWeb.get("hudZones"));
                 yes(java.util.Arrays.equals(Files.readAllBytes(new File("web/art/thumb/cat.webp").toPath()), r.cli.bytes("/api/shot?screen=cluster&type=jpg")), "没在投时不是样图");
                 r.c.prefs.set("draw", "old");
                 eq(null, r.cli.get("/api/state").get("looks"));

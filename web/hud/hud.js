@@ -5,6 +5,22 @@
   const OFF = 'rgba(255,255,255,.16)';
   /* 原厂的字占着的地方（480×240，可见区 x 25–441、y 2–228）：车速 120–220 × 89–137，限速牌 152–191 × 143–185，车道和前车 225–357 × 33–134 */
   const L = {x: 72, w: 80}, R = {x: 401, w: 72};
+  const DEF_ZONES = 'heat:28,8,64,22;power:136,8,208,20;nav:28,36,86,156;gear:363,36,76,46;energy:363,86,76,106;status:48,200,386,26';
+  let zRaw = null, zList = [];
+  function zonesOf(S) {
+    const raw = S.set.hudZones == null ? DEF_ZONES : '' + S.set.hudZones;
+    if (raw === zRaw) return zList;
+    zRaw = raw; zList = [];
+    if (!raw) return zList;
+    raw.split(';').forEach(p => {
+      const i = p.indexOf(':'); if (i <= 0) return;
+      const a = p.slice(i + 1).split(','); if (a.length !== 4) return;
+      const x = +a[0], y = +a[1], w = +a[2], h = +a[3];
+      if (w >= 16 && h >= 12) zList.push({what: p.slice(0, i), x: x, y: y, w: w, h: h});
+    });
+    return zList;
+  }
+  function zoneOf(S, what) { const l = zonesOf(S); for (let i = 0; i < l.length; i++) if (l[i].what === what) return l[i]; return null; }
   /* 坦克 400 原厂 HUD 无独立关闭驾驶辅助的开关，避免半屏模式误入原厂中心区 */
   const half = (D, S) => (S.set.car || 'tank400') !== 'tank400' && D.hudDrv === false;
   function make(id, s) {
@@ -12,14 +28,138 @@
     const col3 = (g, x, y, D, s2) => { /* 油、电两条 */ const e = D.soc, u = D.fuel, dy = s2 ? 6.2 : 8, bh = s2 ? 4.4 : 5.5, iy = s2 ? -56 : -58, by = s2 ? 18 : 32, py = s2 ? 32 : 52, ky = s2 ? 47 : 70; [[u, 'fuel', u <= 10 ? W : HOT, D.dte], [e, 'batt', e <= 10 ? W : G, D.ev]].forEach((q, i) => { const xx = x - 19 + i * 38; P2.icon(g, q[1], xx, y + iy, s2 ? 15 : 17, q[2]); for (let k = 0; k < bars; k++) { g.fillStyle = (k + .5) / bars <= q[0] / 100 ? q[2] : OFF; g.fillRect(xx - 7.5, y + by - k * dy, 15, bh); } P2.t(g, P2.n(q[0]), xx, y + py, s2 ? 16 : 17, C, f); P2.t(g, P2.n(q[3]), xx, y + ky, 12, D0, f); }); };
     const nav = (g, n, x, y, w, k) => { P2.arrow(g, n.icon, x, y, 54 * k, HOT, s.glow ? {glow: [HOT, 8]} : null); P2.t(g, P2.dist(n.dist), x, y + 46 * k, 24 * k, C, Object.assign({max: w}, f)); P2.t(g, n.road, x, y + 69 * k, 16 * k, C, Object.assign({max: w}, z)); };
     const wide = (g, D, n, y, x0, x1) => { const cx = (x0 + x1) / 2; if (D.warn.length) { P2.icon(g, 'warn', x0 + 14, y, 20, W); P2.t(g, D.warn.slice(0, 2).join('  '), cx + 10, y + 1, 19, W, Object.assign({max: x1 - x0 - 40}, z)); } else if (n && n.left != null) { P2.t(g, '剩 ' + P2.dist(n.left) + '   ' + P2.time(n.time), cx, y + 1, 17, D0, Object.assign({max: x1 - x0}, z)); } else P2.t(g, (D.mode || '') + '  ' + (D.four || '') + '  ' + (D.hyb || '') + '   ' + P2.n(D.range) + ' km', cx, y + 1, 17, D0, Object.assign({max: x1 - x0}, z)); };
+    function drawSlowZone(g, D, S, q, zs) {
+      const x = q.x, y = q.y, w = q.w, h = q.h, cx = x + w / 2, cy = y + h / 2, n = S.nav(), glw = s.glow ? {glow: [HOT, 8]} : null;
+      g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+      if (id === 'mecha' && w >= 48 && h >= 34 && q.what !== 'turn' && q.what !== 'map') {
+        const c = Math.min(8, w * .14, h * .22); g.strokeStyle = P2.rgba(C, .65); g.lineWidth = 1.4;
+        P2.poly(g, [[x + 1 + c, y + 1], [x + w - 1 - c, y + 1], [x + w - 1, y + 1 + c], [x + w - 1, y + h - 1 - c], [x + w - 1 - c, y + h - 1], [x + 1 + c, y + h - 1], [x + 1, y + h - 1 - c], [x + 1, y + 1 + c]]); g.stroke();
+      }
+      if (q.what === 'nav') {
+        if (n) {
+          if (w >= h * 1.65) {
+            const as = Math.min(h * .72, 36); P2.arrow(g, n.icon, x + as * .65 + 4, cy, as, HOT, glw);
+            const tx = x + as * 1.3 + 8, fs = Math.min(22, h * .46);
+            if (h >= 40 && n.road) { P2.t(g, P2.dist(n.dist), tx, cy - h * .18, fs, C, Object.assign({a: 'l', max: w - as * 1.3 - 12}, f)); P2.t(g, n.road, tx, cy + h * .22, Math.min(15, h * .34), D0, Object.assign({a: 'l', max: w - as * 1.3 - 12}, z)); }
+            else P2.t(g, P2.dist(n.dist) + (n.road ? ' ' + n.road : ''), tx, cy + 1, fs, C, Object.assign({a: 'l', max: w - as * 1.3 - 12}, z));
+          } else {
+            const k = Math.max(.55, Math.min(1.4, w / 80, h / 128));
+            nav(g, n, cx, y + h * .34, w - 8, k);
+          }
+        } else if (D.limit) P2.limit(g, D.limit, cx, cy, Math.min(20, w * .36, h * .38), {bg: '#000', fg: '#fff'});
+        else if (D.heading != null) P2.t(g, P2.dir(D.heading), cx, cy, Math.min(20, h * .45, w * .32), D0, z);
+      } else if (q.what === 'map') {
+        if (S.mapped) {
+          g.strokeStyle = P2.rgba(C, .8); g.lineWidth = 1.5; P2.rr(g, x + 1, y + 1, w - 2, h - 2, 8); g.stroke();
+          let hasNav = false; for (let i = 0; i < zs.length; i++) if (zs[i].what === 'nav') hasNav = true;
+          if (n && !hasNav && w >= 64 && h >= 44) { P2.arrow(g, n.icon, x + 18, y + 18, 22, HOT); P2.t(g, P2.dist(n.dist), x + 32, y + 19, 16, '#fff', Object.assign({a: 'l', max: w - 38, line: ['#000', 3]}, f)); }
+        } else {
+          g.strokeStyle = P2.rgba(C, .32); g.lineWidth = 1.2; P2.rr(g, x + 1, y + 1, w - 2, h - 2, 8); g.stroke();
+          P2.t(g, '未开地图', cx, cy, Math.min(15, h * .35), D0, Object.assign({max: w - 10}, z));
+        }
+      } else if (q.what === 'gear') {
+        const gt = D.gear ? D.gear + (D.gearN || '') : '--', sub = h >= 68 && (D.mode || D.four);
+        const fs = Math.max(16, Math.min(sub ? h * .52 : h * .76, w * .62));
+        P2.t(g, gt, cx, sub ? y + h * .40 : cy + 1, fs, D.gear === 'R' ? W : C, Object.assign({max: w - 6}, big));
+        if (sub) P2.t(g, (D.mode || '') + (D.four ? ' ' + D.four : ''), cx, y + h * .78, Math.min(15, h * .22), D0, Object.assign({max: w - 8}, z));
+      } else if (q.what === 'energy') {
+        const u = D.fuel, e = D.soc;
+        if (w >= h * 1.25) {
+          const rh = h / 2, bw = Math.max(24, w - 74);
+          [[u, 'fuel', u <= 10 ? W : HOT, D.dte, y + rh * .5], [e, 'batt', e <= 10 ? W : G, D.ev, y + rh * 1.5]].forEach(r => {
+            const is = Math.min(15, rh * .7); P2.icon(g, r[1], x + 11, r[4], is, r[2]);
+            P2.bar(g, x + 22, r[4] - 3.5, bw, 7, r[0] / 100, r[2], OFF, s.segs || {segs: 10, gap: 1.5});
+            P2.t(g, P2.n(r[0]) + '%', x + w - 4, r[4] + .5, Math.min(14, rh * .68), C, Object.assign({a: 'r', max: 46}, f));
+          });
+        } else {
+          const dx = Math.min(20, w * .25), top = y + 14, bot = y + h - (h >= 72 ? 28 : 16), avail = Math.max(16, bot - top), nb = Math.max(4, Math.min(bars, Math.floor(avail / 6)));
+          const step = avail / nb, bh = Math.max(2.5, step * .68), bw = Math.min(15, w * .22);
+          [[u, 'fuel', u <= 10 ? W : HOT, D.dte, cx - dx], [e, 'batt', e <= 10 ? W : G, D.ev, cx + dx]].forEach(r => {
+            P2.icon(g, r[1], r[4], y + 9, Math.min(15, w * .22), r[2]);
+            for (let k = 0; k < nb; k++) { g.fillStyle = (k + .5) / nb <= r[0] / 100 ? r[2] : OFF; g.fillRect(r[4] - bw / 2, bot - (k + 1) * step + (step - bh) / 2, bw, bh); }
+            P2.t(g, P2.n(r[0]), r[4], bot + 8, Math.min(16, w * .24), C, f);
+            if (h >= 72) P2.t(g, P2.n(r[3]), r[4], bot + 21, Math.min(12, w * .18), D0, f);
+          });
+        }
+      } else if (q.what === 'info') {
+        const items = [P2.dir(D.heading), P2.n(D.alt) + ' m', D.air, D.clock];
+        if (w >= h * 2.2) P2.t(g, items.join('  '), cx, cy + 1, Math.min(17, h * .64), C, Object.assign({max: w - 8}, z));
+        else {
+          const cnt = Math.max(1, Math.min(4, Math.floor(h / 20))), sh = h / cnt;
+          for (let i = 0; i < cnt; i++) P2.t(g, items[i], cx, y + sh * (i + .5), Math.min(17, sh * .72), i === 0 ? HOT : D0, Object.assign({max: w - 6}, i === 0 || i === 2 ? z : f));
+        }
+      } else if (q.what === 'status') {
+        const fs = Math.max(12, Math.min(19, h * .66));
+        if (D.warn.length) { P2.icon(g, 'warn', x + 12, cy, Math.min(18, fs), W); P2.t(g, D.warn.slice(0, 2).join('  '), cx + 8, cy + 1, fs, W, Object.assign({max: w - 28}, z)); }
+        else if (n && n.left != null) P2.t(g, '剩 ' + P2.dist(n.left) + '   ' + P2.time(n.time), cx, cy + 1, fs * .92, D0, Object.assign({max: w - 8}, z));
+        else P2.t(g, (D.mode || '') + '  ' + (D.four || '') + '  ' + (D.hyb || '') + '   ' + P2.n(D.range) + ' km', cx, cy + 1, fs * .92, D0, Object.assign({max: w - 8}, z));
+      } else if (q.what === 'heat') {
+        const parts = [];
+        if (D.steerHeat) parts.push('加热');
+        if (D.acOn) parts.push('AC' + (D.acFan > 0 ? ' ' + D.acFan : ''));
+        if (D.steerHeat && !D.acOn && w < 54) P2.icon(g, 'steerHeat', cx, cy, Math.min(18, h * .8, w * .8), '#ff9a2e');
+        else if (parts.length) {
+          let ox = x + 4;
+          if (D.steerHeat) { P2.icon(g, 'steerHeat', ox + 9, cy, Math.min(17, h * .75), '#ff9a2e'); ox += 20; }
+          P2.t(g, parts.join(' · '), D.steerHeat ? ox : cx, cy + 1, Math.min(15, h * .64), D.steerHeat ? '#ffd29a' : C, Object.assign({a: D.steerHeat ? 'l' : 'c', max: w - (D.steerHeat ? 24 : 6)}, z));
+        }
+      } else if (q.what === 'tyre') {
+        const fs = Math.max(11, Math.min(17, h * .38, w * .24));
+        for (let i = 0; i < 4; i++) {
+          const t = D.tyre[i], tx = x + w * (i % 2 ? .74 : .26), ty = y + h * (i < 2 ? .30 : .72);
+          P2.t(g, t.p == null ? '--' : t.p.toFixed(1), tx, ty, fs, t.bad ? W : C, f);
+        }
+      }
+      g.restore();
+    }
+    function drawFastZone(g, D, S, q) {
+      const x = q.x, y = q.y, w = q.w, h = q.h, cx = x + w / 2, cy = y + h / 2;
+      if (q.what !== 'speed' && q.what !== 'power' && q.what !== 'turn' && q.what !== 'offroad') return;
+      g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+      if (q.what === 'speed') {
+        const sub = h >= 54, fs = Math.max(18, Math.min(sub ? h * .68 : h * .84, w * .62));
+        P2.t(g, D.kmh, cx, sub ? y + h * .42 : cy + 1, fs, D.over ? W : '#ffffff', Object.assign({max: w - 6}, big, s.glow ? {glow: [C, 8]} : {}));
+        if (sub) P2.t(g, 'km/h', cx, y + h * .82, Math.min(14, h * .2), D0, f);
+      } else if (q.what === 'power') {
+        const k = D.pw.on ? D.pw.k : 0, rpm = D.pw.id === 'rpm', showTxt = h >= 26;
+        const by = showTxt ? y + h * .72 : cy, bh = Math.max(4, Math.min(9, h * (showTxt ? .26 : .42))), bx = x + 4, bw = Math.max(16, w - 8);
+        g.fillStyle = OFF; g.fillRect(bx, by - 1.5, bw, 3);
+        if (rpm) {
+          g.fillStyle = k > .8 ? W : HOT; g.fillRect(bx, by - bh / 2, Math.max(0, Math.min(1, k)) * bw, bh);
+        } else {
+          const z0 = bx + bw * .32;
+          g.fillStyle = k < 0 ? G : HOT;
+          g.fillRect(k < 0 ? z0 + k * bw * .32 : z0, by - bh / 2, Math.abs(k) * bw * (k < 0 ? .32 : .68), bh);
+          g.fillStyle = C; g.fillRect(z0 - 1, by - bh / 2 - 2, 2, bh + 4);
+        }
+        if (showTxt) P2.t(g, D.pw.name + ' ' + D.pw.text + ' ' + D.pw.u, cx, y + h * .32, Math.min(15, h * .38), C, Object.assign({max: bw}, z));
+      } else if (q.what === 'turn') {
+        const sz = Math.min(28, h * .82, w * .42);
+        if (D.blink && D.turnL) P2.sig(g, w >= sz * 2.3 ? x + w * .28 : cx, cy, sz, -1, G, s.glow ? 8 : 0);
+        if (D.blink && D.turnR) P2.sig(g, w >= sz * 2.3 ? x + w * .72 : cx, cy, sz, 1, G, s.glow ? 8 : 0);
+      } else if (q.what === 'offroad') {
+        const two = h >= 36;
+        P2.t(g, '坡 ' + (D.pitch == null ? '--' : Math.round(D.pitchF) + '°') + '  倾 ' + (D.roll == null ? '--' : Math.round(D.rollF) + '°'), cx, two ? y + h * .30 : cy, Math.min(17, (two ? h * .36 : h * .65)), C, {max: w - 6});
+        if (two) {
+          const r = Math.min(9.5, h * .2, w / 9), sp = Math.min(26, w / 3.4);
+          [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((l, i) => {
+            const lx = cx + (i - 1) * sp, ly = y + h * .74;
+            g.beginPath(); g.arc(lx, ly, r, 0, TAU); g.strokeStyle = l[1] ? HOT : D0; g.lineWidth = l[1] ? 2.2 : 1; g.stroke();
+            P2.t(g, l[0], lx, ly + .5, Math.min(12, r * 1.25), l[1] ? HOT : D0);
+          });
+        }
+      }
+      g.restore();
+    }
     Hud(id, {
       name: s.name, tip: s.tip, color: C, bg: '#000000',
-      window: (D, S) => S.free() ? {x: 252, y: 26, w: 188, h: 168} : half(D, S) ? {x: 236, y: 32, w: 204, h: 150} : {x: 364, y: 40, w: 74, h: 142},
-      car: {box: (D, S) => S.nav() && S.set.hudNav === 'turn' ? null : S.free() ? [244, 20, 200, 180] : half(D, S) ? [236, 32, 204, 150] : null, only: s.trail ? 'trail' : null,
+      window: (D, S) => { if (S.set.hudCustom) { const q = zoneOf(S, 'map'); return q ? {x: q.x, y: q.y, w: q.w, h: q.h} : null; } return S.free() ? {x: 252, y: 26, w: 188, h: 168} : half(D, S) ? {x: 236, y: 32, w: 204, h: 150} : {x: 364, y: 40, w: 74, h: 142}; },
+      car: {box: (D, S) => S.set.hudCustom ? null : S.nav() && S.set.hudNav === 'turn' ? null : S.free() ? [244, 20, 200, 180] : half(D, S) ? [236, 32, 204, 150] : null, only: s.trail ? 'trail' : null,
         look: Object.assign({style: 'holo', line: C, fill: .9, sky: '#0a2a3a', hor: C, gnd: '#04121a', keyDir: [-.4, .6, .6], g: [1, 0, 1, 0], c0: '#000000', c1: C, fade: [5, 30, .5, 1], shadow: 0, other: '#ffffff', beam: '#000000', glow: .8, box: 1}, s.look || {}),
         cam: {drive: {pitch: .17, dist: 13.5, at: [0, 1, -3], fov: .54, hor: .26}, park: {pitch: .12, hor: .3}}},
-      key: (D, S) => P2.key(D) + '|' + P2.dist(D.nav.left) + P2.time(D.nav.time) + S.free() + D.hudNavi + (S.set.car || ''),
+      key: (D, S) => P2.key(D) + '|' + P2.dist(D.nav.left) + P2.time(D.nav.time) + S.free() + D.hudNavi + (S.set.car || '') + !!S.set.hudCustom + (S.set.hudZones || '') + D.acOn + D.acFan,
       slow(g, D, S) {
+        if (S.set.hudCustom) { const zs = zonesOf(S); for (let i = 0; i < zs.length; i++) drawSlowZone(g, D, S, zs[i], zs); return; }
         const n = S.nav(), full = S.free(), m = S.mapped; if (s.frame) s.frame(g, D, S, full, {C, HOT, D0});
         if (D.steerHeat) P2.icon(g, 'steerHeat', full ? 28 : 44, 18, 17, '#ff9a2e');
         if (!full) {                                     /* 原厂的开着：只用两边和上下避让区 */
@@ -34,6 +174,7 @@
         wide(g, D, n, 212, 236, 444);
       },
       fast(g, D, S) {
+        if (S.set.hudCustom) { const zs = zonesOf(S); for (let i = 0; i < zs.length; i++) drawFastZone(g, D, S, zs[i]); return; }
         const full = S.free(); if (D.blink && D.turnL) P2.sig(g, full ? 130 : 136, full ? 40 : 54, 28, -1, G, s.glow ? 8 : 0); if (D.blink && D.turnR) P2.sig(g, full ? 170 : 204, full ? 40 : 54, 28, 1, G, s.glow ? 8 : 0);
         if (full) { if (s.speed) s.speed(g, D, S); else P2.big(g, 'h' + id, D.kmh, 126, 108, 96, D.over ? W : '#ffffff', Object.assign({max: 190}, big, s.glow ? {glow: [C, 10]} : {})); const k = D.pw.on ? D.pw.k : 0; if (!s.own) { g.fillStyle = OFF; g.fillRect(36, 166, 180, 3); g.fillStyle = k < 0 ? G : HOT; g.fillRect(k < 0 ? 96 + k * 60 : 96, 164, Math.abs(k) * (k < 0 ? 60 : 120), 7); g.fillStyle = C; g.fillRect(95, 161, 2, 13); } }
         else { /* 功率：顶上一条 */ const k = D.pw.on ? D.pw.k : 0; g.fillStyle = OFF; g.fillRect(136, 16, 208, 3); g.fillStyle = k < 0 ? G : HOT; g.fillRect(k < 0 ? 204 + k * 68 : 204, 13, Math.abs(k) * (k < 0 ? 68 : 140), 9); g.fillStyle = C; g.fillRect(203, 10, 2, 15); }

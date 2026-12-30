@@ -65,10 +65,10 @@ function Stage(host, which, opt) {
   /* 主题的窗口、车位可以跟着排法变 */
   const pick = v => typeof v === 'function' ? v(D, me) : v;
   /* 导航画面占了窗口：把窗口里的东西都藏起来，露出底下的投屏 */
-  me.map = function () { const n = me.set[which + 'Nav'] || 'turn', w = th && pick(th.window); return n === 'map' && w && me.mapOk ? w : null; };
+  me.map = function () { const w = th && pick(th.window); if (which === 'hud' && me.set.hudCustom) return w && me.mapOk ? w : null; const n = me.set[which + 'Nav'] || 'turn'; return n === 'map' && w && me.mapOk ? w : null; };
   /* 这块屏要不要画转向提示：设置里没关，而且真的有导航数据 */
   const back = {on: true, icon: 'rear', dist: 0, road: ''};
-  me.nav = () => { if (D.revs && D.rear != null) { back.dist = D.rear / 100; back.road = D.rear < 50 ? '太近了' : '后方'; return back; } return me.set[which + 'Nav'] !== 'off' && D.nav.on ? D.nav : null; };
+  me.nav = () => { if (D.revs && D.rear != null) { back.dist = D.rear / 100; back.road = D.rear < 50 ? '太近了' : '后方'; return back; } if (which === 'hud' && me.set.hudCustom) return D.nav.on ? D.nav : null; return me.set[which + 'Nav'] !== 'off' && D.nav.on ? D.nav : null; };
   /* 告诉外面洞在屏上的哪里、要中控屏的哪一块。HUD 可以整个挪动缩放，洞跟着走 */
   let holeKey = ''; function hole(m) { let s = ''; if (m) { const k = which === 'hud' ? me.set.hudZoom || 1 : 1, dx = which === 'hud' ? me.set.hudX || 0 : 0, dy = which === 'hud' ? me.set.hudY || 0 : 0; s = JSON.stringify([Math.round((m.x - W / 2) * k + W / 2 + dx), Math.round((m.y - H / 2) * k + H / 2 + dy), Math.round(m.w * k), Math.round(m.h * k), me.set.mapPart || 'mid']); } if (s === holeKey) return; holeKey = s; if (window.Bridge && Bridge.hole) Bridge.hole(s); }
   const fast = g => { g.clearRect(0, 0, W, H); if (th.fast) { g.save(); th.fast(g, D, me); g.restore(); } };
