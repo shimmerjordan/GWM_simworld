@@ -68,7 +68,9 @@
             </intent-filter>
         </activity>
 
+        <!-- 自己一个任务：授权在手时悄悄来回一趟，不把应用带到导航前面 -->
         <activity android:name=".MapConsentActivity" android:exported="false"
+            android:excludeFromRecents="true" android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- 换了新版以后重新打开应用 -->

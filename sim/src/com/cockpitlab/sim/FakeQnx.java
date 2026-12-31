@@ -224,7 +224,8 @@ public final class FakeQnx implements Closeable {
     /** 虚拟车上有东西变了。写法照实车日志；实车上还没见过的写成 SIM_ONLY */
     public void put(String k, double v) {
         Double old = car.put(k, v);
-        if (old == null ? v == 0 : old == v) return;
+        // 方向盘加热原来开着的，头一次报的就是 0
+        if (old == null ? v == 0 && !k.equals("heat") : old == v) return;
         int n = (int) v;
         switch (k) {
             case "gear" -> {

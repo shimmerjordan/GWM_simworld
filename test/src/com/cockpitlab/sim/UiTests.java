@@ -323,6 +323,50 @@ final class UiTests {
                 eq(Guard.ON, state(s, "cluster"));
                 s.quit();
             });
+            g.test("打开应用就投上，自己收回的不投，车机重启以后又投", () -> {
+                Sim s = sim();
+                tap(s, "屏 2");
+                tap(s, "试投 15 秒");
+                tap(s, "画面正常，保留");
+                s.quit();
+                s.start();
+                go(s.app(), true);
+                eq(Guard.OFF, state(s, "cluster"));
+                s.machine.advance(3000);
+                T.await("打开应用后投上", 4000, () -> state(s, "cluster").equals(Guard.ON));
+                eq(Guard.OFF, state(s, "hud"));
+                // 自己收回，重开应用、服务被拉起来都不投
+                s.app().onUi(() -> { s.app().stopByHand("cluster", "测试"); return null; });
+                s.quit();
+                s.start();
+                go(s.app(), true);
+                s.machine.advance(3000);
+                Thread.sleep(1300);
+                eq(Guard.OFF, state(s, "cluster"));
+                s.app().onUi(() -> { s.app().autoProject(); return null; });
+                eq(Guard.OFF, state(s, "cluster"));
+                // 屏还没起来就先等着
+                s.reboot("测试");
+                s.start();
+                s.machine.screens(List.of(SCREENS.get(0), SCREENS.get(2)));
+                s.app().onUi(() -> { s.app().autoProject(); return null; });
+                eq(Guard.OFF, state(s, "cluster"));
+                s.machine.screens(SCREENS);
+                s.app().onUi(() -> { s.app().screenBack(); return null; });
+                s.machine.advance(7000);
+                T.await("屏接上后投上", 4000, () -> state(s, "cluster").equals(Guard.ON));
+                // 自己又投过，就不记着了
+                s.app().onUi(() -> { s.app().stopByHand("cluster", "测试"); s.app().project("cluster", s.app().target("cluster").id, false); return null; });
+                eq(null, s.app().prefs.raw("off"));
+                s.quit();
+                s.start();
+                s.app().onUi(() -> { s.app().auto(false); return null; });
+                go(s.app(), true);
+                s.machine.advance(3000);
+                Thread.sleep(1300);
+                eq(Guard.OFF, state(s, "cluster"));
+                s.quit();
+            });
             g.test("车机睡一觉，副屏断开又接上，画面自己投回去；自己收回的、关了自动投的不投", () -> {
                 Sim s = sim();
                 Cockpit c = s.app();

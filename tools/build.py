@@ -4,6 +4,7 @@
 用法：python tools/build.py [car] [phone] [sim]     不写就全部构建，产物在 dist/ 里
       python tools/build.py test [正则]            编译并运行测试，正则用来只跑名字匹配的几组
       python tools/build.py car-test phone-test    可调试版，日志发到电脑上，只给模拟器自检用，不发布
+      python tools/build.py hvac stage             假的空调、播放器和地图，见 smoke_more.py，也不发布
       python tools/build.py ladder                 更新自检用的一组包：旧的、新的、几个坏的，也不发布
 
 JDK 和安卓 SDK 先找 toolchain/，没有就用系统里装好的（JAVA_HOME、ANDROID_HOME）。
@@ -217,6 +218,29 @@ def apk(name, module, api, min_api, title, debug=False, code=0, ver='', site=SIT
     return f'{out.relative_to(ROOT).as_posix()}  {out.stat().st_size / 1024:.0f} KB  内容 {mark}  {time.time() - t:.1f} 秒'
 
 
+def prop(name):
+    """模拟器自检用的假应用，源码在 test/props。用临时的签名，不发布"""
+    t = time.time()
+    need('build-tools/35.0.1', 'platforms/android-28')
+    w, d, jar = fresh(OUT / f'prop-{name}'), ROOT / 'test/props' / name, SDK / 'platforms/android-28/android.jar'
+    (w / 'gen').mkdir()
+    (w / 'dex').mkdir()
+    run([BT / f'aapt2{EXE}', 'compile', '--dir', d / 'res', '-o', w / 'res.zip'])
+    run([BT / f'aapt2{EXE}', 'link', '-o', w / 'base.apk', '-I', jar, '--manifest', d / 'AndroidManifest.xml', '--java', w / 'gen', w / 'res.zip'])
+    classes = javac(fresh(w / 'classes'), [str(p) for x in (d / 'src', w / 'gen') for p in x.rglob('*.java')],
+                    ['-source', '8', '-target', '8', '-bootclasspath', jar, '-classpath', BT / 'core-lambda-stubs.jar'])
+    run([java('java'), '-cp', BT / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '26', '--lib', jar, '--output', w / 'dex', *classes.rglob('*.class')])
+    with zipfile.ZipFile(w / 'base.apk', 'a', zipfile.ZIP_DEFLATED) as z:
+        z.write(w / 'dex/classes.dex', 'classes.dex')
+    run([BT / f'zipalign{EXE}', '-f', '-p', '4', w / 'base.apk', w / 'aligned.apk'])
+    run([java('keytool'), '-genkeypair', '-keystore', w / 'key', '-storetype', 'PKCS12', '-alias', 'a', '-keyalg', 'RSA', '-validity', '30', '-dname', 'CN=props', '-storepass', 'props-only', '-keypass', 'props-only'])
+    DIST.mkdir(exist_ok=True)
+    out = DIST / f'prop-{name}.apk'
+    run([java('java'), '-jar', BT / 'lib/apksigner.jar', 'sign', '--ks', w / 'key', '--ks-pass', 'pass:props-only', '--out', out, w / 'aligned.apk'])
+    Path(f'{out}.idsig').unlink(missing_ok=True)
+    return f'{out.relative_to(ROOT).as_posix()}  {out.stat().st_size / 1024:.0f} KB  {time.time() - t:.1f} 秒'
+
+
 def dexjar(name, srcs, extra=()):
     """给 app_process 直接运行的小程序，不用装 APK"""
     need('build-tools/35.0.1', 'platforms/android-28')
@@ -273,7 +297,8 @@ JOBS = {
 # 不写名字时不会构建它们
 MAILBOX = 'http://127.0.0.1:47404/\ntest'
 EXTRA = {'car-test': lambda: apk('car-test', 'car', 28, '26', 'test-car', debug=True, box=MAILBOX),
-         'phone-test': lambda: apk('phone-test', 'phone', 35, '26', 'test-phone', debug=True, box=MAILBOX)}
+         'phone-test': lambda: apk('phone-test', 'phone', 35, '26', 'test-phone', debug=True, box=MAILBOX),
+         'hvac': lambda: prop('hvac'), 'stage': lambda: prop('stage')}
 
 
 def ladder():
@@ -299,7 +324,7 @@ def main():
         sys.exit(f'不认识：{unknown}，可选 {list(known)}')
     want = sys.argv[1:] or list(JOBS)
     if want == ['ladder']:
-        want = [k for k in EXTRA if not k.endswith('-test')]
+        want = [k for k in EXTRA if k.startswith(('car-', 'phone-')) and not k.endswith('-test')]
     keystore()
     bad = 0
     with cf.ThreadPoolExecutor(3) as ex:

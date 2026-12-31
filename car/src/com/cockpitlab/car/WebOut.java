@@ -35,6 +35,7 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
     private final App app;
     private final Cockpit c;
     private final MapCast cast;
+    private final CarEyes eyes;
     private final Display display;
     private final String out;
     private final boolean overlay, soft;
@@ -52,10 +53,11 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
     private long told, logAt;
     private int logs;
 
-    WebOut(App app, Cockpit c, MapCast cast, Display d, String out, boolean overlay, boolean soft, Gone gone) {
+    WebOut(App app, Cockpit c, MapCast cast, CarEyes eyes, Display d, String out, boolean overlay, boolean soft, Gone gone) {
         this.app = app;
         this.c = c;
         this.cast = cast;
+        this.eyes = eyes;
         this.out = out;
         this.overlay = overlay;
         this.soft = soft;
@@ -65,14 +67,13 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
     }
 
     private String name() { return Theme.screenName(out); }
-    private CarEyes eyes() { return app.platform().eyes(); }
     /** 这块屏的网页画面里要的摄像头，名字都这样开头 */
     private String slots() { return "slot:" + out + "/"; }
 
     /** 画面进程给的画布都不能再用了 */
     private void cut() {
         cast.surface(out, null, 0, 0);
-        eyes().leave(slots());
+        eyes.leave(slots());
     }
 
     // ------------------------------------------------------------ 开、关、重开，都在主线程
@@ -235,13 +236,13 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
             }
             case Wire.CAM: {
                 final String slot = d.readString();
-                if (d.readInt() == 0) { ui.post(() -> eyes().lose(slots() + slot)); return true; }
+                if (d.readInt() == 0) { ui.post(() -> eyes.lose(slots() + slot)); return true; }
                 final String seat = d.readString(), view = d.readString();
                 final int w = d.readInt(), h = d.readInt();
                 final Surface s = w > 0 ? Surface.CREATOR.createFromParcel(d) : null;
                 ui.post(() -> {
                     if (closed) { if (s != null) s.release(); return; }
-                    eyes().place(slots() + slot, display.getDisplayId(), seat, view, s, w, h, t -> Wire.tell(remote, Wire.CAMSAY, p -> { p.writeString(slot); p.writeString(t); }));
+                    eyes.place(slots() + slot, display.getDisplayId(), seat, view, s, w, h, t -> Wire.tell(remote, Wire.CAMSAY, p -> { p.writeString(slot); p.writeString(t); }));
                 });
                 return true;
             }

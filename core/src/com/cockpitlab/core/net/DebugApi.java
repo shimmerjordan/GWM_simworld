@@ -271,7 +271,7 @@ public final class DebugApi implements HttpServer.Handler {
         if (act.equals("pick")) c.pick(out, (int) Json.num(m, "display", -1));
         else if (act.equals("project")) c.project(out, (int) Json.num(m, "display", -1), Json.bool(m, "parked", false));
         else if (act.equals("confirm")) c.confirm(out);
-        else if (act.equals("stop")) c.stopOut(out, who + " 在手机上停止");
+        else if (act.equals("stop")) c.stopByHand(out, who + " 点了收回");
         else if (act.equals("restore")) c.restoreScreen(out);
         else if (act.equals("unlock")) c.unlock(out);
         else if (act.equals("demo")) c.demo(Json.bool(m, "on", false));

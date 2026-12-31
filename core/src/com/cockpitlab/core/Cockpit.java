@@ -539,6 +539,12 @@ public final class Cockpit {
     public void onForeground() {
         away = false;
         back();
+        // 这次开机还没投过：打开应用就投，不用再点
+        if (greeted) return;
+        greeted = true;
+        if (!autoEnabled()) return;
+        for (Guard.Out o : guard.all()) if (o.state.equals(Guard.OFF) && !byHand(o.name)) lost.add(o.name);
+        if (!lost.isEmpty()) backAt = pf.up() - BACK_WAIT + OPEN_WAIT;
     }
 
     private void back() {
@@ -609,10 +615,10 @@ public final class Cockpit {
 
     private long disksAt;
 
-    /** 实车数据说停好了：P 挡，车速是零 */
+    /** 实车数据说停好了：P 挡，车没在动。停着的车半分钟才报一次车速，还没报不算在动 */
     public boolean heatingParked() {
         long now = pf.up();
-        return !sig.isDemo() && "P".equals(truth.text(Sig.GEAR, now)) && truth.num(Sig.SPEED, now) == 0;
+        return !sig.isDemo() && "P".equals(truth.text(Sig.GEAR, now)) && !(truth.num(Sig.SPEED, now) > 0);
     }
 
     // ------------------------------------------------------------ 投屏
@@ -675,6 +681,7 @@ public final class Cockpit {
         catch (Guard.Refused r) { box.warn("投屏", who + "：没有投。" + r.getMessage()); throw r; }
         showing = true;
         lost.remove(out);
+        byHand(out, false);
         try { pf.open(out, s, overlay); }
         catch (Exception e) { throw openFailed(out, who, e); }
         catch (LinkageError e) { throw openFailed(out, who, e); }
@@ -705,13 +712,38 @@ public final class Cockpit {
         box.step("投屏", Theme.screenName(out) + "：已停止。" + why);
     }
 
+    /** 人点的收回。记下来，这次开机里不再自动投，直到自己再投 */
+    public void stopByHand(String out, String why) {
+        Guard.Out o = guard.out(out);
+        if (o == null || o.name.equals(Guard.LINK)) return;
+        boolean trial = o.state.equals(Guard.TRIAL);
+        stopOut(out, why);
+        lost.remove(out);
+        left.remove(out);
+        if (!trial) byHand(out, true);
+    }
+
+    private boolean byHand(String out) {
+        Map<String, Object> m = Json.obj(prefs.raw("off"));
+        return pf.bootId().equals(m.get("boot")) && Json.arr(m.get("outs")).contains(out);
+    }
+
+    private void byHand(String out, boolean off) {
+        if (byHand(out) == off) return;
+        Map<String, Object> m = Json.obj(prefs.raw("off"));
+        List<Object> l = pf.bootId().equals(m.get("boot")) ? new ArrayList<Object>(Json.arr(m.get("outs"))) : new ArrayList<Object>();
+        if (off) l.add(out); else l.remove(out);
+        prefs.set("off", l.isEmpty() ? null : Json.map("boot", pf.bootId(), "outs", l));
+    }
+
     /** 恢复某一路对应的原厂屏幕：正在投的先透明刷屏收回；已停止但可能有残影的，主动刷入全透明帧清掉显存残留 */
     public void restoreScreen(String out) {
         Guard.Out o = guard.out(out);
         if (o == null) return;
         left.remove(out);
-        if (live(o)) {
-            stopOut(out, "恢复原厂屏幕");
+        boolean on = live(o);
+        stopByHand(out, "恢复原厂屏幕");
+        if (on) {
             ui.toast("已清空缓冲，恢复原厂" + Theme.screenName(out));
             return;
         }
@@ -736,10 +768,13 @@ public final class Cockpit {
 
     public boolean autoEnabled() { return prefs.bool("auto", true); }
 
-    /** 开机后自动投 */
+    /** 开机后自动投。那块屏还没起来的，等它接上再投 */
     public void autoProject() {
         if (!autoEnabled() || guard.safeMode() || cap.busy()) return;
-        for (Guard.Out o : guard.all()) again(o);
+        for (Guard.Out o : guard.all()) {
+            if (!o.state.equals(Guard.OFF) || byHand(o.name)) continue;
+            if (picked(o.name) == null) lost.add(o.name); else again(o);
+        }
     }
 
     /** 投着的屏断开了：车机休眠时会这样。记下来，它再接上时投回去 */
@@ -754,7 +789,8 @@ public final class Cockpit {
     /** 有屏幕接上了。车机醒来不发开机广播，只能看这个。等屏幕稳了再投 */
     public void screenBack() { if (!lost.isEmpty()) backAt = pf.up(); }
 
-    private static final long BACK_WAIT = 6000;
+    private static final long BACK_WAIT = 6000, OPEN_WAIT = 2500;
+    private boolean greeted;
     private final java.util.Set<String> lost = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<String>());
     private volatile long backAt;
 
@@ -762,10 +798,12 @@ public final class Cockpit {
         if (!autoEnabled() || guard.safeMode() || cap.busy()) return;
         for (String out : new ArrayList<String>(lost)) {
             Guard.Out o = guard.out(out);
-            if (o == null || picked(out) == null) continue;
-            box.step("自动投屏", Theme.screenName(out) + "的屏幕又接上了，投回去");
-            again(o);
+            Platform.Screen s = picked(out);
+            if (o == null || s == null) continue;
             lost.remove(out);
+            if (!o.state.equals(Guard.OFF) || !guard.trusted(out, s.sign())) continue;
+            box.step("自动投屏", Theme.screenName(out) + "：投回去");
+            again(o);
         }
     }
 

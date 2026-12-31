@@ -219,7 +219,7 @@ final class AndroidPlatform implements Platform {
         };
         if (Cockpit.usesMap(cockpit.web())) cast.quiet();
         if (!web()) { windows.put(out, new OutWindow(app, d, out, cockpit, overlay, gone)); return; }
-        WebOut w = new WebOut(app, cockpit, cast, d, out, overlay, draw().equals("soft"), gone), last = pages.put(out, w);
+        WebOut w = new WebOut(app, cockpit, cast, eyes, d, out, overlay, draw().equals("soft"), gone), last = pages.put(out, w);
         windows.put(out, w);
         // 同一块屏用的是同一个进程名，上一个走干净了才能开新的
         if (last != null && !last.ended()) last.then(w::start); else w.start();

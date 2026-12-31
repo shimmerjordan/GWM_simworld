@@ -437,7 +437,7 @@ public final class CenterUi {
             if (!live) hit(bx, by, bw, 96, new Runnable() { @Override public void run() { c.pick(out, s); ask = ""; } });
         }
 
-        Runnable stop = new Runnable() { @Override public void run() { c.stopOut(out, "手动停止"); } };
+        Runnable stop = new Runnable() { @Override public void run() { c.stopByHand(out, "手动停止"); } };
         Runnable restore = new Runnable() { @Override public void run() { c.restoreScreen(out); } };
         float half = (w - gap) / 2;
         float g3 = 12, b1 = Math.round((w - g3 * 2) * 0.42f), b2 = Math.round((w - g3 * 2) * 0.27f), b3 = w - g3 * 2 - b1 - b2;

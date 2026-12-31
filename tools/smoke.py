@@ -169,8 +169,8 @@ def b64(s):
 
 
 def paired(ver=''):
-    """车机应用的设置：手机调试开着，已经和这个脚本配过对，ver 这一版的使用声明也看过了"""
-    return json.dumps({'noticed': ver or release.manifest('car')[0], 'debug': True, 'port': 47401, 'id': ME, 'carName': '自检',
+    """车机应用的设置：手机调试开着，已经和这个脚本配过对，ver 这一版的使用声明和使用引导也看过了"""
+    return json.dumps({'noticed': ver or release.manifest('car')[0], 'guided': True, 'debug': True, 'port': 47401, 'id': ME, 'carName': '自检',
                        'peers': [{'name': '自检', 'hash': hashlib.sha256(TOKEN.encode()).hexdigest(), 'at': int(time.time() * 1000), 'dev': ME}]}, ensure_ascii=False)
 
 
