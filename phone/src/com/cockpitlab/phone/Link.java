@@ -48,7 +48,8 @@ final class Link {
     final List<Car> cars = new ArrayList<>();
 
     volatile CarClient client;
-    private volatile boolean visible;
+    /** 有几个界面在前台。换界面时，新的先来，旧的后走 */
+    private volatile int visible;
     Car car;
     int mode = NONE;
     String error = "";
@@ -97,7 +98,7 @@ final class Link {
 
     /** 界面在前台时才每秒问一次车机 */
     void visible(boolean on) {
-        visible = on;
+        visible += on ? 1 : -1;
         poke();
     }
 
@@ -242,7 +243,7 @@ final class Link {
         while (true) {
             final CarClient me;
             synchronized (lock) {
-                try { while (!visible || client == null) lock.wait(); } catch (InterruptedException e) { return; }
+                try { while (visible <= 0 || client == null) lock.wait(); } catch (InterruptedException e) { return; }
                 me = client;
             }
             if (me == null) continue;
@@ -251,6 +252,8 @@ final class Link {
                 final Map<String, Object> s = me.get("/api/state", 6000);
                 miss = 0;
                 for (Object o : Json.arr(s.get("outs"))) if (Json.str(Json.obj(o), "state", "").equals("trial")) nap = 400;
+                // 正在删除、复制的时候问得勤一点，进度才走得动
+                if (!Json.bool(Json.obj(s.get("job")), "over", true)) nap = 400;
                 ui.post(() -> { if (client == me) { state = s; mode = ON; error = ""; fire(); } });
             } catch (CarClient.ApiError e) {
                 if (e.code == 401) ui.post(() -> { if (client == me) gone(); });

@@ -52,6 +52,8 @@ final class CapturePage extends Page {
 
     CapturePage(MainActivity a) { super(a); }
 
+    @Override String title() { return "采集"; }
+
     // ------------------------------------------------------------ 搭界面
 
     @Override View build() {
@@ -142,7 +144,7 @@ final class CapturePage extends Page {
 
     /** 采完会自己把包存到手机。要的权限现在就问，别等人走开了才弹出来 */
     private void start(Object... how) {
-        a.askStorage();
+        a.askBoth();
         List<Object> l = new ArrayList<>(Arrays.<Object>asList("do", "start"));
         l.addAll(Arrays.asList(how));
         send(l.toArray());
@@ -390,7 +392,7 @@ final class CapturePage extends Page {
         }
 
         void fetch() {
-            a.askStorage();
+            a.askBoth();
             job = App.of(a).transfers.download(ROOT, name, size);
         }
 

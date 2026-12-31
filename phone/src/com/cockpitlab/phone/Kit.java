@@ -78,6 +78,20 @@ final class Kit {
         return t;
     }
 
+    /** 占满整块屏。弹过窗以后系统会把两条栏放回来，所以每次回到前面都要再说一遍 */
+    static void full(View v) {
+        v.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+    }
+
+    /** 没有底色的小按钮 */
+    static TextView flat(Context c, String s, View.OnClickListener go) {
+        TextView t = button(c, s, PLAIN, go);
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, box(0xFFFFFFFF, 6)));
+        t.setTextColor(SUB);
+        return t;
+    }
+
     /** 每个按钮现在的样子。没变就不重设：每秒重设一次，界面一直停不下来，按下去的效果也会断 */
     private static final Map<View, Integer> LOOK = new WeakHashMap<>();
 

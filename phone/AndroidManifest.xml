@@ -55,6 +55,13 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@style/FullTheme" />
 
+        <activity
+            android:name=".CamActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboard|keyboardHidden"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/FullTheme" />
+
         <!-- 换了新版以后重新打开应用 -->
         <activity
             android:name="com.cockpitlab.droid.Relay"

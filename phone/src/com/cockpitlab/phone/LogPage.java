@@ -34,6 +34,8 @@ final class LogPage extends Page {
 
     LogPage(MainActivity a) { super(a); }
 
+    @Override String title() { return "车机记录"; }
+
     private final BaseAdapter rows = new BaseAdapter() {
         @Override public int getCount() { return seen.size(); }
         @Override public Object getItem(int i) { return seen.get(i); }

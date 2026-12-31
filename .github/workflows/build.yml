@@ -57,7 +57,7 @@ jobs:
       # 这里用的是临时签名，只给下面的模拟器用。正式的包由 tools/release.py 签
       - name: 打包
         run: |
-          python3 tools/build.py car phone sim car-test 2>&1 | tee log.txt || { grep -A3 -E '失败|error' log.txt | head -20 | sed 's/^/::error::/'; exit 1; }
+          python3 tools/build.py car phone sim car-test phone-test 2>&1 | tee log.txt || { grep -A3 -E '失败|error' log.txt | head -20 | sed 's/^/::error::/'; exit 1; }
           echo "::notice title=打包::$(grep dist/ log.txt | paste -sd '；')"
           (cd dist && sha256sum * | tee SHA256.txt)
           # 更新自检用的：一个旧的，一个新的，几个坏的
@@ -106,6 +106,9 @@ jobs:
             { tail -5 log.txt; tail -15 emu/emulator.log; } | sed 's/^/::error::/'; exit 1; }
       - name: 装上应用，采集，核对
         run: python3 tools/smoke.py car
+      - name: 摄像头、转向小窗、悬浮窗
+        if: '!cancelled()'
+        run: python3 tools/smoke_cam.py
       - name: 旧版换新版，坏的退回来
         if: '!cancelled()'
         run: python3 tools/smoke_up.py car

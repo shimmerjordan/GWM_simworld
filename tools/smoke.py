@@ -3,7 +3,7 @@
 
   python tools/smoke.py car      车机模拟器（安卓 9 车机版）。先构建 car-test 和 sim，再 python tools/emu.py start
                                  安卓、车辆接口、ADB 和它的授权弹窗都是真的，只有 QNX 是假的
-  python tools/smoke.py phone    手机模拟器，要能 root。先构建 car、phone 和 sim。两个应用都装上，在手机界面上点着做完一次
+  python tools/smoke.py phone    手机模拟器，要能 root。先构建 car、phone-test 和 sim。两个应用都装上，在手机界面上点着做完一次
                                  模拟器里原来装着的这两个应用会先被卸掉
 
 截图、日志和采集包放在 out/smoke/ 里。
@@ -12,6 +12,7 @@ import base64
 import hashlib
 import html
 import http.client
+import http.server
 import io
 import json
 import os
@@ -19,6 +20,7 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import zipfile
@@ -438,6 +440,38 @@ def host():
     emu.ENV['ANDROID_ADB_SERVER_PORT'] = os.environ.get('ANDROID_ADB_SERVER_PORT', '5037')
 
 
+class Box(http.server.ThreadingHTTPServer):
+    """假的上报收件箱。发来的日志包放在 got 里：[(编号, zip)]"""
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(('127.0.0.1', 47404), Post)
+        self.got = []
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        WIRES.append(('reverse', 'tcp:47404', 'tcp:47404'))
+        wire()
+
+
+class Post(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        b, f = self.rfile.read(int(self.headers['Content-Length'])), {}
+        for p in b.split(b'--' + self.headers['Content-Type'].split('boundary=')[1].encode()):
+            h, _, v = p.partition(b'\r\n\r\n')
+            m = re.search(rb'name="(\w+)"', h)
+            if m:
+                f[m[1].decode()] = v[:-2]
+        key = f['key'].decode()
+        self.server.got.append((Path(key).stem, f['file']))
+        r = json.dumps({'key': key}).encode()
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(r)))
+        self.end_headers()
+        self.wfile.write(r)
+
+
 def meet():
     """头一次用手机：它自己搜到车机；再手动填地址、输配对码。车机应用的配对码画在屏上，脚本读不到，所以和电脑上不开窗口的仿真车机配"""
     p = sim('SimMain', '--home', ROOT, '--data', OUT / 'sim', '--serve', '47402', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -446,6 +480,8 @@ def meet():
         if not say(re.fullmatch(r'配对码 \d{6}', pin), '电脑上的仿真车机起来了', pin):
             return
         sh(f'am start -W -n {PHONE}/.MainActivity')
+        say(bool(seek('使用声明', 20)), '第一次打开，先看到使用声明', screen)
+        press('知道了')
         say(bool(seek('自检', 25)), '手机自己搜到了车机', screen)
         shot('手机-连接')
         press(r'192\.168\.1\.20')
@@ -461,6 +497,54 @@ def meet():
         sh(f'am force-stop {PHONE}')
 
 
+def files():
+    """在手机上翻到车机的下载目录，删掉一个文件"""
+    there = '/sdcard/Download/自检 删掉我.txt'
+    sh(f'mkdir -p /sdcard/Download; echo hi > "{there}"')
+    if not press('文件') or not say(bool(seek('车机存储')), '手机上看得到车机的整个存储', screen):
+        return
+    press('Download', scroll='down')
+    shot('手机-文件')
+    press('自检 删掉我.txt', scroll='down')
+    press('删除')
+    if say(bool(seek('删除“自检 删掉我.txt”？')), '删之前先问', screen):
+        press('删除')
+        end = time.time() + 15
+        while time.time() < end and sh(f'ls "{there}" 2>/dev/null'):
+            time.sleep(.5)
+        say(not sh(f'ls "{there}" 2>/dev/null'), '在手机上删掉了车机里的文件', sh('ls -l /sdcard/Download'))
+
+
+def cams():
+    """有没有摄像头要看模拟器怎么配，所以只看这一页说得清不清楚"""
+    # 画面在动时系统量不出字在哪，先记下出去的路
+    out = seek('更多')
+    if not out or not press('摄像头'):
+        return
+    time.sleep(5)
+    shot('手机-摄像头')
+    l = [t for t, x, y in nodes()]
+    say(not l or any('摄像头' in t and len(t) > 5 for t in l), '摄像头页有画面，或者说清楚为什么没有', ' | '.join(l)[:600])
+    tap(*out[0])
+
+
+def report(c):
+    box = Box()
+    if not press('更多') or not press('上报日志'):
+        return
+    press('数据不对')
+    shot('手机-上报日志')
+    press('发给作者')
+    seen = seek(r'R\d{4}-\w{4}', 40)
+    if say(bool(box.got) and bool(seen), '日志发给了作者，换回一个编号', screen):
+        shot('手机-上报完了')
+        z = zipfile.ZipFile(io.BytesIO(box.got[0][1]))
+        say({'哪里不对.txt', '手机/手机情况.txt', '车机/检查结果.txt', 'report.json'} <= set(z.namelist()), '里面有手机和车机两边的情况', str(z.namelist()))
+        all_ = '\n'.join(text(z, n) for n in z.namelist())
+        say('【座舱工坊】数据不对' in all_ and '删掉我' not in all_ and not re.search(r'\b(10|192\.168)\.\d+\.\d+\b', all_), '日志包里没有文件名和局域网地址', all_[:900])
+    press('返回')
+
+
 def phone():
     host()
     adb('root', check=False)
@@ -473,7 +557,7 @@ def phone():
         sh(f'pm uninstall {p}')
     say('Success' in adb('install', '-r', '-g', apk('cockpit-car-*.apk'), timeout=180, check=False), '装上车机应用')
     # 手机应用不预先给权限，和用户自己装的一样，要的时候再弹窗问
-    say('Success' in adb('install', '-r', apk('cockpit-phone-*.apk'), timeout=180, check=False), '装上手机应用')
+    say('Success' in adb('install', '-r', apk('test-phone-*.apk'), timeout=180, check=False), '装上手机应用')
     own(CAR, 'files/cockpit/settings.json', paired())
     sh('logcat -G 8M; logcat -c')
     sh(f'am start -W -n {CAR}/.MainActivity')
@@ -493,7 +577,10 @@ def phone():
         time.sleep(1.5)
         say(c.get('/api/state')['web']['theme'] == 'rouge', '在手机上换了仪表主题', str(c.get('/api/state')['web']))
         shot('手机-投屏页')
-    if press('采集', 60):
+    files()
+    cams()
+    report(c)
+    if press('更多', 60) and press('采集'):
         say(bool(seek('开始停车采集')), '手机连上车机，打开了采集页')
         shot('手机-采集页')
     press('开始停车采集')

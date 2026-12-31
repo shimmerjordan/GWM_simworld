@@ -27,8 +27,7 @@ public final class RemoteActivity extends Activity {
         link = App.of(this).link;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout f = new FrameLayout(this);
-        f.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        Kit.full(f);
         img = new ImageView(this);
         img.setScaleType(ImageView.ScaleType.FIT_CENTER);
         img.setContentDescription("车机上的座舱工坊界面");
@@ -38,6 +37,8 @@ public final class RemoteActivity extends Activity {
         f.addView(note, new FrameLayout.LayoutParams(Kit.WRAP, Kit.WRAP, Gravity.CENTER));
         setContentView(f);
     }
+
+    @Override public void onWindowFocusChanged(boolean on) { super.onWindowFocusChanged(on); if (on) Kit.full(getWindow().getDecorView()); }
 
     /** 图是按比例居中放的，两边的黑边不算 */
     private void tap(float x, float y) {

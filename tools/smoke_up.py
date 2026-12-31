@@ -282,7 +282,7 @@ BUTTON = (.64, .638)
 
 
 def row(name):
-    """投屏页最下面写着版本的一行，返回它后面“检查更新”的位置"""
+    """“更多”页最下面写着版本的一行，返回它后面“检查更新”的位置"""
     for _ in range(14):
         l = nodes()
         y0 = next((y for t, x, y in l if re.fullmatch(name, t)), None)
@@ -319,12 +319,13 @@ def phone():
     v_ = re.escape(new)
     sh(home)
 
-    # 手机自己
+    # 手机自己。使用声明每个版本说一次，和问要不要更新的框叠在一起，哪个在上面先点哪个
     say(bool(seek(f'手机应用有新版 {v_}', 40)), '手机打开后，自己查到了新版', screen)
     shot('手机更新-有新版')
     say(any(PLAIN in t for t, x, y in nodes()), '写着新版改了什么', screen)
     press('更新')
-    say(bool(seek(f'车机应用有新版 {v_}，点这里更新', 90)), '手机换好了自己，接着说车机也有新版', screen)
+    press('知道了', 60)
+    say(bool(seek(f'车机应用有新版 {v_}，点这里更新', 60)), '手机换好了自己，接着说车机也有新版', screen)
     say(slots().get('now', {}).get('name') == new and installed(PHONE) == '0.0.1', '手机跑的是新版，系统里装着的没动', f'{slots()} {installed(PHONE)}')
     shot('手机更新-车机有新版')
 
@@ -345,9 +346,9 @@ def phone():
 
     # 一启动就闪退的
     v = site.offer('crash', shut=True)
-    press('投屏', 20)
+    press('更多', 20)
     at = row('手机　座舱助手 ' + v_)
-    if say(at, '投屏页最下面能检查更新', screen):
+    if say(at, '“更多”页最下面能检查更新', screen):
         shot('手机更新-版本')
         tap(*at)
         press('更新', 20)
@@ -358,7 +359,7 @@ def phone():
 
     # 清单变了，只能走系统的安装界面
     v = site.offer('moved')
-    press('投屏', 20)
+    press('更多', 20)
     at = row('手机　座舱助手 ' + v_)
     if at:
         tap(*at)
@@ -374,6 +375,7 @@ def phone():
         until(lambda: installed(PHONE), lambda x: x == v, 60)
         say(installed(PHONE) == v, '在系统的安装界面上点了，就装上了', installed(PHONE))
         sh(home)
+        press('知道了', 40)
         say(bool(seek('投屏', 30)), '装上的打得开', screen)
         time.sleep(2)
         say(not sh(f'ls /data/data/{PHONE}/no_backup/run/*.apk 2>/dev/null'), '以前自己换上的安装包删掉了', sh(f'ls /data/data/{PHONE}/no_backup/run'))

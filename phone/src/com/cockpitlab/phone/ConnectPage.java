@@ -33,7 +33,7 @@ final class ConnectPage extends Page {
     @Override View build() {
         ScrollView s = new ScrollView(a);
         LinearLayout p = Kit.page(s);
-        p.addView(Kit.text(a, "在车机上打开座舱工坊，进“调试”页，打开手机调试。", 16, Kit.INK, false), Kit.wide(6));
+        p.addView(Kit.text(a, "在车机上打开座舱工坊，进“系统 → 采集和调试 → 调试”，打开手机调试。", 16, Kit.INK, false), Kit.wide(6));
         p.addView(Kit.text(a, "手机和车机要在同一个网络里：连同一个 Wi-Fi，或者让车机连手机的热点。", 14, Kit.SUB, false), Kit.wide(6));
         search = Kit.button(a, "搜索车机", Kit.MAIN, v -> search());
         p.addView(search, Kit.wide(18));

@@ -4,6 +4,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -235,16 +236,28 @@ final class Transfers {
         f.delete();
     }
 
+    /** 存到手机相册 */
+    void album(Bitmap b, String name) throws IOException {
+        File f = File.createTempFile("pic", null, app.getCacheDir());
+        try {
+            try (OutputStream o = new FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.PNG, 100, o); }
+            put(f, name, true);
+        } finally { f.delete(); }
+    }
+
     /** 放进手机的“下载/座舱助手” */
-    Uri publish(File f, String name) throws IOException {
+    Uri publish(File f, String name) throws IOException { return put(f, name, false); }
+
+    private Uri put(File f, String name, boolean album) throws IOException {
+        String into = album ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOWNLOADS;
         if (Build.VERSION.SDK_INT >= 29) {
             ContentResolver r = app.getContentResolver();
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             v.put(MediaStore.MediaColumns.MIME_TYPE, ShareProvider.mime(name));
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/座舱助手");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, into + "/座舱助手");
             v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-            Uri u = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            Uri u = r.insert(album ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (u == null) throw new IOException("手机存储不让写");
             try (InputStream in = new FileInputStream(f); OutputStream o = r.openOutputStream(u)) { pipe(in, o); }
             catch (IOException | RuntimeException e) { r.delete(u, null, null); throw e; }
@@ -253,7 +266,7 @@ final class Transfers {
             r.update(u, v, null, null);
             return u;
         }
-        File d = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "座舱助手");
+        File d = new File(Environment.getExternalStoragePublicDirectory(into), "座舱助手");
         // 没给存储权限时，退到应用自己的目录，照样能分享出去
         if (!d.isDirectory() && !d.mkdirs() || !d.canWrite()) d = app.getExternalFilesDir("down");
         int dot = name.lastIndexOf('.');
