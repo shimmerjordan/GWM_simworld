@@ -167,7 +167,7 @@ def clean():
     l = sh('logcat -d -b crash')
     (OUT / '更新-logcat.txt').write_text(sh('logcat -d', timeout=90), encoding='utf-8')
     say('com.cockpitlab' not in l, '没有别的闪退', l[-1500:])
-    a = re.findall(r'ANR in com\.cockpitlab\S*.*', (OUT / '更新-logcat.txt').read_text(encoding='utf-8'))
+    a = smoke.stuck((OUT / '更新-logcat.txt').read_text(encoding='utf-8'))
     say(not a, '没有卡死', '\n'.join(a[:3]))
 
 
@@ -320,7 +320,7 @@ def phone():
     time.sleep(2)
     adb('wait-for-device')
     note(f'安卓 {sh("getprop ro.build.version.release")}（API {sh("getprop ro.build.version.sdk")}）')
-    sh('settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0')
+    smoke.steady()
     site = Site()
     new = site.offer('new', cut=1)
     for a, p in (('car', CAR), ('phone', PHONE)):

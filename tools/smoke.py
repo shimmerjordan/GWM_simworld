@@ -127,13 +127,25 @@ def allow(l):
     return True
 
 
+def patient(l):
+    """画得太慢时系统会说应用没有响应，弹窗盖住画面。替人点“等待”；算不算卡死，最后看 stuck()"""
+    if not any(re.search("isn.t responding|没有响应|无响应", t) for t, x, y in l):
+        return False
+    for t, x, y in l:
+        if re.fullmatch('(?i)wait|等待', t):
+            tap(x, y)
+            time.sleep(.6)
+            return True
+    return False
+
+
 def seek(want, limit=30, scroll=''):
     """等画面上出现写着这些字的地方，要整个对上。scroll 是一边等一边往哪头翻：down、up。返回它们的位置"""
     r, end, n = re.compile(want), time.time() + limit, 0
     while True:
         l = nodes()
         # 车机应用和手机应用装在同一台模拟器上，ADB 的弹窗会盖住手机的画面，先替人点掉
-        if allow(l):
+        if allow(l) or patient(l):
             l = nodes()
         got = [(x, y) for t, x, y in l if r.fullmatch(t)]
         if got or time.time() > end:
@@ -289,8 +301,22 @@ def clean():
     (OUT / 'logcat.txt').write_text(sh('logcat -d', timeout=90), encoding='utf-8')
     k = l.find('com.cockpitlab')
     say(k < 0, '没有闪退', l[max(0, k - 300):k + 1500])
-    a = re.findall(r'ANR in com\.cockpitlab\S*.*', (OUT / 'logcat.txt').read_text(encoding='utf-8'))
+    a = stuck((OUT / 'logcat.txt').read_text(encoding='utf-8'))
     say(not a, '没有卡死', '\n'.join(a[:3]))
+
+
+def stuck(log):
+    """系统说过没有响应的那几次。模拟器没有显卡，头一次画什么都要好几秒，界面只是在等它画完：那种只记一笔。
+    要看得到系统存的记录才分得清，所以只有能 root 的手机模拟器上这样分"""
+    a = re.findall(r'ANR in com\.cockpitlab\S*.*', log)
+    if not a:
+        return a
+    t = sh("for f in /data/anr/anr_*; do grep -am1 'Cmd line:' $f; grep -am1 -A 30 '^\"main\" prio' $f; echo =====; done")
+    slow = [x for x in t.split('=====') if 'com.cockpitlab' in x and re.search('DrawFrameTask|[sS]yncAndDrawFrame', x)]
+    if len(slow) < len(a):
+        return a
+    note(f'系统说过 {len(a)} 次没有响应，都是在等模拟器把画面画完')
+    return []
 
 
 def finish(name):
@@ -459,6 +485,13 @@ def host():
     emu.ENV['ANDROID_ADB_SERVER_PORT'] = os.environ.get('ANDROID_ADB_SERVER_PORT', '5037')
 
 
+def steady():
+    """手机模拟器开跑前：不要动画，清掉旧的卡死记录，关掉定位。
+    安卓 16 的模拟器，用着定位的应用一停，系统的定位服务会自己锁死，一分钟后整个系统重启，应用全没了"""
+    sh('settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; '
+       'rm -f /data/anr/*; cmd location set-location-enabled false')
+
+
 class Box(http.server.ThreadingHTTPServer):
     """假的上报收件箱。发来的日志包放在 got 里：[(编号, zip)]"""
     daemon_threads = True
@@ -513,6 +546,7 @@ def hits(hit, got, tries=3, limit=12):
             if got():
                 return i + 1
             time.sleep(.1)
+        patient(nodes())
     return 0
 
 
@@ -588,9 +622,11 @@ class Face:
 
     def home(self):
         """退掉盖在上面的页和弹窗，回到网页"""
-        for _ in range(9):
+        for i in range(9):
             if self.front() and not self.run("document.querySelectorAll('.mask').length"):
                 return True
+            if i > 2:
+                patient(nodes())
             sh('input keyevent BACK')
             time.sleep(.8)
         return say(False, '回到主界面', screen)
@@ -691,7 +727,7 @@ def phone():
     adb('wait-for-device')
     api = int(sh('getprop ro.build.version.sdk'))
     note(f'安卓 {sh("getprop ro.build.version.release")}（API {api}），{sh("id")}')
-    sh('settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0')
+    steady()
     for p in (CAR, PHONE):
         sh(f'pm uninstall {p}')
     install(apk('cockpit-car-*.apk'), '装上车机应用', '-g')
