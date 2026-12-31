@@ -63,7 +63,9 @@ public final class CockpitService extends Service {
         @Override public void run() {
             AndroidPlatform p = App.of(CockpitService.this).platform();
             boolean live = c.anyLive(), dbg = c.debugOn(), eyes = c.cams.busy(), front = p.activity != null || p.updates().busy(), cap = c.cap.busy();
-            String t = cap ? "正在采集" : live && dbg ? "正在投屏，手机调试开着" : live ? "正在投屏" : dbg ? "手机调试开着" : eyes ? "小窗开着" : "待机";
+            // 没给悬浮窗权限时，车上只有这里看得见有人在远程看
+            String who = c.cams.watching();
+            String t = cap ? "正在采集" : !who.isEmpty() ? who + " 正在看摄像头" : live && dbg ? "正在投屏，手机调试开着" : live ? "正在投屏" : dbg ? "手机调试开着" : eyes ? "小窗开着" : "待机";
             if (!t.equals(shown)) { shown = t; getSystemService(NotificationManager.class).notify(1, note(t)); }
             idle = live || dbg || eyes || front || autoPending || cap ? 0 : idle + 1;
             if (idle >= 6) finish(); else h.postDelayed(this, 5000);

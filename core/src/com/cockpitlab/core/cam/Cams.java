@@ -759,7 +759,8 @@ public final class Cams implements Eyes.Back, Around.Host {
         return l;
     }
 
-    private String watching() {
+    /** 上面这些写成一句，没有就是空的 */
+    public String watching() {
         StringBuilder b = new StringBuilder();
         for (String s : viewers()) b.append(b.length() == 0 ? "" : "、").append(s);
         return b.toString();
