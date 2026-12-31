@@ -79,7 +79,8 @@ final class Sources implements LocationListener, SensorEventListener {
     /** 权限弹窗有了结果 */
     void permission(int code, boolean answered) {
         if (answered) app.platform().answered(code == ASK_LOCATION ? Manifest.permission.ACCESS_FINE_LOCATION
-                : code == ASK_STORAGE ? Manifest.permission.WRITE_EXTERNAL_STORAGE : "android.car.permission.CAR_SPEED");
+                : code == ASK_STORAGE ? Manifest.permission.WRITE_EXTERNAL_STORAGE : code == CarEyes.ASK ? Manifest.permission.CAMERA : "android.car.permission.CAR_SPEED");
+        if (code == CarEyes.ASK) c.cams.refresh();
         if (code == ASK_LOCATION) gps();
         if (code == ASK_STORAGE) { c.refreshShared(); files(); }
         // 开放哪些属性是连接时查的，权限变了要重新连一次

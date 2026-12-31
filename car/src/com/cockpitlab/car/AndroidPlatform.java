@@ -58,6 +58,7 @@ final class AndroidPlatform implements Platform {
     /** 网页画面，手机要截图时在别的线程上找它 */
     private final Map<String, WebOut> pages = new java.util.concurrent.ConcurrentHashMap<String, WebOut>();
     MapCast cast;
+    private final CarEyes eyes;
     private final String boot;
     private final String installed;
     private volatile List<Screen> screens;
@@ -86,6 +87,7 @@ final class AndroidPlatform implements Platform {
         this.app = app;
         dm = (DisplayManager) app.getSystemService(Context.DISPLAY_SERVICE);
         dm.registerDisplayListener(listener, ui);
+        eyes = new CarEyes(app, this);
         int n = Settings.Global.getInt(app.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
         // 个别系统不提供开机次数，退而用开机时刻，取整到 10 分钟
         boot = n >= 0 ? "n" + n : "t" + (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 600000;
@@ -114,6 +116,7 @@ final class AndroidPlatform implements Platform {
 
     void release() {
         cast.stop();
+        eyes.quit();
         dm.unregisterDisplayListener(listener);
         if (link != null) link.stop();
         link = null;
@@ -296,6 +299,7 @@ final class AndroidPlatform implements Platform {
         Map<String, Object> pm = Json.map();
         pm.put(Manifest.permission.ACCESS_FINE_LOCATION, granted(Manifest.permission.ACCESS_FINE_LOCATION));
         pm.put(Manifest.permission.WRITE_EXTERNAL_STORAGE, granted(Manifest.permission.WRITE_EXTERNAL_STORAGE));
+        pm.put(Manifest.permission.CAMERA, granted(Manifest.permission.CAMERA));
         for (String p : CAR) pm.put(p, granted(p));
         m.put("permissions", pm);
         if (link != null) m.put("carProperties", link.report());
@@ -318,6 +322,8 @@ final class AndroidPlatform implements Platform {
     }
 
     boolean open(Intent i) { return go(i); }
+
+    @Override public CarEyes eyes() { return eyes; }
 
     @Override public Updater updates() { return updates; }
 

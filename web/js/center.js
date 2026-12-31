@@ -1,7 +1,7 @@
 /* 中控页。左边是能转能放大的三维车，右边选主题、投屏、导航和车型。 */
 'use strict';
 const $ = s => document.querySelector(s), D = Live.D, TAU = Math.PI * 2, RAD = Math.PI / 180, esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-const qTab = (location.search.match(/[?&]tab=(cluster|hud|nav|car|sys)\b/) || [])[1];
+const qTab = (location.search.match(/[?&]tab=(cluster|hud|nav|car|cam|sys)\b/) || [])[1];
 let S = null, tab = qTab || 'cluster', waits = {}, askN = 0;
 /* 找核心办事。车机里走 Bridge，仿真器里走本机 HTTP */
 window.got = (n, r) => { const w = waits[n]; delete waits[n]; if (w) r && r.error ? w[1](r) : w[0](r); };
@@ -48,7 +48,7 @@ const tplOf = {}; for (const c of CARS) fetch('/web/models/' + c.id + '/template
 const carName = id => tplOf[id] && tplOf[id].name || (id.slice(0, 3) === 'my.' ? id.slice(3) : id);
 
 /* ---------------------------------------------------------------- 右边 */
-const TABS = [['cluster', '仪表'], ['hud', 'HUD'], ['nav', '导航'], ['car', '车辆'], ['sys', '系统']];
+const TABS = [['cluster', '仪表'], ['hud', 'HUD'], ['nav', '导航'], ['car', '车辆'], ['cam', '摄像头'], ['sys', '系统']];
 $('#tabs').innerHTML = TABS.map(t => '<button data-t=' + t[0] + '>' + t[1] + '</button>').join(''); $('#tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; if (t === 'car') cars(); $('#body').scrollTop = 0; draw(); } };
 const sw = (k, on) => '<div class="sw' + (on ? ' on' : '') + '" data-sw="' + k + '"></div>', seg = (k, v, l) => '<div class=seg>' + l.map(q => '<button data-seg="' + k + '" data-v="' + q[0] + '"' + (q[0] === v ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>';
 const LEAVE = t => '<div class=line><div class=x>离开本应用时收回画面<small>' + (t || (S.fgOnly ? '回到本应用时自动投回去' : '切到别的应用，画面也留着')) + '</small></div>' + sw('fgOnly', S.fgOnly) + '</div>';
@@ -112,7 +112,31 @@ function heatBox() {
     + (sh.learned > 0 ? '<button data-do=heatClear' + (sh.busy ? ' disabled' : '') + '>清除标定</button>' : '')
     + '<button data-do=heatDump' + (!sh.service || sh.busy ? ' disabled' : '') + '>查看空调控件树</button></div></div>';
 }
+/* ---- 摄像头：看有哪几路、认位置、打转向弹出、悬浮窗、手机远程看 */
+const SEAT = [['front', '前'], ['rear', '后'], ['left', '左'], ['right', '右']], seatName = k => (SEAT.filter(q => q[0] === k)[0] || ['', ''])[1]; let eye = null, eyesOn = false;
+const cseg = (k, v, l) => '<div class=seg>' + l.map(q => '<button data-cset="' + k + '" data-v="' + q[0] + '"' + (q[2] ? ' disabled' : '') + ('' + q[0] === '' + v ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>', cline = (t, x) => '<div class="line opt"><label class=k>' + t + '</label>' + x + '</div>';
+const crng = (k, t, a, b, s, v) => '<div class=line><label class=k>' + t + '</label><input type=range data-cr=' + k + ' min=' + a + ' max=' + b + ' step=' + s + ' value=' + v + '><output>' + CFMT[k](v) + '</output></div>', CFMT = {zoom: v => (+v).toFixed(1) + ' 倍', x: v => (v > 0 ? '右 ' : v < 0 ? '左 ' : '') + Math.round(Math.abs(v) * 100), y: v => (v > 0 ? '下 ' : v < 0 ? '上 ' : '') + Math.round(Math.abs(v) * 100)};
+function camBox(C) {
+  const l = C.list || [], head = (t, sub, b) => '<div class=box><div class=line><div class=x><b>' + t + '</b><small>' + sub + '</small></div>' + (b || '') + '</div>';
+  if (C.trouble) return head('摄像头', esc(C.trouble), C.locked ? '<button class=go data-do=camAgain>再试</button>' : l.length ? '<button class=go data-do=camAsk>允许</button>' : '') + (l.length ? '' : '<p>系统里一路都没有列出来，所以远程看和转向小窗都用不了。悬浮窗还可以放小仪表。</p>') + '</div>';
+  if (C.hold) return head('找到 ' + l.length + ' 路摄像头', esc(C.hold)) + '</div>';
+  if (!(C.good > 0 || eyesOn)) return head('找到 ' + l.length + ' 路摄像头', '第一次打开先停好车。要是车机因此重启，下次会先停用，不会反复重启', '<button class=go data-do=camOpen>打开看看</button>') + '</div>';
+  const me = l.filter(q => q.id === eye)[0];
+  return '<div class=box><h3>' + l.length + ' 路摄像头　<small>点一路，告诉它是哪边</small></h3><div class=cams>' + l.map(q => '<div class="cam' + (q.id === eye ? ' on' : '') + '" data-eye="' + esc(q.id) + '"><p>' + esc(q.bad || '正在打开…') + '</p><img data-cam="' + esc(q.id) + '" alt=""><b' + (q.seat ? ' class=ok' : '') + '>' + esc(q.name) + '</b></div>').join('') + '</div>'
+    + (me ? '<h3 style="margin-top:22px">“' + esc(me.name) + '”是哪边</h3><div class=seg>' + SEAT.concat([['', '不用']]).map(q => '<button data-seat="' + q[0] + '"' + (me.seat === q[0] ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div><div class=line style="margin-top:14px"><div class=x>画面方向不对时调<small>' + esc(me.about) + (me.look.turn ? '，已转 ' + me.look.turn + '°' : '') + '</small></div><button data-look=turn>转 90°</button><button data-look=flip' + (me.look.flip ? ' class=go' : '') + '>左右翻</button></div>' + crng('zoom', '放大', 1, 3, .1, me.look.zoom) + (me.look.zoom > 1 ? crng('x', '左右', -1, 1, .05, me.look.x) + crng('y', '上下', -1, 1, .05, me.look.y) : '') : '') + '</div>';
+}
+function camPage() {
+  const C = S.cams || {set: {}, list: [], bad: {}, who: []}, q = C.set, B = C.bad || {}, has = k => (C.list || []).some(x => x.seat === k), Z = [[0, '小'], [1, '中'], [2, '大']], need = C.need ? '<div class=line><div class=x>' + esc(C.need) + '<small>小窗要靠它才能显示在别的应用上面</small></div><button class=go data-do=camWindow>去允许</button></div>' : '', bad = k => B[k] ? '<p class=no>' + esc(B[k]) + '</p>' : '', sides = has('left') && has('right');
+  return camBox(C) + '<div class=box><div class=line><div class=x><b>打转向时弹出那一侧</b><small>' + (sides ? '离开本应用也会弹。点一下画面就收，双闪不弹' : '先在上面认好“左”和“右”') + '</small></div>' + '<div class="sw' + (q.turn ? ' on' : '') + '" data-csw=turn></div></div>' + (q.turnAt !== 'cluster' ? need : '')
+    + (sides ? cline('显示在', cseg('turnAt', q.turnAt, [['center', '中控'], ['cluster', '仪表'], ['both', '两块都要']])) + cline('位置', cseg('turnPos', q.turnPos, [['side', '靠那一侧'], ['mid', '中间']])) + cline('大小', cseg('turnSize', q.turnSize, Z)) + cline('灭灯后', cseg('turnKeep', q.turnKeep, [[0, '马上收'], [2, '多留 2 秒'], [5, '多留 5 秒']])) + bad('center') + bad('cluster') + '<div class=line><div class=x>试一下<small>不打转向也能看，8 秒后自己收</small></div><button data-do=camTry data-o=left>左</button><button data-do=camTry data-o=right>右</button></div>' : '') + '</div>'
+    + '<div class=box><div class=line><div class=x><b>悬浮窗</b><small>一直浮在别的应用上面，离开本应用也在。按住能拖，点一下露出 ×</small></div><div class="sw' + (q.float ? ' on' : '') + '" data-csw=float></div></div>' + (q.float || !C.need ? '' : need) + cline('放什么', cseg('floatWhat', q.floatWhat, [['gauge', '小仪表']].concat(SEAT.map(k => [k[0], k[1], !has(k[0])])))) + cline('大小', cseg('floatSize', q.floatSize, Z)) + bad('float') + '</div>'
+    + '<div class=box><div class=line><div class=x><b>手机远程看</b><small>' + (C.who && C.who.length ? '正在看：' + esc(C.who.join('、')) : '在手机“座舱助手”的“摄像头”里看。有人看时，中控上方有提示') + '</small></div><div class="sw' + (q.remote ? ' on' : '') + '" data-csw=remote></div></div></div>';
+}
+/* 小图一张接一张地取，离开这一页就停 */
+setInterval(() => { if (tab !== 'cam' || document.hidden || window.held) return; document.querySelectorAll('#body img[data-cam]').forEach(e => { if (e.wait) return; e.wait = 1; e.onload = () => { e.style.opacity = 1; setTimeout(() => { e.wait = 0; }, 70); }; e.onerror = () => { e.style.opacity = 0; setTimeout(() => { e.wait = 0; }, 500); }; e.src = '/cam/' + encodeURIComponent(e.dataset.cam) + '?t=' + Date.now(); }); }, 60);
+const camDo = (o, t) => run(o, t).then(r => { if (r && r.cams) { S.cams = r.cams; draw(); } if (r && r.msg) say(r.msg); return r; }), cset = (k, v) => { S.cams.set = Object.assign({}, S.cams.set, {[k]: v}); draw(); return camDo({act: 'camSet', set: {[k]: v}}); };
 const PAGE = {
+  cam: camPage,
   cluster: s => {
     const cards = (m, c) => '<div class="grid' + c + '">' + THEMES.filter(q => !!q[4] === m).map(q => card('theme', q, s.theme === q[0], '')).join('') + '</div>', g = '<h3 class=cap>背景会动</h3>' + cards(true, ' h') + wallBox(s) + '<h3 class=cap>带三维车</h3>' + cards(false, ''), z = zoneBox('cluster', s) + (s.clusterCustom ? mediaBox(s) : '');
     return shot('cluster') + OLD() + (s.clusterCustom ? z + '<div style="margin-top:18px"></div>' + g : g + z) + '<div class=box style="margin-top:18px"><h3>动力表显示什么</h3>' + seg('meter', s.meter, [['output', '动力输出 %'], ['power', '电功率 kW'], ['rpm', '推算转速']]) + '<p style="margin-top:14px">' + (s.meter === 'rpm' ? '按 265/65 R18 轮胎和 9AT 齿比推算，仅 D/M 挡直驱行驶时显示数值（熄火显 0，怠速或 4L 显 --）' : s.meter === 'power' ? '只算电池这一侧，发动机驱动时几乎不动' : '和原厂动力表一样，发动机和电机都算。负数是能量回收') + '</p></div>';
@@ -278,6 +302,7 @@ function bindZonePad() {
 }
 let busy = 0; const cars = () => call({act: 'cars'}).then(r => { MINE = r.cars || []; for (const c of MINE) tplOf['my.' + c.id] = c; draw(); }, () => 0);
 const DO = {
+  camOpen: () => { eyesOn = true; draw(); }, camAsk: () => camDo({act: 'camAsk'}), camAgain: () => camDo({act: 'camAgain'}), camWindow: () => camDo({act: 'camWindow'}), camTry: o => camDo({act: 'camTry', side: o}),
   project(o) { const q = out(o), go = p => call({act: 'project', out: o, display: q.pick, parked: p}).then(poll, e => { if (e.why === 'ask') ask('车停好了吗？', '第一次投' + q.name + '要停好车、挂 P 挡。\n投上去以后有 15 秒看画面正不正常，不点“正常，保留”就自动收回。', [['取消'], ['停好了', () => go(true), 'go']]); else { say(e.error); poll(); } }); go(false); },
   stop: o => { const t = out(o).state === 'trial'; run({act: 'stop', out: o}).then(r => { if (r && t && S.draw != null && S.draw !== 'old') ask('换一种画法再试？', '可能是这台车机显示不了现在的画法。换一种，再投一次看看。', [['不用了'], ['换', () => run({act: 'draw', v: S.draw ? 'old' : 'soft'}, '已换，再投一次'), 'go']]); }); }, confirm: o => run({act: 'confirm', out: o}, '已保留，下次直接投'), unlock: o => run({act: 'unlock', out: o}), restore: o => run({act: 'restore', out: o}, '已清掉'), restoreAll: () => run({act: 'restoreAll'}, '已恢复原厂画面'), qnx: () => run({act: 'qnxlink', on: true}), source: o => run({act: 'source', name: o}), tools: () => run({act: 'tools'}), look: () => run({act: 'update', do: 'look'}), mapAsk: () => run({act: 'mapAsk'}), mapStop: () => run({act: 'mapStop'}), widget: () => run({act: 'widget'}),
   heatOn: () => call({act: 'steerHeat', on: true}).then(r => { if (r && r.msg) say(r.msg); poll(); }, e => { say(e.error); poll(); }),
@@ -348,7 +373,7 @@ function uploadMediaFiles(files) {
   chain.then(() => { if (okN) say('已上传 ' + okN + ' 个轮播文件'); poll(); });
 }
 $('#body').addEventListener('click', e => {
-  const x = e.target.closest('[data-do],[data-seg],[data-card],[data-sw],[data-paint],[data-zdo],[data-zsel],[data-zwhat]'); if (!x || x.disabled) return; const d = x.dataset;
+  const x = e.target.closest('[data-cset],[data-csw],[data-seat],[data-look],[data-eye],[data-do],[data-seg],[data-card],[data-sw],[data-paint],[data-zdo],[data-zsel],[data-zwhat]'); if (!x || x.disabled) return; const d = x.dataset;
   if (d.zsel != null) { const k = d.zkind || 'hud', st = zState[k]; st.sel = +d.zsel; st.add = 0; shown = ''; draw(); return; }
   if (d.zwhat) {
     const k = d.zkind || 'hud', cfg = ZCFG[k], st = zState[k], zs = parseZones(k, S.set[cfg.zKey]);
@@ -369,11 +394,13 @@ $('#body').addEventListener('click', e => {
     else if (d.zdo === 'clear') { st.sel = 0; st.add = 1; const ch = {}; ch[cfg.cKey] = true; ch[cfg.zKey] = ''; shown = ''; web(ch); }
     return;
   }
+  if (d.cset) return cset(d.cset, isNaN(d.v) ? d.v : +d.v); if (d.csw) return cset(d.csw, !S.cams.set[d.csw]); if (d.eye) { eye = eye === d.eye ? null : d.eye; return draw(); } if (d.seat != null) return camDo({act: 'camSeat', id: eye, seat: d.seat});
+  if (d.look) { const k = S.cams.list.filter(q => q.id === eye)[0].look; return camDo({act: 'camLook', id: eye, look: d.look === 'turn' ? {turn: (k.turn + 90) % 360} : {flip: !k.flip}}); }
   if (d.do) return DO[d.do](d.o); if (d.paint != null) return web({paint: d.paint}); if (d.card) return web({[d.card]: d.v}); if (d.seg === 'demo') return run({act: 'demo', on: !!d.v, scene: d.v || 'drive'}); if (d.seg === 'draw') return run({act: 'draw', v: d.v});
   if (d.seg === 'mediaSec') return web({mediaSec: +d.v});
   if (d.seg) { web({[d.seg]: d.v}); if (d.v === 'map' && !S.set.mapOk) DO.mapAsk(); return; } if (d.sw === 'auto') return run({act: 'auto', on: !S.auto}, !S.auto && S.fgOnly ? '已打开。离开本应用时，画面也留着' : ''); if (d.sw === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (d.sw) { zState.hud.add = 0; zState.cluster.add = 0; shown = ''; return web({[d.sw]: !S.set[d.sw]}); }
 });
-let rt = 0; $('#body').addEventListener('input', e => { const k = e.target.dataset.r; if (!k) return; busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = FMT[k](v); clearTimeout(rt); rt = setTimeout(() => call({act: 'web', set: {[k]: v}}).catch(() => 0), 40); }); $('#body').addEventListener('change', e => { const k = e.target.dataset.r; if (!k) return; busy = 0; web({[k]: +e.target.value}); });
+let rt = 0; $('#body').addEventListener('input', e => { const c = e.target.dataset.cr; if (c) { busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = CFMT[c](v); clearTimeout(rt); rt = setTimeout(() => call({act: 'camLook', id: eye, look: {[c]: v}}).catch(() => 0), 150); return; } const k = e.target.dataset.r; if (!k) return; busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = FMT[k](v); clearTimeout(rt); rt = setTimeout(() => call({act: 'web', set: {[k]: v}}).catch(() => 0), 40); }); $('#body').addEventListener('change', e => { const c = e.target.dataset.cr; if (c) { busy = 0; clearTimeout(rt); camDo({act: 'camLook', id: eye, look: {[c]: +e.target.value}}); return; } const k = e.target.dataset.r; if (!k) return; busy = 0; web({[k]: +e.target.value}); });
 let pt = 0, heard = null; function poll() { clearTimeout(pt); return call({act: 'state'}).then(r => { const first = !S; S = r; const q = r.say; if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); news(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#top').dataset.e = e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.outs.some(o => o.state === 'trial') || S.up && S.up.step || S.steerHeat && (S.steerHeat.busy || S.steerHeat.learning)) ? 300 : 1000); }); }
 
 /* ---------------------------------------------------------------- 左边的三维车 */

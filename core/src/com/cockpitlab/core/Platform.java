@@ -1,5 +1,6 @@
 package com.cockpitlab.core;
 
+import com.cockpitlab.core.cam.Eyes;
 import com.cockpitlab.core.cap.Capture;
 import com.cockpitlab.core.cap.Tape;
 import com.cockpitlab.core.gfx.Gfx;
@@ -76,6 +77,9 @@ public interface Platform extends Guard.Clock {
 
     /** 诊断报告里的环境信息，不含车架号、位置、序列号 */
     Map<String, Object> facts();
+
+    /** 摄像头和小窗。没有就返回 null */
+    default Eyes eyes() { return null; }
 
     /** 应用自己的更新。仿真器里没有，返回 null */
     default Updater updates() { return null; }

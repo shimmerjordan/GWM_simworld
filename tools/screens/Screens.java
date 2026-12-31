@@ -27,7 +27,7 @@ import java.util.List;
  * 系统自带的“模拟辅助显示设备”会把中控画面镜像过去，中控上又叠着副屏的小窗，互相触发重画，能把系统拖到卡死，所以不用。
  *
  * 由 tools/emu.py 通过 adb shell 启动：app_process / com.cockpitlab.screens.Screens cluster:1920x720/160 hud:480x240/160
- * 本机套接字 cockpit-screens，一行一条命令：list | shot 名字 | quit
+ * 本机套接字 cockpit-screens，一行一条命令：list | shot 名字 | raw 名字 | quit。raw 是不压缩的 RGBA，自检里数像素用
  */
 public final class Screens {
     private static final class One implements ImageReader.OnImageAvailableListener {
@@ -56,8 +56,15 @@ public final class Screens {
         synchronized Bitmap shot() {
             Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             if (last == null) { b.eraseColor(0xFF000000); return b; }
+            b.copyPixelsFromBuffer(raw());
+            return b;
+        }
+
+        synchronized ByteBuffer raw() {
+            ByteBuffer dst = ByteBuffer.allocate(w * h * 4);
+            if (last == null) return dst;
             Image.Plane p = last.getPlanes()[0];
-            ByteBuffer src = p.getBuffer(), dst = ByteBuffer.allocate(w * h * 4);
+            ByteBuffer src = p.getBuffer();
             byte[] row = new byte[w * 4];
             for (int y = 0; y < h; y++) {
                 src.position(y * p.getRowStride());
@@ -66,8 +73,7 @@ public final class Screens {
             }
             src.rewind();
             dst.rewind();
-            b.copyPixelsFromBuffer(dst);
-            return b;
+            return dst;
         }
 
         synchronized String line() { return role + " " + display.getDisplay().getDisplayId() + " " + w + "x" + h + " " + frames; }
@@ -114,6 +120,7 @@ public final class Screens {
         for (One x : ALL) {
             if (l.equals("list")) o.write((x.line() + "\n").getBytes("UTF-8"));
             else if (l.equals("shot " + x.role)) x.shot().compress(Bitmap.CompressFormat.PNG, 100, o);
+            else if (l.equals("raw " + x.role)) o.write(x.raw().array());
         }
         o.flush();
     }

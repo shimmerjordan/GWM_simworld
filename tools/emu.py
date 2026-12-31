@@ -9,7 +9,7 @@
   python tools/emu.py shot 文件.png [cluster|hud]       截中控，或截某块副屏上真正显示的画面
   python tools/emu.py view                              在电脑上开一个窗口，实时看仪表和 HUD
   python tools/emu.py car speed=60 gear=D soc=70        改虚拟车辆的数据，应用从标准车辆接口读到，和实车走同一条路
-                                                        可用：speed gear rpm soc fuel range temp coolant power ignition turn
+                                                        可用：speed gear rpm soc fuel range temp coolant power ignition
   python tools/emu.py check                             检查送图线程：副屏不取画面时，界面不能被拖住
   python tools/emu.py stop
 """
@@ -56,7 +56,7 @@ def make_avd(mem):
         # 应用可用区 2736×980，再加系统栏，凑成坦克400 的 2880×1080
         'hw.lcd.width': '2880', 'hw.lcd.height': '1080', 'hw.lcd.density': '160', 'hw.initialOrientation': 'landscape',
         'hw.gpu.enabled': 'yes', 'hw.gpu.mode': 'auto', 'hw.keyboard': 'yes', 'hw.mainKeys': 'no', 'hw.accelerometer': 'yes',
-        'hw.gps': 'yes', 'hw.audioInput': 'no', 'hw.audioOutput': 'no', 'hw.camera.back': 'none', 'hw.camera.front': 'none', 'hw.sdCard': 'no',
+        'hw.gps': 'yes', 'hw.audioInput': 'no', 'hw.audioOutput': 'no', 'hw.camera.back': 'emulated', 'hw.camera.front': 'emulated', 'hw.sdCard': 'no',
         'disk.dataPartition.size': '2G', 'fastboot.forceColdBoot': 'yes', 'showDeviceFrame': 'no', 'skin.name': '2880x1080', 'skin.path': '_no_skin',
     }
     (d / 'config.ini').write_text(''.join(f'{k}={v}\n' for k, v in cfg.items()), encoding='utf-8')
@@ -251,7 +251,6 @@ CAR = {
     'coolant': [(0x11600301, float)],
     'power': [(0x1160030C, lambda v: -float(v) * 1e6)],
     'ignition': [(0x11400409, int)],
-    'turn': [(0x11400408, int)],
 }
 
 

@@ -39,6 +39,26 @@ function pick(v) { view = localStorage.view = v; $$('#view button').forEach(b =>
 $$('#view button').forEach(b => b.onclick = () => pick(b.dataset.v)); $$('#lay button').forEach(b => { const k = b.dataset.l; b.classList.toggle('on', !!show[k]); b.onclick = () => { show[k] = show[k] ? 0 : 1; b.classList.toggle('on', !!show[k]); localStorage.show = JSON.stringify(show); }; });
 new ResizeObserver(place).observe($('#m')); pick(view);
 
+/* 小窗：车机上是单独的窗口，这里摆在同样的位置上。数据和点、拖都走应用那边 */
+const PANES = {}; function windows(l) {
+  const have = {}; for (const p of l) {
+    const id = p.where + p.what + p.cam + p.title + p.w + 'x' + p.h, s = SCR[p.where === 'cluster' ? 'cluster' : 'center']; have[p.where] = 1; let e = PANES[p.where];
+    if (e && e.id !== id) { e.el.remove(); e = null; }
+    if (!e) {
+      const d = document.createElement('div'); e = PANES[p.where] = {id, el: d, p}; d.className = 'pane ' + p.where; Object.assign(d.style, {width: p.w + 'px', height: p.h + 'px', borderRadius: (p.what === 'text' ? p.h / 2 : p.h * .05) + 'px'});
+      if (p.what === 'text') { d.textContent = p.title; d.style.font = '600 ' + p.h * .46 + 'px/' + p.h + 'px sans-serif'; }
+      else if (p.what === 'gauge') { d.innerHTML = '<iframe src=float.html width=640 height=320 style="transform:scale(' + p.w / 640 + ')"></iframe>'; }
+      else { d.innerHTML = '<img alt=""><b></b>'; const b = d.lastChild, z = p.h * .062; b.textContent = p.title; Object.assign(b.style, {left: p.h * .03 + 'px', top: p.h * .03 + 'px', font: '600 ' + z + 'px/' + p.h * .1 + 'px sans-serif', padding: '0 ' + z * .7 + 'px', borderRadius: p.h * .02 + 'px'}); const im = d.firstChild, next = () => { if (d.parentNode) im.src = '/cam/' + p.cam + '?t=' + Date.now(); }; im.onload = () => setTimeout(next, 60); im.onerror = () => setTimeout(next, 500); setTimeout(next, 0); }
+      if (p.where === 'float') { const u = document.createElement('u'), z = Math.max(56, p.h * .17); u.textContent = '×'; Object.assign(u.style, {width: z + 'px', font: z * .7 + 'px/' + z + 'px sans-serif'}); d.appendChild(u); }
+      if (p.where !== 'note') { let g = null; d.onpointerdown = v => { d.setPointerCapture(v.pointerId); g = {x: v.clientX, y: v.clientY, px: e.p.x, py: e.p.y, go: false}; }; d.onpointermove = v => { if (!g || p.where !== 'float') return; const k = s.w / s.el.getBoundingClientRect().width, dx = (v.clientX - g.x) * k, dy = (v.clientY - g.y) * k; if (!g.go && Math.hypot(dx, dy) < 24) return; g.go = true; e.hold = performance.now() + 400; g.nx = Math.max(0, Math.min(2736 - p.w, Math.round(g.px + dx))); g.ny = Math.max(0, Math.min(1080 - p.h, Math.round(g.py + dy))); put(e, s, g.nx, g.ny); }; d.onpointerup = v => { const q = g; g = null; if (!q) return; if (q.go) act({do: 'paneMove', where: p.where, x: q.nx, y: q.ny}); else if (p.where !== 'float' || v.target.tagName === 'U' || document.elementsFromPoint(v.clientX, v.clientY).some(z => z.tagName === 'U' && z.parentNode === d && z.style.display === 'block')) act({do: 'paneClose', where: p.where}); else { const u = d.querySelector('u'); u.style.display = u.style.display === 'block' ? '' : 'block'; } }; }
+      if (s === SCR.cluster) s.in.insertBefore(d, s.ctx.over.canvas); else s.in.appendChild(d);
+    }
+    e.p = p; if (!(e.hold > performance.now())) put(e, s, p.x, p.y);
+  }
+  for (const k in PANES) if (!have[k]) { PANES[k].el.remove(); delete PANES[k]; }
+}
+const put = (e, s, x, y) => { e.el.style.left = x + (s === SCR.center ? 144 : 0) + 'px'; e.el.style.top = y + 'px'; };
+
 /* 重放采集时虚拟车是停着的，原厂那几层改按录像里的值画 */
 const LEVER = {P: 0, D: 5, N: 6, R: 7, M: 8}, MODES = ['std', '4h', 'snow', 'mud', 'sand', 'low'], tape = {run: 0, x: 0, y: 0};
 function taped(s, dt) {
@@ -57,7 +77,7 @@ let last = 0; function frame(t) {
     for (const l in x.ctx) if (l !== 'mask') { const g = x.ctx[l]; g.clearRect(0, 0, x.w, x.h); if (!x.on) continue; g.save(); if (l === 'under' && show.under) Factory.clusterUnder(g, s); else if (l === 'over' && show.over) (k === 'hud' ? Factory.hudOver : Factory.clusterOver)(g, s); else if (l === 'road') { Factory.road(g, x.w, x.h, s, t); if (holes.hud && show.ours) { const h = holes.hud; Factory.map(g, h[0], h[1], h[2], h[3], s); } } else if (l === 'hole' && holes.cluster && show.ours && open) { const h = holes.cluster; Factory.map(g, h[0], h[1], h[2], h[3], s); } g.restore(); }
     const q = stats[k] || {}; x.cap.innerHTML = '<b>' + x.name + '</b><span>' + (ice ? '<i>画面冻住了</i>' : low ? '<i>投到了原厂画面下面的那块屏，看不见</i>' : !open ? '没有投屏' : (q.fps || 0) + ' 帧/秒　每帧 ' + (q.ms || 0) + ' 毫秒') + '</span>' + (q.err ? '<i>' + q.err + '</i>' : '');
   }
-  SCR.cluster.ctx.mask.canvas.style.display = show.mask ? '' : 'none'; SCR.center.cap.innerHTML = '<b>中控</b>'; SCR.center.frame.style.visibility = s && !s.app ? 'hidden' : '';
+  SCR.cluster.ctx.mask.canvas.style.display = show.mask ? '' : 'none'; windows(s && show.ours && s.panes || []); SCR.center.cap.innerHTML = '<b>中控</b>'; SCR.center.frame.style.visibility = s && !s.app ? 'hidden' : '';
 }
 requestAnimationFrame(frame);
 
@@ -79,12 +99,14 @@ const side = $('#side'); side.innerHTML = `
 <div class=row><label>左前胎压</label><input type=range data-k=tp0 min=120 max=360 step=1><output></output></div><div class=row><label>坡度</label><input type=range data-k=pitch min=-35 max=35 step=.5><output></output></div><div class=row><label>侧倾</label><input type=range data-k=roll min=-35 max=35 step=.5><output></output></div>
 <div class=row><button data-t=nav>正在导航</button><button data-t=music>正在放歌</button></div></section>
 <section><h2>原厂 HUD 的开关</h2><div class=row><button data-t=hudSw>总开关</button><button data-t=hudDrv>辅助驾驶显示</button><button data-t=hudNavi>导航显示</button></div></section>
+<section><h2>摄像头和小窗</h2><div class=row><button data-m=none>一路都没有</button><button data-m=allow>没给摄像头权限</button><button data-m=window>没给悬浮窗权限</button><button data-m=broken>右边坏了</button></div></section>
 <section><h2>故障</h2><div class=row><button id=cut>日志停了</button><button data-d=drop>连接断开</button><button data-d=crash>应用崩溃</button><button data-d=reboot>车机重启</button></div><div class=row><button data-j=2>仪表冻住</button><button data-j=3>HUD 冻住</button><button data-c=restore>恢复原厂</button><button data-c=project>重新投屏</button></div></section>`;
 let hold = {}; const send = (k, v) => { hold[k] = performance.now() + 500; act({set: {[k]: +v}}); }, TX = {wheel: v => Math.round(v) + '°', throttle: v => Math.round(v * 100) + '%', brake: v => Math.round(v * 100) + '%', fuel: v => (+v).toFixed(1) + '%', soc: v => Math.round(v) + '%', tp0: v => (v / 100).toFixed(1), pitch: v => (+v).toFixed(0) + '°', roll: v => (+v).toFixed(0) + '°'};
 $$('#side [data-k]').forEach(e => { let w = 0; e.oninput = () => { const t = performance.now(); if (e.nextElementSibling && e.nextElementSibling.tagName === 'OUTPUT') e.nextElementSibling.textContent = TX[e.dataset.k](e.value); hold[e.dataset.k] = t + 700; clearTimeout(w); w = setTimeout(() => send(e.dataset.k, e.value), 30); }; if (/throttle|brake|wheel/.test(e.dataset.k)) e.onchange = () => { clearTimeout(w); setTimeout(() => send(e.dataset.k, 0), 60); }; });
 $$('#side [data-t]').forEach(e => e.onclick = () => { const k = e.dataset.t, v = truth && truth.in[k] > 0 ? 0 : 1; send(k, v); });
 $$('#scene button').forEach(b => b.onclick = () => act({do: 'scene', id: b.dataset.s})); $$('#lever button').forEach(b => b.onclick = () => send('lever', b.dataset.v)); $$('#turn button').forEach(b => b.onclick = () => send('turn', truth && truth.in.turn === +b.dataset.v ? 0 : b.dataset.v));
 $$('[data-d]').forEach(b => b.onclick = () => act({do: b.dataset.d})); $$('[data-j]').forEach(b => b.onclick = () => act({do: 'jam', display: truth && truth.jam === +b.dataset.j ? -1 : +b.dataset.j})); $('#cut').onclick = () => act({do: 'cut', on: !(truth && truth.logOff)});
+const cams = {none: 0, allow: 0, window: 0, broken: 0}; $$('[data-m]').forEach(b => b.onclick = () => { const k = b.dataset.m; cams[k] = 1 - cams[k]; b.classList.toggle('on', !!cams[k]); act({do: 'cams', none: !!cams.none, allow: !cams.allow, window: !cams.window, broken: !!cams.broken}); });
 $('[data-c=restore]').onclick = () => call({act: 'restore'}); $('[data-c=project]').onclick = async () => { for (const [out, k] of [['cluster', 2], ['hud', 3]]) { await call({act: 'unlock', out}); if (await call({act: 'project', out, display: k, parked: true})) await call({act: 'confirm', out}); } };
 post('/sim/do', {do: 'caps'}).then(l => { for (const c of l) $('#cap').add(new Option(c.id + '　' + c.mb + ' MB', c.id)); }); $('#capgo').onclick = () => truth && truth.replay ? act({do: 'stopReplay'}) : $('#cap').value ? act({do: 'replay', id: $('#cap').value}) : say('先选一个采集');
 /* 键盘开车 */

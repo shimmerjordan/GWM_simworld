@@ -52,6 +52,7 @@ public final class DebugApi implements HttpServer.Handler {
         }));
         else if (at.equals("GET /api/logs")) logs(q, r);
         else if (at.equals("GET /api/shot")) shot(q, r);
+        else if (at.equals("GET /api/cam")) c.cams.live(q, r, who);
         else if (at.equals("GET /api/report")) r.json(report());
         else if (at.equals("GET /api/report.zip")) r.bytes(200, "application/zip", zip());
         else if (at.equals("GET /api/files")) r.json(Json.map("items", c.files.list(q.q("root", ""), q.q("path", ""))));
@@ -230,7 +231,8 @@ public final class DebugApi implements HttpServer.Handler {
         String[] a = {"pick", "选屏", "project", "投屏", "confirm", "画面正常，保留", "stop", "停止", "restore", "恢复原厂", "unlock", "解除锁定", "demo", "切换数据", "scene", "换场景",
                 "theme", "换主题", "qnxlink", "QNX 实车数据", "web", "改画面设置", "fgonly", "仅前台投屏", "install", "安装", "update", "更新",
                 "steerHeat", "方向盘加热", "steerHeatLearn", "标定方向盘加热", "steerHeatClear", "清除加热标定", "steerHeatSettings", "无障碍设置", "steerHeatDump", "查看空调控件树",
-                "mediaMove", "调整轮播顺序", "mediaDrop", "删除轮播媒体"};
+                "mediaMove", "调整轮播顺序", "mediaDrop", "删除轮播媒体",
+                "camSet", "改摄像头设置", "camSeat", "认摄像头", "camLook", "调摄像头画面", "camTry", "试一下转向小窗", "camAsk", "要摄像头权限", "camWindow", "要悬浮窗权限", "camAgain", "重新启用摄像头"};
         for (int i = 0; i < a.length; i += 2) if (a[i].equals(act)) return a[i + 1];
         return act;
     }
@@ -286,7 +288,11 @@ public final class DebugApi implements HttpServer.Handler {
             String t = c.pf.install(f);
             c.box.step("安装", who + " 请求安装 " + f.getName() + "：" + t);
             return Json.map("ok", true, "msg", t);
-        } else throw new Halt(400, "没有这个动作：" + act);
+        } else {
+            Object v = c.cams.act(act, m, false);
+            if (v == null) throw new Halt(400, "没有这个动作：" + act);
+            return v;
+        }
         return null;
     }
 }

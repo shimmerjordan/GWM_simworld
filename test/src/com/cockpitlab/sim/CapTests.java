@@ -5,6 +5,7 @@ import com.cockpitlab.core.cap.Adb;
 import com.cockpitlab.core.cap.Capture;
 import com.cockpitlab.core.cap.Mask;
 import com.cockpitlab.core.cap.Peek;
+import com.cockpitlab.core.cap.Peers;
 import com.cockpitlab.core.cap.Qnx;
 import com.cockpitlab.core.cap.Steps;
 import com.cockpitlab.core.json.Json;
@@ -156,6 +157,17 @@ final class CapTests {
                         "dumpsys battery", "dumpsys battery set level 5", "dumpsys car_service day-night-mode night", "dumpsys display x", "dumpsys activity service x", "svc wifi disable", "cmd overlay enable x", "logcat -c", "screencap -p /sdcard/a.png",
                         "getprop;reboot", "getprop|sh", "getprop > /sdcard/a", "getprop\nreboot", "cat /data/a", "cat /dev/block/sda", "cat /vendor/etc/../../data/a", "cat /proc/1/mem", "cat /sys/power/state", "ls -lR /", "ls -lR /data", "sh", "su"})
                     yes(Adb.refuse(s) != null, "不该放行：" + s);
+            });
+            g.test("网络表里只挑和 QNX 的连接，车外的不记", () -> {
+                String tail = " 00000000:00000000 02:000A7B1C 00000000 10066        0 123456 2 0000000000000000 20 4 30 10 -1";
+                Peers.Row r = Peers.of("  12: 650212C1:EE7F 640212C1:EA6C 01" + tail);
+                eq(10066, r.uid);
+                eq("本机 61055 ↔ 193.18.2.100:60012", r.toString());
+                eq("本机 61055 ↔ 193.18.2.100:60012", Peers.of("   3: 0000000000000000FFFF0000650212C1:EE7F 0000000000000000FFFF0000640212C1:EA6C 01" + tail).toString());
+                // 在等人来连的、连着外网的、表头
+                eq(null, Peers.of("   0: 650212C1:EA61 00000000:0000 0A" + tail));
+                eq(null, Peers.of("   1: E5C6620A:B1D2 0101A8C0:01BB 01" + tail));
+                eq(null, Peers.of("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode"));
             });
             g.test("个人信息在落盘前就涂掉，车上的数不受影响", () -> {
                 String[] hide = {"vin LGWFF7A53PH123456 ok", "mac 02:1a:2B:3c:4d:5e", "call 13812345678 end", "imei 861234567890123", "iccid=89860012345678901234", "password=abc123", "\"ssid\": \"我家\"", "wifi.psk = hunter22",

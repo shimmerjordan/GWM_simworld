@@ -1,9 +1,11 @@
 package com.cockpitlab.sim;
 
+import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -26,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -190,6 +193,8 @@ public final class FakeQnx implements Closeable {
             case "door", "belt" -> log("HMI.467015", "HMI", "[WarningPageCtr.cpp][364] doorWarn=" + (int) get("door") + " seatWarn=" + (int) get("belt") + " m_doorWarn=0 m_seatWarn=0 value=" + (get("door") > 0 ? 1 : 3));
             case "turnL", "turnR" -> log("avasSvr.1753217", "slog", "[signalAdapter][1477]R_PBOX1_" + (k.equals("turnL") ? "L" : "R") + "TurnLmpSts_R_PBox value:" + n);
             case "lock" -> log("HMI.467015", "HMI", "[PowerManager.cpp][102] lock cur=" + n + ",pre=" + (1 - n));
+            // 挡杆：0 P、5 D、6 N、7 R
+            case "lever" -> log("PRO.1654907", "PRO", "broadcast 4259857,0 " + n + " ;  ");
             case "speed", "soc" -> { }
             default -> log("sim.1", "sim", "SIM_ONLY " + k + "=" + n);
         }
@@ -419,11 +424,25 @@ public final class FakeQnx implements Closeable {
             q.driven = true;
             new Replay(q, new File(a[1]), a.length > 2 ? Double.parseDouble(a[2]) : 0, null);
         }
-        Map<String, Integer> gear = new HashMap<>(Map.of("n", 0));
+        // 从键盘这一头一行一个“名字 数”，比如 turnL 1。发过一次，挡位就不再自己换
+        AtomicBoolean hand = new AtomicBoolean();
+        Thread in = new Thread(() -> {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(System.in))) {
+                for (String l; (l = r.readLine()) != null; ) {
+                    String[] p = l.trim().split(" ");
+                    if (p.length != 2) continue;
+                    hand.set(true);
+                    q.put(p[0], Double.parseDouble(p[1]));
+                }
+            } catch (IOException | NumberFormatException e) { System.out.println("读不懂：" + e); }
+        });
+        in.setDaemon(true);
+        in.start();
+        int gear = 0;
         Set<String> told = new TreeSet<>();
         while (true) {
             Thread.sleep(5000);
-            q.put("gear", gear.merge("n", 1, Integer::sum) % 4);
+            if (!hand.get()) q.put("gear", ++gear % 4);
             for (String c : q.ran) if (told.add(c)) System.out.println("收到 " + c);
         }
     }

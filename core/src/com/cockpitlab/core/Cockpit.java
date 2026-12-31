@@ -1,5 +1,6 @@
 package com.cockpitlab.core;
 
+import com.cockpitlab.core.cam.Cams;
 import com.cockpitlab.core.cap.Capture;
 import com.cockpitlab.core.demo.Demo;
 import com.cockpitlab.core.gfx.Gfx;
@@ -67,6 +68,7 @@ public final class Cockpit {
     public final Capture cap;
     public final QnxFeed qnxFeed;
     public final SteerHeat steerHeat;
+    public final Cams cams;
     public final CenterUi ui;
     /** 网页画面用的实时数据 */
     public final Live live;
@@ -122,6 +124,7 @@ public final class Cockpit {
         steerHeat = new SteerHeat(prefs);
         files.root("captures", "采集包", cap.folder(), false);
         http = new HttpServer(new DebugApi(this));
+        cams = new Cams(this, pf.eyes());
         ui = new CenterUi(this);
         box.step("启动", "座舱工坊 " + pf.version() + (guard.safeMode() ? "，安全模式" : ""));
         for (String f : guard.notes()) box.info("保护", f);
@@ -159,6 +162,7 @@ public final class Cockpit {
     public void stop() {
         if (!running) return;
         for (Guard.Out o : guard.all()) if (live(o)) stopOut(o.name, "应用退出");
+        cams.stop();
         if (qnxFeed.enabled()) qnxFeed.stop();
         if (carOn()) { pf.carLink(false); guard.end(Guard.LINK); }
         guard.quit();
@@ -214,6 +218,7 @@ public final class Cockpit {
         while (running) {
             long up = pf.up();
             demo.step(up);
+            cams.step(up);
             if (up - lastSecond >= 1000) {
                 lastSecond = up;
                 // 数心跳而不是比时间：车机休眠再唤醒时钟会跳一大段，比时间会误判成卡死
@@ -258,7 +263,7 @@ public final class Cockpit {
         while (running) {
             box.flush();
             long up = pf.up(), slow = prefs.slowest();
-            if (up - lastSecond >= 1000) { lastSecond = up; guard.beat(); }
+            if (up - lastSecond >= 1000) { lastSecond = up; guard.beat(); cams.tick(up); }
             if (up - saved >= 30000) { saved = up; remember(); }
             if (slow >= told * 2) { told = slow; box.warn("存储", "车机存储很慢，存一次设置花了 " + slow + " 毫秒"); }
             try { Thread.sleep(100); } catch (InterruptedException e) { return; }
@@ -311,6 +316,7 @@ public final class Cockpit {
         sig.put(s, v, src, prio, now);
         live.put(s.key, v, now);
         if (s == Sig.ODO) live.trip(now, pf.wall());
+        if (s == Sig.TURN) cams.turned((int) v, now);
         if (s == Sig.SPEED && v > 5 && sig.isDemo()) {
             pf.runUi(new Runnable() {
                 @Override public void run() { if (sig.isDemo()) { demo(false); ui.toast("车在行驶，已退出演示数据"); } }
@@ -378,7 +384,10 @@ public final class Cockpit {
     }
 
     public void dropSource(String src) {
-        for (Sig s : truth.dropFrom(src)) live.drop(s.key);
+        for (Sig s : truth.dropFrom(src)) {
+            live.drop(s.key);
+            if (s == Sig.TURN) cams.turned(0, pf.up());
+        }
         sig.dropFrom(src);
     }
 
@@ -1070,7 +1079,7 @@ public final class Cockpit {
         return Json.map("version", pf.version(), "name", hello().get("name"), "safeMode", guard.safeMode(), "findings", guard.findings(),
                 "demo", sig.isDemo(), "scene", demo.scene(), "parked", pk, "outs", outs, "screens", scr, "signals", vals,
                 "sources", srcs, "run", run, "theme", theme.id, "themes", th, "roots", files.roots(), "seq", box.lastSeq(), "logError", box.writeError(),
-                "capture", cap.phase(), "web", web(), "media", media.list(), "looks", oldDraw() ? null : Looks.all(), "steerHeat", steerHeatState(), "up", update());
+                "capture", cap.phase(), "web", web(), "media", media.list(), "looks", oldDraw() ? null : Looks.all(), "steerHeat", steerHeatState(), "cams", cams.state(), "up", update());
     }
 
     /** 应用更新到哪一步了，没有这个功能就是 null */
@@ -1091,6 +1100,8 @@ public final class Cockpit {
         }
         m.put("signals", vals);
         m.remove("roots");
+        // 正在看的是哪部手机，和车况无关
+        Json.obj(m.get("cams")).remove("who");
         m.put("settings", env);
         m.put("slowestSaveMs", prefs.slowest());
         m.put("environment", pf.facts());

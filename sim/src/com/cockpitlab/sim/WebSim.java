@@ -121,6 +121,11 @@ public final class WebSim implements HttpServer.Handler {
                 if (q.path.startsWith("/web/")) asset(r, q.path.substring(5));
                 else if (q.path.startsWith("/cars/")) file(r, safe(Garage.dir(app()), q.path.substring(1)));
                 else if (q.path.startsWith("/media/")) mediaFile(q, r, q.path.substring(7));
+                else if (q.path.startsWith("/cam/")) {
+                    byte[] b = app().cams.peek(q.path.substring(5), 480);
+                    if (b == null) throw new Halt(404, "还没有画面");
+                    r.bytes(200, "image/jpeg", b);
+                }
             }
         }
     }
@@ -250,6 +255,9 @@ public final class WebSim implements HttpServer.Handler {
             m.put("jam", sim.machine.jammed());
             m.put("frozen", new ArrayList<Object>(sim.machine.frozen));
             m.put("logins", qnx.logins());
+            List<Object> panes = new ArrayList<>();
+            if (p != null && c != null) p.eyes.panes().forEach((w, x) -> panes.add(Json.map("where", w, "what", x.what, "cam", x.cam, "title", x.title, "x", x.x, "y", x.y, "w", x.w, "h", x.h)));
+            m.put("panes", panes);
             Replay x = replay;
             if (x != null) m.put("replay", x.state());
             say(out, "data: " + Json.write(m) + "\n\n");
@@ -269,6 +277,16 @@ public final class WebSim implements HttpServer.Handler {
             case "crash" -> sim.crash("仿真：应用突然没了");
             case "reboot" -> sim.reboot("仿真：车机重启");
             case "jam" -> sim.machine.jam((int) Json.num(m, "display", -1));
+            // 手指在小窗上拖、点
+            case "paneMove" -> { if (sim.platform() != null) sim.platform().eyes.moved(Json.str(m, "where", ""), (int) Json.num(m, "x", 0), (int) Json.num(m, "y", 0)); }
+            case "paneClose" -> { if (sim.platform() != null) sim.platform().eyes.closed(Json.str(m, "where", "")); }
+            case "cams" -> {
+                sim.machine.cams = Json.bool(m, "none", false) ? List.of() : SimEyes.FOUR;
+                sim.machine.camAllowed = Json.bool(m, "allow", true);
+                sim.machine.windowAllowed = Json.bool(m, "window", true);
+                sim.machine.camBroken.clear();
+                if (Json.bool(m, "broken", false)) sim.machine.camBroken.put("3", "被别的应用占着");
+            }
             case "caps" -> { return caps(); }
             case "replay" -> {
                 stopReplay();

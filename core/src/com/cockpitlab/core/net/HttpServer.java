@@ -72,9 +72,13 @@ public final class HttpServer {
 
     public static final class Res {
         private final OutputStream out;
+        private final Socket socket;
         boolean sent, close;
 
-        Res(OutputStream out) { this.out = out; }
+        Res(OutputStream out, Socket socket) { this.out = out; this.socket = socket; }
+
+        /** 对方不收了，写的那一头还卡着：直接断开。任何线程可调用 */
+        public void kill() { shut(socket); }
 
         public void json(Object v) throws IOException { json(200, v); }
 
@@ -277,7 +281,7 @@ public final class HttpServer {
         in.reset();
         String first = line(in, 8192);
         if (first == null || first.isEmpty()) return false;
-        Res r = new Res(out);
+        Res r = new Res(out, c);
         Req q = new Req();
         q.peer = c.getInetAddress();
         try {

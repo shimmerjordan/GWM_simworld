@@ -55,6 +55,11 @@ public final class SimPlatform implements Platform {
         /** 模拟方向盘加热无障碍服务：测试与仿真器按需开启 */
         public volatile boolean a11yReady, a11yOpenOk = true, steerHeatFinished, steerHeatLearning;
         public volatile java.util.function.Function<Boolean, String> onSteerHeat;
+        /** 车上的摄像头：有哪几路，让不让用，哪几路是坏的，现在开着几路 */
+        volatile List<com.cockpitlab.core.cam.Eyes.Cam> cams = SimEyes.FOUR;
+        volatile boolean camAllowed = true, windowAllowed = true, failPane;
+        final Map<String, String> camBroken = new ConcurrentHashMap<>();
+        final java.util.concurrent.atomic.AtomicInteger camsOpen = new java.util.concurrent.atomic.AtomicInteger();
 
         public Machine(File dir) { this.dir = dir; }
 
@@ -74,6 +79,7 @@ public final class SimPlatform implements Platform {
     private volatile boolean dead;
     /** 应用是否连着虚拟车的数据接口 */
     volatile boolean linked;
+    final SimEyes eyes = new SimEyes(this);
 
     public SimPlatform(Machine m) {
         this.m = m;
@@ -158,6 +164,8 @@ public final class SimPlatform implements Platform {
     @Override public Map<String, Object> facts() {
         return Json.map("platform", "电脑仿真器", "java", System.getProperty("java.version"));
     }
+
+    @Override public com.cockpitlab.core.cam.Eyes eyes() { return eyes; }
 
     @Override public com.cockpitlab.core.up.Updater updates() { return m.updates; }
 

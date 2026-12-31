@@ -87,6 +87,10 @@ final class Pages {
         try {
             if (u.toString().startsWith(AT) && p != null && !p.contains("..")) {
                 if (p.startsWith("/web/")) return ok(p, Pack.open(app, p.substring(1)));
+                if (p.startsWith("/cam/")) {
+                    byte[] b = App.of(app).cockpit().cams.peek(p.substring(5), 480);
+                    if (b != null) return new WebResourceResponse("image/jpeg", null, 200, "OK", new HashMap<String, String>(), new ByteArrayInputStream(b));
+                }
                 File dir = new File(app.getFilesDir(), "cockpit/garage");
                 if (p.equals("/photo") || p.matches("/cars/[a-z0-9-]{1,32}/model\\.bin")) return ok(p, new FileInputStream(new File(dir, p)));
                 if (p.startsWith("/media/")) {
@@ -97,7 +101,7 @@ final class Pages {
                     }
                 }
             }
-        } catch (IOException e) { /* 没有这个文件，下面回 404 */ }
+        } catch (Exception e) { /* 没有这个文件、摄像头开不了，下面都回 404 */ }
         return new WebResourceResponse("text/plain", "utf-8", 404, "None", new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
     }
 

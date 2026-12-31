@@ -2,7 +2,10 @@ package com.cockpitlab.core.net;
 
 import com.cockpitlab.core.json.Json;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -89,6 +92,23 @@ public final class CarClient {
     public Map<String, Object> get(String path) throws IOException { return get(path, 12000); }
     public Map<String, Object> get(String path, int timeout) throws IOException { return obj(finish(conn("GET", path, timeout))); }
     public byte[] bytes(String path) throws IOException { return finish(conn("GET", path, 12000)); }
+
+    /** 一直开着的回应。close 可以在别的线程上调用，正在读的那一头马上醒 */
+    public static final class Stream implements Closeable {
+        public final DataInputStream in;
+        private final HttpURLConnection c;
+        Stream(HttpURLConnection c) throws IOException { this.c = c; in = new DataInputStream(new BufferedInputStream(c.getInputStream(), 65536)); }
+        @Override public void close() { c.disconnect(); }
+    }
+
+    /** quiet 是多久没有新东西就算断了 */
+    public Stream open(String path, int quiet) throws IOException {
+        HttpURLConnection c = conn("GET", path, quiet);
+        int code = c.getResponseCode();
+        if (code != 200) { finish(c); throw new IOException("车机返回 " + code); }
+        return new Stream(c);
+    }
+
     public Map<String, Object> delete(String path) throws IOException { return obj(finish(conn("DELETE", path, 12000))); }
 
     public Map<String, Object> post(String path, Object body) throws IOException {

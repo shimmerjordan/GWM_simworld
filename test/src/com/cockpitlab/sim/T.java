@@ -80,6 +80,7 @@ final class T {
         CapTests.add();
         LiveTests.add();
         UpTests.add();
+        CamTests.add();
         List<Group> gs = new ArrayList<>();
         List<Thread> ts = new ArrayList<>();
         for (Map.Entry<String, Suite> e : SUITES.entrySet()) {
