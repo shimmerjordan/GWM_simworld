@@ -31,6 +31,9 @@
 .dots{display:flex;flex-wrap:wrap;margin:.04rem -.07rem .08rem}.dots i{width:.68rem;height:.68rem;border-radius:50%;margin:.07rem;box-shadow:inset 0 0 0 .02rem rgba(255,255,255,.18);cursor:pointer}.dots i.on{box-shadow:0 0 0 .04rem var(--s2),0 0 0 .08rem var(--ac)}
 .back{display:flex;align-items:center;height:.72rem;margin:-.04rem 0 .1rem;font-weight:700;cursor:pointer}.back:before{content:"";width:.17rem;height:.17rem;border:solid var(--tx);border-width:0 0 .035rem .035rem;transform:rotate(45deg);margin:0 .18rem 0 .1rem}
 
+/* 车上读到的数据 */
+.vals{display:grid;grid-template-columns:1fr 1fr;grid-gap:0 .5rem}.phone .vals{grid-template-columns:1fr}.val{display:flex;align-items:center;min-height:.62rem;border-bottom:1px solid var(--line);white-space:nowrap}.val label{flex:none;width:1.7rem;color:var(--t2);font-size:.25rem}.val b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:500}.val small{flex:none;margin-left:.16rem;color:var(--t3);font-size:.21rem}.val.off b{color:var(--t3)}
+
 /* 图片和视频、车衣 */
 .mp{width:1.02rem;height:.6rem;border-radius:.08rem;object-fit:cover;background:#0a0d12;flex:none;margin-right:.18rem}.vid{width:1.02rem;height:.6rem;border-radius:.08rem;background:#162332;color:var(--blue);display:flex;align-items:center;justify-content:center;font-size:.21rem;font-weight:700;flex:none;margin-right:.18rem}.row .x b.cutoff{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 摄像头 */

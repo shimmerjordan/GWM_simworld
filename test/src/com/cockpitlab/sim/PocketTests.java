@@ -155,8 +155,13 @@ final class PocketTests {
                 yes(!s.containsKey("unsent"), "车上的样子被当成手机上改的");
                 eq(null, f.p.file("/media/b.jpg", 0));
                 yes(f.p.file("/photo", 0) != null, "断开以后背景没了");
-                f.quit();
+                // 车机重启的那几秒：连接还没发觉断了，也不能写着“已连接”
                 r.stop();
+                f.car = r.cli;
+                Map<String, Object> l = Json.obj(f.ask("state").get("link"));
+                eq(false, l.get("on"));
+                eq("正在重连", l.get("text"));
+                f.quit();
             });
             g.test("能做的只有页面上那些：配对码要在车里看，乱写的动作说不认识", () -> {
                 NetTests.Rig r = new NetTests.Rig().pair();

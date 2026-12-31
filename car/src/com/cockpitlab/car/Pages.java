@@ -3,6 +3,7 @@ package com.cockpitlab.car;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.view.View;
@@ -67,6 +68,9 @@ final class Pages {
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         w.addJavascriptInterface(bridge, "Bridge");
         w.setWebChromeClient(new WebChromeClient() {
+            /** 视频还没出来时，系统会先放一个灰底的大三角，换成空的 */
+            @Override public Bitmap getDefaultVideoPoster() { return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888); }
+
             @Override public boolean onConsoleMessage(ConsoleMessage m) {
                 if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) host.log(m.message() + " " + Uri.parse(String.valueOf(m.sourceId())).getLastPathSegment() + ":" + m.lineNumber());
                 return true;

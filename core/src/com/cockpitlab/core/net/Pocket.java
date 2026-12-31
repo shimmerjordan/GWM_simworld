@@ -118,6 +118,7 @@ public final class Pocket {
         Map<String, Object> link = new LinkedHashMap<String, Object>(host.link());
         link.put("on", on);
         if (!on && old != null && old == host.car()) link.put("old", true);
+        else if (!on && c != null) link.put("text", "正在重连");
         s.put("link", link);
         if (on) {
             String v = home.pf.version();

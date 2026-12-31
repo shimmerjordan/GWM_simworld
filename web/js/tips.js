@@ -179,7 +179,7 @@ const Tips = (function () {
       drawn: live,
       foot: () => { const u = up(), k = kind(u);
         return k === 'back' ? [['再试一次', 'retry', 'go'], ['知道了', 'close']] : k === 'get' ? whole(u) ? [] : [['取消下载', 'cancel']] : k === 'hold' ? [['立即更新', 'go', 'go'], ['以后再说', 'later']] : k === 'told' ? [['知道了', 'close', 'go'], ['再试一次', 'get']]
-          : k === 'bad' ? [['再试一次', u.can ? 'get' : 'look', 'go']] : k === 'new' ? [['更新', 'get', 'go', ICON.down]].concat(auto ? [['忽略', 'close']] : [], u.skip ? [] : [['忽略此版本', 'skip']]) : k === 'none' && u.now != null ? [[u.ago >= 0 ? '重新检查' : '检查更新', 'look']] : []; },
+          : k === 'bad' ? [['再试一次', u.can ? 'get' : 'look', 'go']] : k === 'new' ? [['更新', 'get', 'go', ICON.down]].concat(auto ? [['忽略', 'close']] : [], u.skip ? [['重新检查', 'look']] : [['忽略此版本', 'skip']]) : k === 'none' && u.now != null ? [[u.ago >= 0 ? '重新检查' : '检查更新', 'look']] : []; },
       on: {look: () => upDo('look'), get: () => { seen.mine = true; upDo('get'); }, go: () => upDo('go'), cancel: () => upDo('later'), later: () => { told(); Sheet.close('update', true); upDo('later'); },
         retry: () => { told(); upDo('ok').then(() => upDo(up().can ? 'get' : 'look')); },
         skip: () => { const v = up().ver; told(); Sheet.close('update', true); upDo('skip'); Sheet.say(v + ' 不再提醒，“设置”里还能更新'); }},

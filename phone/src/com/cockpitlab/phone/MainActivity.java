@@ -35,7 +35,6 @@ public final class MainActivity extends Activity implements Link.Watcher {
     private ConnectPage connect;
     private FilesPage files;
     private CamPage cams;
-    private DataPage data;
     private CapturePage capture;
     private LogPage log;
     /** 盖在主界面上的，最上面的在最前 */
@@ -60,7 +59,6 @@ public final class MainActivity extends Activity implements Link.Watcher {
         connect = new ConnectPage(this);
         files = new FilesPage(this);
         cams = new CamPage(this);
-        data = new DataPage(this);
         capture = new CapturePage(this);
         log = new LogPage(this);
 
@@ -148,7 +146,6 @@ public final class MainActivity extends Activity implements Link.Watcher {
             case "cams": push(cams); break;
             case "capture": push(capture); break;
             case "log": push(log); break;
-            case "data": push(data); break;
             case "remote":
                 if (on()) startActivity(new Intent(this, RemoteActivity.class)); else push(connect);
                 break;

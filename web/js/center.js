@@ -109,10 +109,10 @@ const PAGE = {
       + (lone ? demoBox(s) : '<div class=box>' + row('恢复原厂画面', '收回仪表和 HUD，清掉残影', btn('恢复', 'restoreAll', '', 'bad')) + (PHONE ? row('调试', '', '', 'dbg') : '') + '</div>');
   },
   debug(s) {
-    if (away()) return back('调试') + demoBox(s); const pick = o => { const p = out(o).pick, q = (S.screens || []).filter(x => x.id === p)[0]; return row(out(o).name, q ? '屏 ' + q.id + '，' + q.w + '×' + q.h : '没有找到', btn('清残影', 'restore', o, 'sm') + btn('换一块', 'pick', o, 'sm')); };
+    if (away()) return back('调试') + demoBox(s); if (deep === 'vals') return back('车上读到的数据') + (S.demo ? '<p class="note hot">现在放的是演示数据，先在“调试”页关掉它</p>' : '') + Values.html(); const pick = o => { const p = out(o).pick, q = (S.screens || []).filter(x => x.id === p)[0]; return row(out(o).name, q ? '屏 ' + q.id + '，' + q.w + '×' + q.h : '没有找到', btn('清残影', 'restore', o, 'sm') + btn('换一块', 'pick', o, 'sm')); };
     return (PHONE ? back('调试') : '') + demoBox(s) + '<div class=box><h3>投到哪块屏</h3>' + pick('cluster') + pick('hud') + '</div>'
       + (S.draw != null ? '<div class=box><h3>画法</h3>' + seg('draw', S.draw, [['', '自动'], ['soft', '兼容'], ['old', '旧版']]) + '<p>画面不正常才换，下次投屏生效</p></div>' : '') + '<div class=box><h3>数据来源</h3>' + (S.sources || []).map(q => row(q.name, q.state, q.action ? btn(q.action, 'source', q.name, 'sm') : '')).join('') + '</div>'
-      + '<div class=box>' + row('空调按钮', '方向盘加热找不到按钮时，打开空调画面再点它，然后上报日志', btn('记下来', 'heatDump', '', 'sm', !(S.steerHeat || {}).service)) + (PHONE ? row('采集', '把车上的数据打成一个包，存到手机', '', 'nCapture') + row('车机记录', '', '', 'nLog') + row('信号', '', '', 'nData') : row('采集、日志、信号', '', '', 'tools')) + '</div>';
+      + '<div class=box>' + row('车上读到的数据', '每一项现在是多少、多久以前的', '', 'vals') + row('空调按钮', '方向盘加热找不到按钮时，打开空调画面再点它，然后上报日志', btn('记下来', 'heatDump', '', 'sm', !(S.steerHeat || {}).service)) + (PHONE ? row('采集', '把车上的数据打成一个包，存到手机', '', 'nCapture') + row('车机记录', '', '', 'nLog') : row('采集和日志', '', '', 'tools')) + '</div>';
   }
 };
 
@@ -165,7 +165,7 @@ function needs(w) {
 }
 const NAV = '用高德地图车机版 9.5（公版），开始导航就有，不用另外设置。\n车上自带的高德不往外发这些数据，只能用“地图画面”。', openTab = t => { tab = t; deep = ''; try { history.replaceState(null, '', '?' + (PHONE ? 'phone=1&' : '') + 'tab=' + t); } catch (e) { /* 只是为了重新打开时还在这一页 */ } $('#body').scrollTop = 0; if (t === 'car') carList(); draw(); };
 const DO = Object.assign({
-  tab: openTab, sub: v => { sub[tab] = v; $('#body').scrollTop = 0; draw(); }, up: () => { deep = ''; if (tab === 'debug') tab = 'set'; draw(); }, dbg: () => openTab('debug'), files: () => { deep = 'files'; $('#body').scrollTop = 0; draw(); filesIn(); }, media: () => Sheet.open({id: 'media', title: '图片和视频', on: DO, html: () => mediaBox(S.set, true)}), tip: v => Tips.open(v), navInfo: () => ask('转向、红绿灯、车道', NAV, [['知道了', null, 'go']], null),
+  tab: openTab, sub: v => { sub[tab] = v; $('#body').scrollTop = 0; draw(); }, up: () => { if (deep) deep = ''; else if (tab === 'debug') tab = 'set'; $('#body').scrollTop = 0; draw(); }, dbg: () => openTab('debug'), vals: () => { deep = 'vals'; $('#body').scrollTop = 0; draw(); }, files: () => { deep = 'files'; $('#body').scrollTop = 0; draw(); filesIn(); }, media: () => Sheet.open({id: 'media', title: '图片和视频', on: DO, html: () => mediaBox(S.set, true)}), tip: v => Tips.open(v), navInfo: () => ask('转向、红绿灯、车道', NAV, [['知道了', null, 'go']], null),
   set(v, el) { const k = el.dataset.k; if (k === 'demo') return run({act: 'demo', on: !!v, scene: v || 'drive'}); if (k === 'draw') return run({act: 'draw', v}); if (k === 'wrapHow') { web({wrapHow: v, wrapX: 0, wrapY: 0, wrapSize: 1}); return rig.wrapSee(v); } web({[k]: k === 'mediaSec' ? +v : v}); if (k === 'clusterNav' && v === 'map' && !away()) mapAsk(); Sheet.paint(); },
   sw(v) { if (v === 'bus') return run({act: 'bus', on: !S.bus}); if (v === 'auto') return run({act: 'auto', on: !S.auto}); if (v === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (v === 'lrc') return run({act: 'lrc', on: !(S.song || {}).online}); web({[v]: v === 'motion' ? S.set[v] === false : !S.set[v]}); },
   theme(v) { const again = S.set.theme === v && themed(); web(themed() && S.set.cluster ? {theme: v} : {theme: v, cluster: ''}); if (v === 'photo' && (again || !S.set.photo && !(S.media || []).length)) photoSet(); }, tpl(v) { web({[tab]: v}); needs(tab); }, mine(v) { const q = saved(tab).filter(x => x.id === v)[0]; if (q) { web({[tab]: 'own', [tab + 'Layout']: q.layout}); needs(tab); } },
@@ -179,7 +179,7 @@ const DO = Object.assign({
   heat: v => run({act: 'steerHeat', on: !!v}), heatSet: () => run({act: 'steerHeatSettings'}), heatDump: () => run({act: 'steerHeatDump'}),
   useCar: v => web({car: v}), dropCar: v => ask('删除这个车型？', carName('my.' + v), [['删除', () => call({act: 'dropCar', id: v}).then(() => { carList(); poll(); }, e => say(e.error)), 'bad']]), carFiles: () => call({act: 'carFiles'}).then(r => listed({files: r.files || []}, '把 .car 文件放进车机的 Download 文件夹再来。', path => run({act: 'takeCar', path}, '已导入').then(carList)), e => say(e.error)),
   pickMedia: () => { if (S.pick) return call({act: 'pickMedia'}).then(r => listed(r, '把图片或视频放进车机的 Download 文件夹，或者用手机传过来。', path => run({act: 'takeMedia', path}, '已添加')), e => say(e.error)); chooser('image/jpeg,image/png,image/webp,image/gif,video/*,.mkv', true, addMedia); }, mediaUp: v => run({act: 'mediaMove', name: v, dir: -1}), mediaDrop: v => ask('删除“' + v + '”？', '', [['删除', () => run({act: 'mediaDrop', name: v}), 'bad']]),
-  nLink: () => run({act: 'open', page: 'link'}), nFiles: () => run({act: 'open', page: 'files'}), nCams: () => run({act: 'open', page: 'cams'}), nRemote: () => run({act: 'open', page: 'remote'}), nCapture: () => run({act: 'open', page: 'capture'}), nLog: () => run({act: 'open', page: 'log'}), nData: () => run({act: 'open', page: 'data'}),
+  nLink: () => run({act: 'open', page: 'link'}), nFiles: () => run({act: 'open', page: 'files'}), nCams: () => run({act: 'open', page: 'cams'}), nRemote: () => run({act: 'open', page: 'remote'}), nCapture: () => run({act: 'open', page: 'capture'}), nLog: () => run({act: 'open', page: 'log'}),
   carUp: () => Tips.open('update', 'car'), unSend: () => run({act: 'unsent', do: 'send'}), unDrop: () => ask('手机上改的不要了？', '手机会换成车上现在的样子。', [['不要了', () => run({act: 'unsent', do: 'drop'}), 'bad']])
 }, FILE_DO, CAM_DO);
 function pairSheet() {
@@ -198,14 +198,15 @@ document.body.addEventListener('input', slide); document.body.addEventListener('
 /* ---------------------------------------------------------------- 画页面、问状况 */
 let shown = '', barred = '', linked = ''; function draw() {
   document.querySelectorAll('#tabs button').forEach(b => { b.className = b.dataset.v === tab || PHONE && tab === 'debug' && b.dataset.v === 'set' ? 'on' : ''; }); if (!S || !PICKS) return; document.documentElement.style.setProperty('--ac', TINT[S.set.theme] || '#ff9a2e'); stage(); actBar(); rig.set(S.set);
-  if (!busy) { const h = PAGE[tab](S.set); if (h !== shown) { const e = $('#body'), y = e.scrollTop; e.innerHTML = shown = h; e.scrollTop = y; } } const b = deep === 'files' ? filesBar() : ''; if (b !== barred) { barred = b; $('#bar').innerHTML = b; $('#bar').className = b ? 'on' : ''; }
+  if (!busy) { const h = PAGE[tab](S.set); if (h !== shown) { const e = $('#body'), y = e.scrollTop; e.innerHTML = shown = h; e.scrollTop = y; if (deep === 'vals') Values.tick(e); } } const b = deep === 'files' ? filesBar() : ''; if (b !== barred) { barred = b; $('#bar').innerHTML = b; $('#bar').className = b ? 'on' : ''; }
   if (PHONE) { const t = linkBar(); if (t[1] !== linked) { linked = t[1]; $('#link').innerHTML = t[1]; $('#link').className = t[0]; } } Sheet.paint();
 }
 let pt = 0, heard = null; function poll() {
   clearTimeout(pt); return Promise.all([call({act: 'state'}), PICKS || call({act: 'looks'})]).then(a => { const first = !S, r = a[0], q = r.say, was = away(); PICKS = a[1]; S = r; if (!first && was !== away()) carList(); if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); filesTick(); Tips.tick(); Editor.tick(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#e').textContent = S ? '' : e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.sending || S.carUp && S.carUp.step || S.job && !S.job.over || S.tell && S.tell.busy || S.outs.some(o => o.state === 'trial') || S.up && S.up.step || S.steerHeat && (S.steerHeat.busy || S.steerHeat.learning)) ? 300 : 1000); });
 }
-let it = 0; function loop(now) {
+let it = 0, vt = 0; function loop(now) {
   requestAnimationFrame(loop); if (window.held || document.hidden) return; Live.frame(); const v = big[scr()]; if (still() !== stood) { stood = !stood; stage(); } if (v && !Editor.on) v.tick(now, D); if (Editor.on) Editor.frame(now); else if (!stood) rig.frame(now, D);
+  if (deep === 'vals' && now - vt > 400) { vt = now; Values.tick($('#body')); }
   /* 手机和车机可能同时在改：那边推来的新设置马上用上 */
   if (S && Live.set && !busy && !fresh && !Editor.on && now - it > 200) { it = now; let diff = false; for (const k in Live.set) if (JSON.stringify(Live.set[k]) !== JSON.stringify(S.set[k])) { diff = true; break; } if (diff) { const ver = S.set.mediaVer; S.set = Object.assign({}, S.set, Live.set); if (ver !== S.set.mediaVer) poll(); else draw(); } }
 }
