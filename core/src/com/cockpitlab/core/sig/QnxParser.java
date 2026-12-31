@@ -27,8 +27,12 @@ public final class QnxParser {
     private static final long TURN_HOLD = 900;
     /** avasSvr 写车速比 PRO 早三十毫秒，两边都收的话旧值会盖掉新值，所以 PRO 只当替补 */
     private static final long ESP_FRESH = 400;
-    /** 开关门时两个程序先后差一两毫秒，对不上超过这么久才算数 */
-    private static final long HOOD_WAIT = 600;
+    /** PRO 65578 一行九个数，四个门在第 1、3、5、7 个：左前、右前、左后、右后 */
+    private static final String[] DOORS = {"dFL", null, "dFR", null, "dRL", null, "dRR"};
+    /** 环视程序写的五个门 */
+    private static final String[] AVM_DOORS = {"DriverDoorSts:", "PsngrDoorSts:", "LHRDoorSts:", "RHRDoorSts:", "TrunkDoorSts:"}, AVM_TO = {"dFL", "dFR", "dRL", "dRR", "dT"};
+    /** avasSvr 写的五个门，熄火后也有 */
+    private static final String[] AVAS_DOORS = {"DrvDoorSts", "PassengerDoorSts", "LRDoorSts", "RRDoorSts", "TrunkSts"};
 
     private String lever;
     private int curGear = -1;
@@ -41,8 +45,6 @@ public final class QnxParser {
     private long lampL, lampR;
     private boolean steerRight;
     private double steer = Double.NaN;
-    private int doors, openings;
-    private long hoodAt;
     private final List<Object> targets = new ArrayList<Object>();
     private int targetAt = -1;
     private final double[][] lines = new double[4][];
@@ -52,8 +54,7 @@ public final class QnxParser {
         curGear = -1;
         hvVolt = packCurr = lastFuel = lastSoc = lastRange = lastOdo = lastSpeed = lastPower = lastOutput = lastIgn = steer = Double.NaN;
         espAt = speedAt = lampL = lampR = -100000;
-        turn = lamps = doors = openings = 0;
-        hoodAt = 0;
+        turn = lamps = 0;
         hasTurn = steerRight = false;
         targets.clear();
         targetAt = -1;
@@ -69,7 +70,6 @@ public final class QnxParser {
     public synchronized boolean feed(String line, long now, boolean history, Sink out) {
         if (line == null) return false;
         if (turn != 0 && !history) turnNow(now, out);
-        if (hoodAt != 0 && now - hoodAt > HOOD_WAIT) { hoodAt = 0; out.live("dH", 1); }
         int p = proc(line);
         if (p < 0) return false;
         if (line.startsWith("PRO.", p)) return pro(line, p, now, history, out);
@@ -78,7 +78,7 @@ public final class QnxParser {
         if (line.startsWith("CLST.", p)) return clst(line, p, now, history, out);
         if (line.startsWith("GAUGE.", p)) return gauge(line, p, now, history, out);
         if (line.startsWith("HUD.", p)) return hud(line, p, out);
-        if (line.startsWith("vt_avm", p)) return avm(line, p, now, out);
+        if (line.startsWith("vt_avm", p)) return avm(line, p, out);
         if (line.startsWith("SAFETY.", p)) return safety(line, p, now, history, out);
         return false;
     }
@@ -205,30 +205,25 @@ public final class QnxParser {
             case 5242882: out.live("epb", i); return true;
             case 7798788: if (!history) out.live("rear", i == 255 ? -1 : i); return true;
             case 65575: out.live("belt", i); return true;
-            case 65578: return hood(s, b, now, out);
+            case 65578: return doors(s, b, out);
             case 6553607: out.live("hudSw", i); return true;
             case 9306201: if (in(v, 0, 20)) { out.live("acKw", v); return true; } return false;
             default: return false;
         }
     }
 
-    /** 65578 一行九个数：第一个是左前门。比环视程序报的多出来的那个，推断是机盖 */
-    private boolean hood(String s, int b, long now, Sink out) {
-        int n = 0, seen = 0;
-        for (int i = b; i < s.length() && seen < 8; seen++) {
-            while (i < s.length() && s.charAt(i) == ' ') i++;
-            if (i < s.length() && s.charAt(i) == '1') n++;
-            while (i < s.length() && s.charAt(i) != ' ') i++;
+    /** 尾门不在这一行里。机盖开没开，日志里没有，所以不报 */
+    private static boolean doors(String s, int b, Sink out) {
+        double[] v = new double[DOORS.length];
+        int i = b, n = s.length();
+        for (int k = 0; k < v.length; k++) {
+            while (i < n && s.charAt(i) == ' ') i++;
+            v[k] = num(s, i);
+            if (Double.isNaN(v[k])) return false;
+            while (i < n && s.charAt(i) != ' ') i++;
         }
-        openings = n;
-        hood(now, out);
+        for (int k = 0; k < v.length; k += 2) out.live(DOORS[k], v[k] > 0 ? 1 : 0);
         return true;
-    }
-
-    private void hood(long now, Sink out) {
-        if (openings > Integer.bitCount(doors)) { if (hoodAt == 0) hoodAt = now; return; }
-        hoodAt = 0;
-        out.live("dH", 0);
     }
 
     private boolean speed(double v, long now, Sink out) {
@@ -323,6 +318,7 @@ public final class QnxParser {
             if (ends(s, k, "BrkPedalSts_BCM")) { out.live("brake", v); return true; }
             if (ends(s, k, "DCT5_TGS_LEVER")) return lever((int) v, out);
             if (ends(s, k, "SysPowerMod")) return ignition((int) v, out);
+            for (int i = 0; i < AVAS_DOORS.length; i++) if (ends(s, k, AVAS_DOORS[i])) { out.live(AVM_TO[i], v > 0 ? 1 : 0); return true; }
             return false;
         }
         k = s.indexOf("[AVAS-OTHER]", p);
@@ -509,18 +505,13 @@ public final class QnxParser {
     }
 
     /** 环视程序：五个门、360 开关和当前视角 */
-    private boolean avm(String s, int p, long now, Sink out) {
+    private boolean avm(String s, int p, Sink out) {
         int k = s.indexOf("DriverDoorSts:", p);
         if (k > 0) {
-            int d = 0;
-            String[] key = {"DriverDoorSts:", "PsngrDoorSts:", "LHRDoorSts:", "RHRDoorSts:", "TrunkDoorSts:"}, to = {"dFL", "dFR", "dRL", "dRR", "dT"};
             for (int i = 0; i < 5; i++) {
-                double v = val(s, key[i], k);
-                if (v > 0) d |= 1 << i;
-                out.live(to[i], v > 0 ? 1 : 0);
+                double v = val(s, AVM_DOORS[i], k);
+                if (!Double.isNaN(v)) out.live(AVM_TO[i], v > 0 ? 1 : 0);
             }
-            doors = d;
-            hood(now, out);
             return true;
         }
         k = s.indexOf("[VTVDO_DisplayOnOff]", p);

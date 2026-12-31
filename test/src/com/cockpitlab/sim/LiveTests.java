@@ -101,7 +101,41 @@ final class LiveTests {
                 for (int i = 1; i < 1200; i++) c.at(String.format(Locale.US, "Dec 29 18:%02d:%02d.500 a", i / 60, i % 60), 1000 + i * 1000L);
                 yes(c.lag() < 5, "二十分钟还没跟上，差 " + c.lag());
             });
-            g.test("日志解析：方向、车门、机盖、胎压、模式、HUD 开关", () -> {
+            g.test("日志解析：每扇门各认各的，不报机盖", () -> {
+                String[] key = {"dFL", "dFR", "dRL", "dRR", "dT"}, avas = {"BCM1_DrvDoorSts", "BCM1_PassengerDoorSts", "BCM1_LRDoorSts", "BCM1_RRDoorSts", "BCM1_TrunkSts"};
+                // 总线那一行：四个门隔一个数排一个，尾门不在里面
+                for (int i = 0; i < 4; i++) {
+                    QnxParser p = new QnxParser();
+                    Got o = new Got();
+                    int[] d = new int[8];
+                    d[i * 2] = 1;
+                    StringBuilder b = new StringBuilder("65578,0");
+                    for (int x : d) b.append(' ').append(x);
+                    yes(p.feed(pro(b + " -1"), 2000, false, o), "没认出第 " + i + " 扇门");
+                    for (int k = 0; k < 4; k++) eq(k == i ? 1.0 : 0.0, o.v.get(key[k]));
+                    yes(!o.v.containsKey("dT"), "这一行里没有尾门");
+                    p.feed(avas("EPB value:0"), 9000, false, o);
+                    yes(!o.v.containsKey("dH"), "报了机盖");
+                }
+                // 环视、低速提示音两个程序也各写一遍，三处说的要一样
+                for (int i = 0; i < 5; i++) {
+                    QnxParser p = new QnxParser();
+                    Got o = new Got();
+                    p.feed(door(i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0, i == 3 ? 1 : 0, i == 4 ? 1 : 0), 2000, false, o);
+                    for (int k = 0; k < 5; k++) eq(k == i ? 1.0 : 0.0, o.v.get(key[k]));
+                    Got one = new Got();
+                    yes(new QnxParser().feed(avas(avas[i] + " value:1"), 2000, false, one), avas[i] + " 没认出来");
+                    eq("{" + key[i] + "=1.0}", one.v.toString());
+                    p.feed(avas(avas[i] + " value:0"), 2100, false, o);
+                    eq(0.0, o.v.get(key[i]));
+                    yes(!o.v.containsKey("dH"), "报了机盖");
+                }
+                // 日志断在半行：一个都不改
+                Got o = new Got();
+                yes(!new QnxParser().feed("Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast 65578,0 1 0 0", 2000, false, o), "半行也认了");
+                eq("{}", o.v.toString());
+            });
+            g.test("日志解析：方向、胎压、模式、HUD 开关", () -> {
                 QnxParser p = new QnxParser();
                 Got o = new Got();
                 p.feed(pro("4194329,0 7.500000"), 1000, false, o);
@@ -109,20 +143,6 @@ final class LiveTests {
                 eq(-7.5, o.v.get("steer"));
                 p.feed(avas("CSA2_SteerWheelAngSign value:0"), 1020, false, o);
                 eq(7.5, o.v.get("steer"));
-                // 两个程序先后报同一扇门，中间不能误报机盖
-                p.feed(pro("65578,0 1 0 0 0 0 0 0 0 -1"), 2000, false, o);
-                p.feed(door(1, 0, 0, 0, 0), 2001, false, o);
-                eq(1.0, o.v.get("dFL"));
-                eq(0.0, o.v.get("dRR"));
-                p.feed(avas("EPB value:0"), 4000, false, o);
-                eq(0.0, o.v.get("dH"));
-                // 总线上多开了一个，环视没说是哪扇门：机盖
-                p.feed(pro("65578,0 1 0 0 0 1 0 0 0 -1"), 5000, false, o);
-                eq(0.0, o.v.get("dH"));
-                p.feed(avas("EPB value:0"), 5700, false, o);
-                eq(1.0, o.v.get("dH"));
-                p.feed(pro("65578,0 1 0 0 0 0 0 0 0 -1"), 6000, false, o);
-                eq(0.0, o.v.get("dH"));
                 for (String s : SAMPLES) p.feed(s, 9000, false, o);
                 eq(222.0, o.v.get("tp0"));
                 eq(17.0, o.v.get("tt0"));

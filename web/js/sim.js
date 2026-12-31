@@ -62,7 +62,7 @@ let last = 0; function frame(t) {
 requestAnimationFrame(frame);
 
 /* ---------------------------------------------------------------- 右边的控制 */
-const DOORS = [['dH', 'M52 14Q75 4 98 14L100 46H50Z', '机盖', 75, 32], ['dFL', 'M46 66H34V108H46Z'], ['dFR', 'M104 66H116V108H104Z'], ['dRL', 'M46 114H34V154H46Z'], ['dRR', 'M104 114H116V154H104Z'], ['dT', 'M50 186H100L97 206H53Z', '尾门', 75, 200]];
+const DOORS = [['dFL', 'M46 66H34V108H46Z'], ['dFR', 'M104 66H116V108H104Z'], ['dRL', 'M46 114H34V154H46Z'], ['dRR', 'M104 114H116V154H104Z'], ['dT', 'M50 186H100L97 206H53Z', '尾门', 75, 200]];
 const side = $('#side'); side.innerHTML = `
 <section><h2>场景</h2><div class=row id=scene><button data-s=city>市区</button><button data-s=highway>高速</button><button data-s=trail>越野</button><button data-s=park>停车</button><button data-s="">自己开</button></div>
 <div class=row><select id=cap><option value="">重放实车采集…</option></select><button id=capgo>重放</button></div></section>

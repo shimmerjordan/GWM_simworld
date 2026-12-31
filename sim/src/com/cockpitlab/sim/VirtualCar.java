@@ -44,6 +44,8 @@ public final class VirtualCar {
 
     private final List<Other> others = new ArrayList<>(List.of(new Other(0, 34, 12, 0), new Other(-1, -14, 15, 0), new Other(1, 58, 10, 1), new Other(-1, 70, 13, 1)));
 
+    private static final String[] DOOR = {"DrvDoorSts", "PassengerDoorSts", "LRDoorSts", "RRDoorSts", "TrunkSts"};
+
     /** 路线的一段：多长、限速、走完往哪拐、停不停 */
     private record Leg(double len, double limit, int turn, double stop, String road) { }
 
@@ -58,7 +60,7 @@ public final class VirtualCar {
     public VirtualCar(FakeQnx q) {
         log = q;
         q.driven = true;
-        Object[] d = {"throttle", 0, "brake", 0, "wheel", 0, "lever", 5, "dFL", 0, "dFR", 0, "dRL", 0, "dRR", 0, "dT", 0, "dH", 0, "pos", 1, "low", 1, "high", 0, "turn", 0,
+        Object[] d = {"throttle", 0, "brake", 0, "wheel", 0, "lever", 5, "dFL", 0, "dFR", 0, "dRL", 0, "dRR", 0, "dT", 0, "pos", 1, "low", 1, "high", 0, "turn", 0,
                 "lock", 1, "belt", 0, "mode", 0, "four", 2, "lockR", 0, "espOff", 0, "hyb", 2, "regen", 2, "hudSw", 1, "hudDrv", 1, "hudNavi", 1, "fuel", 63.4, "soc", 71,
                 "tp0", 238, "tp1", 236, "tp2", 241, "tp3", 240, "acc", 0, "accSet", 80, "pitch", 0, "roll", 0, "traffic", 1, "lanes", 1, "nav", 1, "music", 1, "power", 1,
                 "steerHeat", 0, "acOn", 0, "acFan", 2};
@@ -339,12 +341,10 @@ public final class VirtualCar {
         pro(3866777, (int) in("high"));
 
         // 门、锁、安全带
-        int[] d = {(int) in("dFL"), (int) in("dRL"), (int) in("dFR"), (int) in("dRR"), (int) in("dT"), (int) in("dH")};
-        if (fresh("doors", Arrays.toString(d))) {
-            log.log("vt_avm.380992..0", "slog", "[VTHMI_SetVehclDoorSts][3178]DriverDoorSts:" + d[0] + ",LHRDoorSts:" + d[1] + ",PsngrDoorSts:" + d[2] + ",RHRDoorSts:" + d[3] + ",TrunkDoorSts:" + d[4]);
-            log.log(PRO, "PRO", "broadcast 65578,0 " + d[0] + " " + d[2] + " " + d[1] + " " + d[3] + " " + d[4] + " " + d[5] + " 0 0 -1 ;  ");
-            if (fresh("doorFL", d[0])) slog(89, "BCM1_DrvDoorSts value:" + d[0]);
-        }
+        int[] d = {(int) in("dFL"), (int) in("dFR"), (int) in("dRL"), (int) in("dRR"), (int) in("dT")};
+        if (fresh("doors", Arrays.toString(d))) log.log("vt_avm.380992..0", "slog", "[VTHMI_SetVehclDoorSts][3178]DriverDoorSts:" + d[0] + ",LHRDoorSts:" + d[2] + ",PsngrDoorSts:" + d[1] + ",RHRDoorSts:" + d[3] + ",TrunkDoorSts:" + d[4]);
+        if (fresh("doors4", Arrays.toString(Arrays.copyOf(d, 4)))) log.log(PRO, "PRO", "broadcast 65578,0 " + d[0] + " 0 " + d[1] + " 0 " + d[2] + " 0 " + d[3] + " 0 -1 ;  ");
+        for (int i = 0; i < 5; i++) if (fresh("door" + i, d[i])) slog(89, "BCM1_" + DOOR[i] + " value:" + d[i]);
         if (fresh("lock", in("lock"))) {
             log.log(HMI, "HMI", "[PowerManager.cpp][102] lock cur=" + (1 - (int) in("lock")) + ",pre=" + (int) in("lock"));
             pro(3866645, String.valueOf((int) in("lock")));
