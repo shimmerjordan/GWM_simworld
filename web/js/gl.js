@@ -188,8 +188,9 @@ function Gl(canvas, opt) {
   const gl = canvas.getContext('webgl', o) || canvas.getContext('experimental-webgl', o);
   if (!gl) return null;
   const deriv = !!gl.getExtension('OES_standard_derivatives');
-  /* 兼容画法要把像素取出来再放回去，这一来一回要求“颜色不比不透明度大”，光晕这类只加亮的正好相反，颜色会乱。这时把不透明度补够 */
-  const keep = typeof Soft !== 'undefined' && Soft.three, full = 'void main(){ main0(); vec4 q = gl_FragColor; gl_FragColor = vec4(q.rgb, max(q.a, max(q.r, max(q.g, q.b)))); }';
+  /* 兼容画法和没有显卡的机器要把像素取出来再放回去，这一来一回要求“颜色不比不透明度大”，光晕这类只加亮的正好相反，颜色会乱。这时把不透明度补够 */
+  const who = gl.getExtension('WEBGL_debug_renderer_info'), slow = !!who && /swiftshader|llvmpipe|software/i.test(gl.getParameter(who.UNMASKED_RENDERER_WEBGL) || '');
+  const keep = slow || typeof Soft !== 'undefined' && Soft.three, full = 'void main(){ main0(); vec4 q = gl_FragColor; gl_FragColor = vec4(q.rgb, max(q.a, max(q.r, max(q.g, q.b)))); }';
   const progs = {};
   function prog(name, vs, fs, defs) {
     if (progs[name]) return progs[name];

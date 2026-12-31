@@ -44,5 +44,10 @@ const Factory = (function () {
     for (let i = -N; i <= N; i++) { g.strokeStyle = i % 2 ? '#33424e' : '#46596a'; g.lineWidth = i % 2 ? 12 : 26; g.beginPath(); g.moveTo(i * B, -N * B); g.lineTo(i * B, N * B); g.moveTo(-N * B, i * B); g.lineTo(N * B, i * B); g.stroke(); } g.fillStyle = '#27343e'; for (let i = -N; i < N; i++) for (let j = -N; j < N; j++) { g.fillRect(i * B + 34, j * B + 34, 90, 80); g.fillRect(i * B + 146, j * B + 60, 70, 130); } g.restore();
     g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.strokeStyle = '#3d9bff'; g.lineWidth = 16 * k; g.lineCap = 'round'; g.beginPath(); g.moveTo(x + w / 2, y + h * .68); g.lineTo(x + w / 2, y + h * .3); g.lineTo(x + w * .74, y + h * .3); g.stroke(); g.translate(x + w / 2, y + h * .68); g.scale(k, k); P2.poly(g, [[0, -24], [17, 18], [0, 9], [-17, 18]]); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#1769c4'; g.lineWidth = 4; g.stroke(); g.restore();
   }
-  return {EDGE, clusterUnder, clusterOver, hudOver, road, map};
+  /* 中控页的预览没有虚拟车，从实时数据里凑出上面几个函数要的数 */
+  const LEV = {P: 0, D: 5, N: 6, R: 7, M: 8}, from = D => ({on: true, shown: D.spd || 0, kw: D.pwr || 0, odo: D.odo || 0, run: D.run, x: 0, y: D.run, heading: D.heading || 0, limit: D.limit || 0, eng: D.engOn ? 2 : 0, others: D.cars.map(c => [c.x, c.z]),
+    in: {lever: LEV[D.gear] || 0, soc: D.soc || 0, fuel: D.fuel || 0, belt: D.unbelt ? 1 : 0, hyb: Math.max(0, HYB.indexOf(D.hyb)), four: D.four === '4L' ? 4 : D.four === '4H' ? 3 : 2, mode: 0, pos: D.pos ? 1 : 0, espOff: D.espOff ? 1 : 0, hudSw: 1, hudDrv: 1, acc: 0}});
+  /* 原厂在哪里写字：编辑时标出来。仪表上这些会盖住我们的画面，HUD 上也是 */
+  const KEEP = {cluster: [[400, 56, 262, 70, '灯'], [932, 56, 220, 40, '挡位'], [1318, 98, 60, 60, '限速'], [1716, 240, 54, 58, '示宽灯'], [188, 548, 60, 38, 'EV'], [1670, 494, 62, 54, '菜单']], hud: [[118, 87, 104, 52, '车速'], [150, 141, 43, 46, '限速'], [222, 93, 137, 43, '车道和前车'], [294, 31, 12, 11, '巡航']]};
+  return {EDGE, KEEP, clusterUnder, clusterOver, hudOver, road, map, from};
 })();

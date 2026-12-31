@@ -126,10 +126,8 @@ public final class DebugApi implements HttpServer.Handler {
         }
         if (root.equals("images") && !ThemeStore.okImage(path)) throw new Halt(400, "主题图片只收 png、jpg，文件名不能带路径");
         if (root.equals("media")) {
-            if (!MediaBox.okName(path)) throw new Halt(400, "轮播只收 jpg、png、webp、gif 图片或 mp4、webm 短视频，文件名不能带路径");
-            if (size > MediaBox.MAX_BYTES) throw new Halt(413, "单个轮播文件最多 30 MB（短视频建议 720p 15 秒以内）");
-            if (!new File(c.media.dir(), path).isFile() && c.media.count() >= MediaBox.MAX_ITEMS)
-                throw new Halt(409, "轮播媒体最多保存 " + MediaBox.MAX_ITEMS + " 个，请先删掉不用的");
+            String no = c.media.full(path, size);
+            if (no != null) throw new Halt(size > MediaBox.MAX_BYTES ? 413 : 400, no);
         }
         if (root.equals("themes")) {
             if (!path.endsWith(".json") || !ThemeStore.okId(path.substring(0, path.length() - 5)))

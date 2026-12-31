@@ -43,9 +43,9 @@ public final class Garage {
             else if (kind.equals("wrap")) return save(new File(dir, "wrap"), m, WRAP_MAX);
             else if (kind.equals("media")) {
                 String name = Json.str(m, "name", "");
-                if (!MediaBox.okName(name)) throw new Halt(400, "只收 jpg、png、webp、gif 图片或 mp4、webm 短视频");
+                String no = c.media.full(name, Json.num(m, "at", 0) > 0 ? 0 : (long) Json.num(m, "total", 0));
+                if (no != null) throw new Halt(400, no);
                 f = new File(c.media.dir(), name);
-                if (!f.isFile() && c.media.count() >= MediaBox.MAX_ITEMS) throw new Halt(409, "轮播媒体最多保存 " + MediaBox.MAX_ITEMS + " 个");
                 Map<String, Object> r = save(f, m, MediaBox.MAX_BYTES);
                 if (Json.bool(m, "last", false)) {
                     c.onUi(new java.util.concurrent.Callable<Object>() {

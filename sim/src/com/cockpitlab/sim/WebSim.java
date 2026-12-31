@@ -9,6 +9,7 @@ import com.cockpitlab.core.net.HttpServer.Req;
 import com.cockpitlab.core.net.HttpServer.Res;
 import com.cockpitlab.core.net.PageApi;
 import com.cockpitlab.core.sig.Live;
+import com.cockpitlab.core.sig.Song;
 import com.cockpitlab.core.theme.MediaBox;
 
 import java.io.File;
@@ -116,6 +117,7 @@ public final class WebSim implements HttpServer.Handler {
             case "POST /call" -> r.bytes(200, "application/json; charset=utf-8", api().call(new String(q.bytes(), "UTF-8")).getBytes("UTF-8"));
             case "POST /sim/do" -> r.json(act(q.json()));
             case "GET /photo", "GET /wrap" -> file(r, new File(Garage.dir(app()), q.path.substring(1)));
+            case "GET /cover" -> file(r, Song.coverFile(app().pf.dir()));
             default -> {
                 if (!q.method.equals("GET")) return;
                 if (q.path.startsWith("/web/")) asset(r, q.path.substring(5));
@@ -164,7 +166,7 @@ public final class WebSim implements HttpServer.Handler {
             case "png" -> "image/png";
             case "jpg", "jpeg" -> "image/jpeg";
             case "gif" -> "image/gif";
-            case "mp4" -> "video/mp4";
+            case "mp4", "m4v", "mov", "mkv" -> "video/mp4";
             case "webm" -> "video/webm";
             case "woff2" -> "font/woff2";
             default -> "application/octet-stream";

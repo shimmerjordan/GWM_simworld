@@ -4,6 +4,8 @@ import com.cockpitlab.core.Cockpit;
 import com.cockpitlab.core.Platform;
 import com.cockpitlab.core.guard.Guard;
 import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.theme.Looks;
+import com.cockpitlab.core.theme.MediaBox;
 import com.cockpitlab.core.theme.Theme;
 
 import java.util.ArrayList;
@@ -77,11 +79,32 @@ public final class PageApi {
         if (act.equals("noticed")) { c.prefs.set("noticed", c.pf.version()); return Json.map("ok", true); }
         // 使用引导看过一遍了；要不要联网找歌词
         if (act.equals("guided")) { c.prefs.set("guided", true); return Json.map("ok", true); }
+        // 有哪些主题、模板、颜色，名字都从这里来
+        if (act.equals("looks")) return Looks.all();
+        if (act.equals("pair")) return c.onUi(new Callable<Object>() { @Override public Object call() { return pair(Json.str(m, "do", ""), (int) Json.num(m, "i", -1)); } });
         if (act.equals("lrc")) { c.song.online(Json.bool(m, "on", false)); return Json.map("ok", true); }
         if (act.equals("demo") && m.containsKey("scene")) c.scene(Json.str(m, "scene", "drive"));
         Extra e = extra;
         Object v = e == null ? null : e.act(act, m);
         return v != null ? v : api.act(m, "中控");
+    }
+
+    /** 连接手机。open 打开并给一个新配对码，close 收起配对码，drop 移除一部手机，off 不让手机再连，空的只看状况 */
+    private Map<String, Object> pair(String what, int i) {
+        long up = c.pf.up();
+        if (what.equals("open")) {
+            if (!c.debugOn()) c.debug(true);
+            if (c.debugOn()) c.pairing.open(up);
+        } else if (what.equals("close")) c.pairing.shut();
+        else if (what.equals("off")) c.debug(false);
+        else if (what.equals("drop")) {
+            c.pairing.remove(i);
+            c.cams.kick("车机上移除了这部手机");
+        }
+        List<Object> peers = new ArrayList<Object>();
+        for (Object o : c.pairing.peers()) peers.add(Json.map("name", Json.str(Json.obj(o), "name", "手机"), "on", c.pairing.online(o, up)));
+        String pin = c.pairing.pin(up);
+        return Json.map("on", c.debugOn(), "why", c.debugError(), "pin", pin == null ? "" : pin, "left", c.pairing.left(up), "addr", Discovery.addresses(), "peers", peers);
     }
 
     /** 中控首页要显示的全部状况 */
@@ -97,7 +120,7 @@ public final class PageApi {
         for (Map.Entry<String, Cockpit.Src> e : c.sources().entrySet())
             src.add(Json.map("name", e.getKey(), "state", e.getValue().state, "action", e.getValue().action));
         Map<String, Object> r = Json.map("version", c.pf.version(), "outs", outs, "screens", scr, "sources", src, "demo", c.sig.isDemo(), "qnx", c.qnxOn(),
-                "parked", c.truth.parked(c.pf.up()), "auto", c.autoEnabled(), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "layouts", c.layouts(), "media", c.media.list(), "steerHeat", c.steerHeatState(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
+                "parked", c.truth.parked(c.pf.up()), "auto", c.autoEnabled(), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "layouts", c.layouts(), "media", c.media.list(), "mediaMax", MediaBox.MAX_BYTES, "steerHeat", c.steerHeatState(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
                 "notice", !c.pf.version().equals(c.prefs.str("noticed", "")), "guided", c.prefs.bool("guided", false), "song", Json.map("online", c.song.online(), "asked", c.song.asked()), "up", c.update());
         Extra e = extra;
         // 平台自己的状况：能不能用系统的选图、转向提示从哪来

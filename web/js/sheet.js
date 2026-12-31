@@ -24,7 +24,7 @@ const Sheet = (function () {
     me.close(o.id, true); const el = document.createElement('div'); el.className = 'mask'; el.innerHTML = '<div class="sheet ' + (o.size || '') + '"><header><h2></h2>' + (o.lock ? '' : '<button class=x>' + X + '</button>') + '</header><div class=body></div><div class=foot></div></div>'; const q = {o, el, body: el.querySelector('.body'), foot: el.querySelector('.foot')};
     if (!o.title) el.querySelector('header').style.display = 'none'; list.push(q); document.body.appendChild(el);
     el.addEventListener('click', e => {
-      if (q !== top()) return; if (e.target === el || e.target.closest('.x')) { if (!o.lock) shut(q); return; } const b = e.target.closest('[data-do]'); if (!b || b.disabled) return; const f = (o.on || {})[b.dataset.do]; if (f) f(b.dataset.v, b); else if (b.dataset.do === 'close') shut(q);
+      e.stopPropagation(); if (q !== top()) return; if (e.target === el || e.target.closest('.x')) { if (!o.lock) shut(q); return; } const b = e.target.closest('[data-do]'); if (!b || b.disabled) return; const f = (o.on || {})[b.dataset.do]; if (f) f(b.dataset.v, b); else if (b.dataset.do === 'close') shut(q);
     }); draw(q); return q.body;
   };
   function shut(q, quiet) { const i = list.indexOf(q); if (i < 0) return; list.splice(i, 1); document.body.removeChild(q.el); if (q.o.closed && !quiet) q.o.closed(); }

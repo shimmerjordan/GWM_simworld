@@ -86,7 +86,7 @@ const Parts = (function () {
       if (s === 'big' || h < (L.hud ? 30 : 60)) { T(g, L, t, w / 2, h / 2 + h * .03, fit(g, L, 'D8', w * .94, h * .98), c, glow(L, c, 10)); return; }
       const m = D.mode || '--', q = [D.four, D.hyb].filter(Boolean).join(' · ') || '--';
       if (w > h * 1.7) { const a = fit(g, L, 'D8', w * .4, h * .95), x = w * .22; T(g, L, t, x, h / 2 + a * .03, a, c, glow(L, c, 10)); Z(g, L, m, w * .46, h * .33, Math.min(h * .32, w * .13), L.tx, {a: 'l', max: w * .53}); Z(g, L, q, w * .46, h * .7, Math.min(h * .22, w * .095), L.dm, {a: 'l', max: w * .53}); return; }
-      const b = sm(L, Math.min(h * .19, w * .2), 12.5), e = sm(L, b * .74, 11.5), a = fit(g, L, 'D8', w * .9, L.hud ? h - b - e - 2 : h * .62); T(g, L, t, w / 2, L.hud ? a * .5 : h * .33, a, c, glow(L, c, 10)); Z(g, L, m, w / 2, L.hud ? h - e - b * .5 : h * .73, b, L.tx, {max: w}); Z(g, L, q, w / 2, L.hud ? h - e * .45 : h * .91, e, L.dm, {max: w});
+      const b = sm(L, Math.min(h * .19, w * .2), 12.5), e = sm(L, b * .74, 11.5), a = fit(g, L, 'D8', w * .9, L.hud ? h - b - e - 4 : h * .62); T(g, L, t, w / 2, L.hud ? a * .5 : h * .33, a, c, glow(L, c, 10)); Z(g, L, m, w / 2, L.hud ? h - e * 1.2 - b * .5 : h * .73, b, L.tx, {max: w}); Z(g, L, q, w / 2, L.hud ? h - e * .62 : h * .91, e, L.dm, {max: w});
     }});
   def('limit', {name: '限速', cat: '驾驶', size: {c: [130, 130], h: [48, 48]}, key: D => [D.limit, D.over, P2.dist(D.nav.cam)].join(),
     draw(g, w, h, D, L) {

@@ -144,7 +144,7 @@ final class CenterPage extends FrameLayout {
             }
             case "pickMedia": return c.onUi(() -> {
                 Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("*/*")
-                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/mp4", "video/webm"})
+                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"})
                         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                         .addCategory(Intent.CATEGORY_OPENABLE);
                 try { if (i.resolveActivity(a.getPackageManager()) != null) { a.startActivityForResult(i, MEDIA); return Json.map("ok", true); } }
@@ -255,21 +255,13 @@ final class CenterPage extends FrameLayout {
         return -1;
     }
 
-    /** 导入轮播媒体：静态图（JPG/PNG/WebP）缩到 1920×1080 以内（要铺满整块仪表，再小就糊了）；GIF 与 MP4/WebM 直接流式落盘（≤30MB） */
+    /** 收进来：图片缩到 1920×1080 以内（要铺满整块仪表，再小就糊了），动图和视频原样存 */
     private void importMedia(Uri u, String hint, String prefix) throws Exception {
         mediaProgress(prefix + "正在准备导入", -1);
-        if (c.media.count() >= MediaBox.MAX_ITEMS) throw new HttpServer.Halt(409, "轮播媒体最多保存 " + MediaBox.MAX_ITEMS + " 个");
-        String mime = "file".equals(u.getScheme()) ? MediaBox.mimeOf(hint) : a.getContentResolver().getType(u);
-        String ext = MediaBox.extOf(hint);
-        if (!MediaBox.okName("a." + ext) && mime != null) {
-            if (mime.contains("mp4")) ext = "mp4";
-            else if (mime.contains("webm")) ext = "webm";
-            else if (mime.contains("gif")) ext = "gif";
-            else if (mime.contains("png")) ext = "png";
-            else if (mime.contains("webp")) ext = "webp";
-            else if (mime.contains("jpeg") || mime.contains("jpg")) ext = "jpg";
-        }
-        if (!MediaBox.okName("a." + ext)) throw new HttpServer.Halt(400, "只支持 jpg/png/webp/gif 图片和 mp4/webm 短视频");
+        String ext = MediaBox.extOf(hint, "file".equals(u.getScheme()) ? null : a.getContentResolver().getType(u));
+        long length = lengthOf(u);
+        String no = c.media.full("a." + ext, Math.max(0, length));
+        if (no != null) throw new HttpServer.Halt(400, no);
         boolean staticImg = ext.equals("jpg") || ext.equals("jpeg") || ext.equals("png") || ext.equals("webp");
         String saveExt = staticImg ? (ext.equals("png") || ext.equals("webp") ? "png" : "jpg") : ext;
         String name = c.media.uniqueName(hint, saveExt);
@@ -287,17 +279,17 @@ final class CenterPage extends FrameLayout {
                 s.getFD().sync();
             } finally { out.recycle(); }
         } else {
-            long total = 0, next = 0, length = lengthOf(u);
+            long total = 0, next = 0;
             try (InputStream in = open(u); FileOutputStream s = new FileOutputStream(part)) {
                 byte[] buf = new byte[65536];
                 for (int n; (n = in.read(buf)) > 0; ) {
                     total += n;
-                    if (total > MediaBox.MAX_BYTES) { part.delete(); throw new HttpServer.Halt(413, "单个轮播文件最多 30 MB"); }
+                    if (total > MediaBox.MAX_BYTES) { part.delete(); throw new HttpServer.Halt(413, c.media.full("a.mp4", total)); }
                     s.write(buf, 0, n);
                     if (total >= next) {
                         int pct = length > 0 ? (int) Math.min(99, total * 100 / length) : -1;
-                        mediaProgress(prefix + "已读取 " + (total / 1024) + " KB" + (pct >= 0 ? " · " + pct + "%" : ""), pct);
-                        next = total + Math.max(262144, length / 50);
+                        mediaProgress(prefix + (pct >= 0 ? pct + "%" : (total >> 20) + " MB"), pct);
+                        next = total + Math.max(1 << 20, length / 50);
                     }
                 }
                 mediaProgress(prefix + "正在保存", 99);

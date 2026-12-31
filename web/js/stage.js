@@ -5,7 +5,7 @@ const THEMES = {};
 function Theme(id, d) { d.id = id; THEMES[id] = d; }
 const ART = 'web/art/';
 function Stage(host, which, opt) {
-  opt = opt || {}; const hud = which === 'hud', W = hud ? 480 : 1920, H = hud ? 240 : 720, base = opt.base || '/', D = Live.D, me = {which, W, H, fps: 0, host, D, set: {}, view: 'drive', orbit: 0, edit: !!opt.edit, sweep: 0, boot: 1};
+  opt = opt || {}; const hud = which === 'hud', W = hud ? 480 : 1920, H = hud ? 240 : 720, base = opt.base || '/', D = Live.D, me = {which, W, H, fps: 0, host, D, set: {}, view: 'drive', orbit: 0, edit: !!opt.edit, fine: hud && opt.edit ? 2 : 1, sweep: 0, boot: 1};
   const el = (t, c) => { const e = document.createElement(t); e.className = c; e.style.position = 'absolute'; e.style.left = e.style.top = '0'; host.appendChild(e); return e; }, cv = (c, w, h) => { const e = el('canvas', c); e.width = w || 16; e.height = h || 16; return e; }, log = t => { if (window.Bridge && Bridge.log) Bridge.log(t); };
   const ask = (n, v) => { if (!me.edit && window.Bridge && Bridge[n]) Bridge[n](v); };
   host.style.cssText += ';position:relative;z-index:0;width:' + W + 'px;height:' + H + 'px;overflow:hidden';
@@ -56,7 +56,7 @@ function Stage(host, which, opt) {
     if (!box) { glV.style.display = 'none'; me.box = null; return; } glV.style.display = ''; glV.style.left = box[0] + 'px'; glV.style.top = box[1] + 'px'; glV.style.width = box[2] + 'px'; glV.style.height = box[3] + 'px'; glV.style.borderRadius = (!item && th.car && th.car.radius || 0) + 'px'; glV.style.zIndex = item ? 10 + i : ''; Fade.css(glV, item); me.box = box; size();
     if (!car) { try { car = me.car = Car3D(glEl, {gl: opt.gl}); if (car) { dress = Wrap(car, base); car.onready = () => dress(me.set); } fetch(base + 'web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; log('三维画面打不开：' + e.message); me.glError = e.message; } } load();
   }
-  function size() { if (!me.box) return; const k = Soft.three ? (q < 1 ? .5 : 1) : me.edit ? .5 : q * (me.set.sharp || 1), w = Math.round(me.box[2] * k), h = Math.round(me.box[3] * k); if (glEl.width !== w || glEl.height !== h) { glEl.width = w; glEl.height = h; } }
+  function size() { if (!me.box) return; const k = Soft.three ? (q < 1 ? .5 : 1) : me.edit ? .5 * me.fine * me.fine : q * (me.set.sharp || 1), w = Math.round(me.box[2] * k), h = Math.round(me.box[3] * k); if (glEl.width !== w || glEl.height !== h) { glEl.width = w; glEl.height = h; } }
   function load() { const id = me.set.car || 'tank400'; if (!car || model === id) return; model = id; const at = base + (id.slice(0, 3) === 'my.' ? 'cars/' + id.slice(3) + '/' : 'web/models/' + id + '/'); Promise.all([fetch(at + 'model.bin').then(r => r.arrayBuffer()), id.slice(0, 3) === 'my.' ? {} : fetch(at + 'template.json').then(r => r.json()).catch(() => ({}))]).then(r => { if (model === id) { car.load(r[0], r[1]); me.tpl = r[1]; } }).catch(e => log('车模打不开 ' + id + '：' + e.message)); }
 
   /* ---- 最底下一层：黑底、远景图或自选背景 */

@@ -6,7 +6,7 @@ const Fade = (function () {
   /* 画布的边慢慢变透明 */
   function edge(c, z, w, h) {
     const f = wide(z); if (f <= 0) return; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'destination-in';
-    for (let i = 0; i < 2; i++) { if (z.fs === (i ? 'lr' : 'tb')) continue; const k = Math.min(.5, f / (i ? h : w)), q = c.createLinearGradient(0, 0, i ? 0 : w, i ? h : 0); q.addColorStop(0, 'rgba(0,0,0,0)'); q.addColorStop(k, '#000'); q.addColorStop(1 - k, '#000'); q.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = q; c.fillRect(0, 0, w, h); } c.restore();
+    for (let i = 0; i < 2; i++) { if (z.fs === (i ? 'lr' : 'tb')) continue; const k = Math.min(.5, f / (i ? z.h : z.w)), q = c.createLinearGradient(0, 0, i ? 0 : w, i ? h : 0); q.addColorStop(0, 'rgba(0,0,0,0)'); q.addColorStop(k, '#000'); q.addColorStop(1 - k, '#000'); q.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = q; c.fillRect(0, 0, w, h); } c.restore();
   }
   /* 网页元素（图片、三维车）用样式来淡 */
   function css(el, z) {
@@ -21,18 +21,21 @@ const Fade = (function () {
   return {edge, css, cut, wide};
 })();
 const LIVE = {map: 1, media: 1, cam: 1, car3d: 1};
-/* S 是 Stage。返回 {set(排法), frame(D), find(组件), slots, cams} */
+/* S 是 Stage。S.fine 是一格画几个点，HUD 的预览放得大，画细一点。返回 {set(排法), frame(D), find(组件), slots, cams} */
 function Board(host, S) {
-  const me = {items: [], layout: null}, layer = document.createElement('div'); let was = '', all = [], cutKey = '', slow = 0; layer.className = 'board'; host.appendChild(layer);
+  const Z = S.fine || 1, me = {items: [], layout: null}, layer = document.createElement('div'); let was = '', all = [], cutKey = '', slow = 0; layer.className = 'board'; host.appendChild(layer);
   const css = (el, q, i) => { el.style.cssText = 'position:absolute;left:' + q.x + 'px;top:' + q.y + 'px;width:' + q.w + 'px;height:' + q.h + 'px;z-index:' + (10 + i) + ';pointer-events:none'; };
   me.set = function (L) {
-    const now = L ? JSON.stringify([L.skin, L.c, L.items]) : ''; me.layout = L; if (now === was) return false; was = now; const old = {}; const same = o => o.kind === 'live' ? o.q.k : 'draw'; all.forEach(o => { const k = same(o); (old[k] = old[k] || []).push(o); }); all = []; me.items = [];
-    (L ? L.items : []).forEach((q, i) => {
-      const d = Parts.all[q.k]; if (!d || q.hide) return; const o = {q, i, d, kind: LIVE[q.k] ? 'live' : 'draw', key: null}, k = same(o), r = old[k] && old[k].shift(); q.i = i;
+    const was0 = me.under(), now = L ? JSON.stringify([L.skin, L.c, L.items]) : ''; me.layout = L; if (now === was) return false; was = now; const old = {}; const same = o => o.kind === 'live' ? o.q.k : 'draw'; all.forEach(o => { const k = same(o); (old[k] = old[k] || []).push(o); }); all = []; me.items = [];
+    const nat = was0.length > 0, sig = q => JSON.stringify([q.k, q.w, q.h, q.f, q.fs, q.p, L.skin, L.c, nat ? [q.x, q.y] : 0]), make = []; (L ? L.items : []).forEach((q, i) => { const d = Parts.all[q.k]; q.i = i; if (!d || q.hide) return; const o = {q, i, d, kind: LIVE[q.k] ? 'live' : 'draw', key: null, sig: sig(q)}, l = old[same(o)] || [], n = l.findIndex(r => r.sig === o.sig); if (n >= 0) o.old = l.splice(n, 1)[0]; make.push(o); });
+    make.forEach(o => {
+      const q = o.q, i = o.i, k = same(o), kept = o.old, r = kept || old[k] && old[k].shift(); o.old = null;
+      /* 只挪了位置的，画好的不用重画 */
+      if (kept) { o.key = r.key; o.blank = r.blank; o.fake = r.fake; o.stamp = r.stamp; o.say = r.say; }
       /* 画布和里面的图片、视频能留就留，拖着改大小时不闪 */
       if (r) { o.box = r.box; o.cv = r.cv; o.view = r.view; } else { if (o.kind === 'live') { o.box = document.createElement('div'); layer.appendChild(o.box); } o.cv = document.createElement('canvas'); layer.appendChild(o.cv); o.view = null; }
       if (o.box) { css(o.box, q, i); o.box.style.overflow = 'hidden'; Fade.css(o.box, q); }
-      if (o.cv.width !== q.w) o.cv.width = q.w; if (o.cv.height !== q.h) o.cv.height = q.h; css(o.cv, q, i); if (!o.view) o.view = Soft.view(o.cv); if (o.view !== o.cv) css(o.view, q, i); o.view.style.opacity = q.a == null ? '' : '' + q.a / 100; o.view.style.overflow = 'hidden'; all.push(o); me.items.push(o);
+      if (o.cv.width !== q.w * Z) { o.cv.width = q.w * Z; o.key = null; } if (o.cv.height !== q.h * Z) { o.cv.height = q.h * Z; o.key = null; } css(o.cv, q, i); if (!o.view) o.view = Soft.view(o.cv); if (o.view !== o.cv) css(o.view, q, i); o.view.style.opacity = q.a == null ? '' : '' + q.a / 100; o.view.style.overflow = 'hidden'; all.push(o); me.items.push(o);
     });
     for (const k in old) old[k].forEach(o => { if (o.box) layer.removeChild(o.box); layer.removeChild(o.view || o.cv); }); return true;
   };
@@ -45,10 +48,10 @@ function Board(host, S) {
   const fail = (o, e) => { o.bad = 1; const t = '组件 ' + o.q.k + ' 画不出来：' + e.message; if (window.Bridge && Bridge.log) Bridge.log(t); else console.error(t); };
   const over = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   function paint(o, D, nat) {
-    const q = o.q, g = o.cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, q.w, q.h); g.save();
+    const q = o.q, g = o.cv.getContext('2d'); g.setTransform(Z, 0, 0, Z, 0, 0); g.clearRect(0, 0, q.w, q.h); g.save();
     if (o.kind === 'draw') { try { Parts.draw(g, q, D, me.layout.skin, me.layout.c, me.stage || S); } catch (e) { fail(o, e); } }
     else frame(g, q, o);
-    g.restore(); Fade.edge(g, q, q.w, q.h); for (const n of nat) if (n.i > q.i && over(n, q)) Fade.cut(g, n, q.x, q.y); if (o.view.push) o.view.push();
+    g.restore(); Fade.edge(g, q, q.w * Z, q.h * Z); for (const n of nat) if (n.i > q.i && over(n, q)) Fade.cut(g, n, q.x, q.y); if (o.view.push) o.view.push();
   }
   /* 画面类的组件：四个角描一描，没有画面时写句话 */
   function frame(g, q, o) {

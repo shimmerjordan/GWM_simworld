@@ -16,9 +16,12 @@ import java.util.Map;
  * 自定义区域轮播用的静态图片与短视频库。存在 garage/media 目录，手机与车机共用同一份清单与顺序。
  */
 public final class MediaBox {
-    /** 单个媒体上限 30 MB，最多 24 项，避免车机闪存与解码缓冲膨胀 */
-    public static final long MAX_BYTES = 30L << 20;
+    /** 视频由系统播放器边读边放，不进内存，所以大一点没关系；存之前另外看剩余空间 */
+    public static final long MAX_BYTES = 300L << 20;
     public static final int MAX_ITEMS = 24;
+    /** 给车机留的空间 */
+    private static final long SPARE = 500L << 20;
+    public static final String KINDS = "图片收 jpg、png、webp、gif，视频收 mp4、mov、mkv、webm";
     private static final String PREF = "mediaOrder";
 
     private final File dir;
@@ -32,6 +35,14 @@ public final class MediaBox {
 
     public File dir() { return dir; }
 
+    /** 这么大的文件收不收，不收就返回原因。大小还不知道时给 0 */
+    public String full(String name, long size) {
+        if (!okName(name)) return KINDS;
+        if (size > MAX_BYTES) return "一个文件最多 " + (MAX_BYTES >> 20) + " MB";
+        if (!new File(dir, name).isFile() && count() >= MAX_ITEMS) return "最多放 " + MAX_ITEMS + " 个，先删掉几个";
+        return dir.getUsableSpace() < size + SPARE ? "存储空间不够了" : null;
+    }
+
     public static boolean okName(String name) {
         if (name == null || name.isEmpty() || name.length() > 96) return false;
         if (name.startsWith(".") || name.contains("..")) return false;
@@ -42,7 +53,7 @@ public final class MediaBox {
         }
         String ext = extOf(name);
         return ext.equals("jpg") || ext.equals("jpeg") || ext.equals("png") || ext.equals("webp")
-                || ext.equals("gif") || ext.equals("mp4") || ext.equals("webm");
+                || ext.equals("gif") || isVideo(name);
     }
 
     public static String extOf(String name) {
@@ -53,7 +64,7 @@ public final class MediaBox {
 
     public static boolean isVideo(String name) {
         String e = extOf(name);
-        return e.equals("mp4") || e.equals("webm");
+        return e.equals("mp4") || e.equals("webm") || e.equals("m4v") || e.equals("mov") || e.equals("mkv");
     }
 
     public static String mimeOf(String name) {
@@ -62,7 +73,9 @@ public final class MediaBox {
         if (e.equals("png")) return "image/png";
         if (e.equals("webp")) return "image/webp";
         if (e.equals("gif")) return "image/gif";
-        if (e.equals("mp4")) return "video/mp4";
+        if (e.equals("mp4") || e.equals("m4v")) return "video/mp4";
+        if (e.equals("mov")) return "video/quicktime";
+        if (e.equals("mkv")) return "video/x-matroska";
         if (e.equals("webm")) return "video/webm";
         return "application/octet-stream";
     }
@@ -136,6 +149,16 @@ public final class MediaBox {
             out.add(Json.map("name", n, "kind", isVideo(n) ? "vid" : "img", "size", f.length(), "at", f.lastModified()));
         }
         return out;
+    }
+
+    /** 名字里没有后缀时，按系统说的类型来。都认不出返回空的 */
+    public static String extOf(String name, String mime) {
+        String e = extOf(name);
+        if (okName("a." + e)) return e;
+        String m = mime == null ? "" : mime.toLowerCase(Locale.ROOT);
+        String[] k = {"mp4", "mp4", "webm", "webm", "quicktime", "mov", "matroska", "mkv", "gif", "gif", "png", "png", "webp", "webp", "jp", "jpg"};
+        for (int i = 0; i < k.length; i += 2) if (m.contains(k[i])) return k[i + 1];
+        return "";
     }
 
     /** 精简清单，经 Live.settings 实时下发给仪表和 HUD 网页 */

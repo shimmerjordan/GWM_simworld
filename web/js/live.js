@@ -21,9 +21,15 @@ const Live = (function () {
     for (const k in m.v) { real[k] = m.v[k]; cnt++; }
     if (m.set) { me.set = m.set; const s = m.set.demo || ''; if (s ? !me.demoOn || s !== me.scene : me.demoOn) me.demo(!!s, s); }
     const t = performance.now(); if (t - cntAt > 1000) { me.rate = cnt * 1000 / (t - cntAt); cnt = 0; cntAt = t; }
+    for (const f of fans.slice()) try { f(m); } catch (e) { fans.splice(fans.indexOf(f), 1); }
   };
+  /* 同一页里嵌着的预览跟着外面这份数据走，不另开一条连接 */
+  const fans = [];
+  me.join = f => { if (me.run) f(Object.assign({run: me.run, now: clock(), seq: me.seq, link: linked, clear: true, v: Object.assign({}, real)}, me.set ? {set: me.set} : null)); fans.push(f); };
+  me.leave = f => { const i = fans.indexOf(f); if (i >= 0) fans.splice(i, 1); };
   /* 连接方式 */
   me.connect = function (url) {
+    let own = null; try { own = parent !== window && parent.liveData; } catch (e) { own = null; } if (own) { me.mode = own.mode; me.pull = () => {}; own.join(me.apply); addEventListener('pagehide', () => own.leave(me.apply)); return; }
     if (window.Bridge && Bridge.pull) { me.mode = 'car'; me.pull = () => { const s = Bridge.pull(me.seq); if (s) me.apply(JSON.parse(s)); }; return; }
     me.mode = 'web'; me.pull = () => {};
     /* 仿真页面里几块屏共用一条连接：浏览器对同一个地址最多开六条 */
