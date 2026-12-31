@@ -66,6 +66,9 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".MapConsentActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- 换了新版以后重新打开应用 -->
         <activity
             android:name="com.cockpitlab.droid.Relay"

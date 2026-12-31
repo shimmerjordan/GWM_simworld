@@ -26,7 +26,7 @@
     },
     fast(g, D, S) {
       const p = D.pw.p, a = pw(D.pw.on ? p : 0), z = pw(0), v = D.spdF; if (Math.abs(a - z) > .5) P2.arc(g, L[0], L[1], 183, z, a, 5, p < 0 ? '#a8f0cc' : '#ffd98a'); if (v > .5) P2.arc(g, R[0], R[1], 183, A0, spd(v), 5, D.over ? '#ff7a5a' : '#ffd98a'); needle(g, 'jdN', L, a); needle(g, 'jdN', R, spd(v));
-      P2.big(g, 'jdS', D.kmh, 1531, 346, 72, D.over ? '#ff9a80' : '#fff6dc', {f: F.rom, max: 160, glow: ['rgba(255,220,140,.45)', 14]}); P2.t(g, D.pw.text + ' ' + D.pw.u, 383, 448, 16, p < 0 ? '#a8f0cc' : GD, C); if (D.blink && D.turnL) P2.sig(g, 668, 175, 36, -1, '#8fe8b8'); if (D.blink && D.turnR) P2.sig(g, 1246, 175, 36, 1, '#8fe8b8');
+      P2.big(g, 'jdS', D.kmh, 1531, 346, 72, D.over ? '#ff9a80' : '#fff6dc', {f: F.rom, max: 160, glow: ['rgba(255,220,140,.45)', 14]}); P2.t(g, D.pw.text + ' ' + D.pw.u, 383, 448, 16, p < 0 ? '#a8f0cc' : GD, C);
       if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 356, r: 196, dx: 250, col: '#f3ead2', hot: GD, f: F.song, size: 26});
     }
   });

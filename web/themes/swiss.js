@@ -23,7 +23,7 @@
     },
     fast(g, D, S) {
       P2.big(g, 'swS', D.kmh, 478, 344, 268, D.over ? '#ff5a48' : '#fbf7ec', {f: F.cond, max: 380}); const p = D.pw.on ? Math.max(-60, Math.min(150, D.pw.p)) : 0; g.fillStyle = 'rgba(236,230,216,.18)'; g.fillRect(300, 210, 368 - 80, 10); g.fillStyle = p < 0 ? GR : RD; const w = p / 210 * 288, z = 300 + 288 * 60 / 210; g.fillRect(Math.min(z, z + w), 210, Math.abs(w), 10); g.fillStyle = PA; g.fillRect(z - 1, 204, 2, 22); P2.t(g, D.pw.name + ' ' + D.pw.text + ' ' + D.pw.u, 300, 188, 24, PA, {f: F.cond, a: 'l', max: 270});
-      if (D.blink && D.turnL) P2.sig(g, 330, 470 - 100, 60, -1, GR, 0); if (D.blink && D.turnR) P2.sig(g, 636, 370, 60, 1, GR, 0); if (S.view === 'trail') P2.t(g, '坡度 ' + Math.round(D.pitchF) + '°   侧倾 ' + Math.round(D.rollF) + '°', 980, 152, 24, INK, T);
+      if (S.view === 'trail') P2.t(g, '坡度 ' + Math.round(D.pitchF) + '°   侧倾 ' + Math.round(D.rollF) + '°', 980, 152, 24, INK, T);
     }
   });
 })();

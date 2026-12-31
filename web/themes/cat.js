@@ -39,7 +39,7 @@
       const p = D.pw.p, a = pw(D.pw.on ? p : 0), z = pw(0), v = D.spdF, c = p < 0 ? MT : PK; if (Math.abs(a - z) > .5) P2.arc(g, L[0], L[1], 173, z, a, 13, c, 'round'); if (v > .5) P2.arc(g, R[0], R[1], 173, A0, spd(v), 13, D.over ? RD : PK, 'round');
       const knob = (o, b, id, n, k) => { const q = P2.xy(o[0], o[1], 173, b), s = P2.spr(id, k, 60, 60, h => { h.shadowColor = 'rgba(90,53,80,.45)'; h.shadowBlur = 8; h.shadowOffsetY = 3; h.beginPath(); h.arc(30, 28, 19, 0, TAU); h.fillStyle = '#fff'; h.fill(); h.shadowColor = 'transparent'; P2.icon(h, n, 30, 28.5, 25, k); }); g.drawImage(s, q[0] - 30, q[1] - 28); }; knob(L, a, 'ctL', 'paw', c); knob(R, spd(v), 'ctR', 'heart', D.over ? RD : PK);
       face(g, D); P2.t(g, (D.pw.id === 'output' ? '动力 ' : '') + D.pw.text + ' ' + D.pw.u, 383, 424, 21, p < 0 ? MT : DM, B); P2.big(g, 'ctS', D.kmh, 1531, 350, 84, D.over ? RD : PL, {f: F.cute, max: 170});
-      if (D.blink && D.turnL) P2.sig(g, 700, 194, 40, -1, MT, 6); if (D.blink && D.turnR) P2.sig(g, 1214, 194, 40, 1, MT, 6); if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 370, r: 200, dx: 262, col: '#5a3550', hot: PK, f: F.cute});
+      if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 370, r: 200, dx: 262, col: '#5a3550', hot: PK, f: F.cute});
     }
   });
 })();

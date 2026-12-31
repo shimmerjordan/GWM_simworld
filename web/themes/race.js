@@ -28,7 +28,7 @@
       timer(D); const p = D.pw.on ? D.pw.k : 0, on = Math.round(Math.abs(p) * 15), fl = D.over && D.t % .3 < .15; for (let i = 0; i < 15; i++) { const j = p < 0 ? 14 - i : i, c = p < 0 ? GR : i < 5 ? GR : i < 10 ? RD : BL; if (fl || j < on) { const x = 634 + i * 46.2, s = P2.spr('rcL' + (fl ? RD : c), 1, 70, 70, q => { q.fillStyle = P2.rg(q, 35, 35, 2, 34, [[0, '#ffffff'], [.25, fl ? RD : c], [.42, P2.rgba(fl ? RD : c, .35)], [1, P2.rgba(fl ? RD : c, 0)]]); q.fillRect(0, 0, 70, 70); }); g.drawImage(s, x - 35, 105); } }
       P2.big(g, 'rcS', D.kmh, 1096, 326, 172, D.over ? RD : '#ffffff', {f: F.tech, max: 290}); P2.t(g, now == null ? '--.--' : now.toFixed(2) + ' s', 1240, 458, 28, run > 0 ? YE : TX, {f: F.tech, a: 'r'}); P2.t(g, best == null ? '--.--' : best.toFixed(2) + ' s', 1240, 492, 24, GR, {f: F.tech, a: 'r'}); P2.t(g, D.pw.text + ' ' + D.pw.u, 1240, 528, 28, p < 0 ? GR : TX, {f: F.tech, a: 'r'});
       const gx = -D.g[1] * 104, gy = D.g[0] * 104, l = Math.hypot(gx, gy), z = l > 72 ? 72 / l : 1; if (tr.length > 26) tr.shift(); tr.push([1430 + gx * z, 468 + gy * z]); tr.forEach((q, i) => { g.beginPath(); g.arc(q[0], q[1], 1.4 + i * .1, 0, TAU); g.fillStyle = 'rgba(255,58,44,' + i / 50 + ')'; g.fill(); }); const e = tr[tr.length - 1]; g.beginPath(); g.arc(e[0], e[1], 7, 0, TAU); g.fillStyle = RD; g.fill(); P2.t(g, (l / 104).toFixed(2), 1346, 534, 22, TX, {f: F.tech, a: 'l'});
-      if (D.blink && D.turnL) P2.sig(g, 664, 206, 40, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1250, 206, 40, 1, GR);
+
     }
   });
 })();

@@ -87,7 +87,7 @@ const P2 = {
   /* 横着的罗盘带 */
   compass(g, D, x, y, w, col, hot, o) { o = o || {}; const h = D.heading; if (h == null) return; g.save(); g.beginPath(); g.rect(x - w / 2, y - 30, w, 60); g.clip(); const k = w / 110; for (let a = Math.floor((h - 60) / 5) * 5; a <= h + 60; a += 5) { const q = x + (a - h) * k, big = a % 45 === 0, al = Math.max(0, 1 - Math.pow(Math.abs(q - x) / (w / 2), 2)); g.globalAlpha = al; g.fillStyle = col; g.fillRect(q - .7, y + (big ? 2 : 6), 1.4, big ? 10 : 6); if (big) P2.t(g, P2.dir((a + 360) % 360), q, y - 8, o.size || 15, col, o); } g.restore(); g.fillStyle = hot; g.beginPath(); g.moveTo(x, y + 13); g.lineTo(x + 5, y + 21); g.lineTo(x - 5, y + 21); g.closePath(); g.fill(); },
   /* 慢变的数，变了才重画文字层 */
-  key: D => [D.gear, D.gearN, D.mode, D.hyb, D.four, D.soc, D.fuel, D.ev, D.dte, D.odo, D.trip && D.trip.toFixed(1), D.air, D.clock, D.revs ? D.rear : '', D.limit, D.over, D.nav.icon, P2.dist(D.nav.dist), D.nav.road, D.warn.join(), D.lockF, D.lockC, D.lockR, D.acc.on, D.acc.set, D.live, D.engOn, D.steerHeat, D.cons, D.volt, D.regen, D.epb, D.tyre.map(t => (t.p || 0).toFixed(1) + t.t).join()].join('|'),
+  key: D => [D.demo, D.gear, D.gearN, D.mode, D.hyb, D.four, D.soc, D.fuel, D.ev, D.dte, D.odo, D.trip && D.trip.toFixed(1), D.air, D.clock, D.revs ? D.rear : '', D.limit, D.over, D.nav.icon, P2.dist(D.nav.dist), D.nav.road, D.warn.join(), D.lockF, D.lockC, D.lockR, D.acc.on, D.acc.set, D.live, D.engOn, D.steerHeat, D.cons, D.volt, D.regen, D.epb, D.tyre.map(t => (t.p || 0).toFixed(1) + t.t).join()].join('|'),
   /* 转向灯箭头，d = -1 左，1 右 */
   sig(g, x, y, s, d, col, glow) { g.save(); g.translate(x, y); g.scale(d * s / 40, s / 40); P2.poly(g, [[20, 0], [1, -17], [1, -7.5], [-18, -7.5], [-18, 7.5], [1, 7.5], [1, 17]]); g.fillStyle = col; if (glow !== 0) { g.shadowColor = col; g.shadowBlur = glow || 14; } g.fill(); g.restore(); },
   pill(g, x, y, w, h, bg, line, lw, r) { P2.rr(g, x - w / 2, y - h / 2, w, h, r == null ? h / 2 : r); if (bg) { g.fillStyle = bg; g.fill(); } if (line) { g.strokeStyle = line; g.lineWidth = lw || 1.5; g.stroke(); } },
@@ -111,3 +111,49 @@ const P2 = {
   tyres(g, D, x, y, o) { const c = o.col, W = o.w || 74, H = o.h || 40; P2.rr(g, x - 15, y - H * .92, 30, H * 1.84, 11); g.strokeStyle = o.line || P2.rgba(c, .5); g.lineWidth = 2; g.stroke(); g.beginPath(); g.moveTo(x - 10, y - H * .35); g.quadraticCurveTo(x, y - H * .5, x + 10, y - H * .35); g.moveTo(x - 10, y + H * .45); g.lineTo(x + 10, y + H * .45); g.stroke();
     D.tyre.forEach((q, i) => { const s = i % 2 ? 1 : -1, yy = y + (i < 2 ? -1 : 1) * H * .55, k = q.bad ? o.bad || '#ff5a4a' : c; P2.rr(g, x + s * 18 - 4, yy - 10, 8, 20, 3); g.fillStyle = q.bad ? k : o.wheel || P2.rgba(c, .7); g.fill(); P2.t(g, q.p == null ? '--' : q.p.toFixed(1), x + s * 29, yy - (o.temp ? 6 : 0), o.size || 21, k, {a: s > 0 ? 'l' : 'r', f: o.f, w: o.fw}); if (o.temp) P2.t(g, q.t == null ? '' : q.t + '°', x + s * 29, yy + 12, (o.size || 21) * .68, o.dim || P2.rgba(c, .6), {a: s > 0 ? 'l' : 'r', f: o.f}); }); }
 };
+
+/* 淡化单个区域。普通区域直接画，只对带效果的区域复用一张临时画布，
+   以免 destination-in 同时擦掉相邻区域。视频和车模不进这张画布。 */
+const ZoneFX = (function () {
+  let buf = null, dest = null;
+  const alpha = z => z && z.opacity != null ? Math.min(100, Math.max(0, z.opacity)) / 100 : 1;
+  const edge = z => Math.min(z.w, z.h) * Math.max(0, Math.min(50, z.feather || 0)) / 100;
+  function begin(g, z) {
+    if (!z.feather && alpha(z) === 1) return g;
+    if (!buf) buf = document.createElement('canvas');
+    if (buf.width !== z.w) buf.width = z.w;
+    if (buf.height !== z.h) buf.height = z.h;
+    const c = buf.getContext('2d');
+    c.clearRect(0, 0, z.w, z.h);
+    c.save(); c.translate(-z.x, -z.y);
+    dest = g;
+    return c;
+  }
+  function end(c, z) {
+    if (!dest || c.canvas !== buf) return c;
+    const g = dest, f = edge(z);
+    dest = null;
+    c.restore();
+    if (f > 0) {
+      c.save(); c.globalCompositeOperation = 'destination-in';
+      for (let i = 0; i < 2; i++) {
+        const k = f / (i ? z.h : z.w);
+        const grad = c.createLinearGradient(0, 0, i ? 0 : z.w, i ? z.h : 0);
+        grad.addColorStop(0, 'transparent'); grad.addColorStop(k, '#000');
+        grad.addColorStop(1 - k, '#000'); grad.addColorStop(1, 'transparent');
+        c.fillStyle = grad; c.fillRect(0, 0, z.w, z.h);
+      }
+      c.restore();
+    }
+    g.save(); g.globalAlpha *= alpha(z); g.drawImage(buf, z.x, z.y); g.restore();
+    return g;
+  }
+  function style(el, z) {
+    const f = z ? edge(z) : 0;
+    el.style.opacity = '' + alpha(z);
+    const grad = (dir, n) => 'linear-gradient(to ' + dir + ',transparent,#000 ' + n + '%,#000 ' + (100 - n) + '%,transparent)';
+    el.style.webkitMaskImage = f ? grad('right', 100 * f / z.w) + ',' + grad('bottom', 100 * f / z.h) : 'none';
+    el.style.webkitMaskComposite = f ? 'source-in' : '';
+  }
+  return {begin, end, style};
+})();

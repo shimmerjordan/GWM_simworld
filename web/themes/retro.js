@@ -24,7 +24,7 @@
     },
     fast(g, D, S) {
       const p = D.pw.p, a = pw(D.pw.on ? p : 0); needle(g, 'reN', L, a); needle(g, 'reN', R, spd(D.spdF)); P2.big(g, 'reS', D.kmh, 1531, 338, 70, D.over ? '#ff7a5a' : '#fff4d8', {f: F.rom, max: 160}); P2.t(g, D.pw.text, 383, 434, 20, p < 0 ? '#b6d47e' : CR, C);
-      if (D.blink && D.turnL) P2.sig(g, 662, 178, 40, -1, '#7fd05a', 8); if (D.blink && D.turnR) P2.sig(g, 1252, 178, 40, 1, '#7fd05a', 8); if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 350, r: 200, dx: 256, col: '#fff4d8', hot: '#ffb347', f: F.song, size: 26});
+      if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 350, r: 200, dx: 256, col: '#fff4d8', hot: '#ffb347', f: F.song, size: 26});
     }
   });
 })();

@@ -39,18 +39,20 @@ function parseZones(kind, raw) {
   const cfg = ZCFG[kind] || ZCFG.hud, s = raw == null ? cfg.def : '' + raw, out = []; if (!s) return out;
   s.split(';').forEach(p => {
     const k = p.indexOf(':'); if (k <= 0 || out.length >= cfg.max) return;
-    const a = p.slice(k + 1).split(','); if (a.length !== 4) return;
+    const a = p.slice(k + 1).split(','); if (a.length !== 4 && a.length !== 6) return;
     const w = Math.max(cfg.minW, Math.min(cfg.W, Math.round(+a[2] || cfg.minW))), h = Math.max(cfg.minH, Math.min(cfg.H, Math.round(+a[3] || cfg.minH)));
     const x = Math.max(0, Math.min(cfg.W - w, Math.round(+a[0] || 0))), y = Math.max(0, Math.min(cfg.H - h, Math.round(+a[1] || 0)));
-    out.push({what: p.slice(0, k), x: x, y: y, w: w, h: h});
+    out.push({what: p.slice(0, k), x: x, y: y, w: w, h: h, opacity: a.length === 6 ? +a[4] : 100, feather: +a[5] || 0});
   });
   return out;
 }
-const fmtZones = (kind, l) => l.slice(0, (ZCFG[kind] || ZCFG.hud).max).map(z => z.what + ':' + Math.round(z.x) + ',' + Math.round(z.y) + ',' + Math.round(z.w) + ',' + Math.round(z.h)).join(';');
-const zState = {cluster: {sel: 0, add: 0}, hud: {sel: 0, add: 0}}; let zDrag = null, zTimer = 0;
+const fmtZones = (kind, l) => l.slice(0, (ZCFG[kind] || ZCFG.hud).max).map(z => z.what + ':' + Math.round(z.x) + ',' + Math.round(z.y) + ',' + Math.round(z.w) + ',' + Math.round(z.h)
+  + ((z.opacity == null || z.opacity === 100) && !z.feather ? '' : ',' + (z.opacity == null ? 100 : z.opacity) + ',' + (z.feather || 0))).join(';');
+const zState = {cluster: {sel: 0, add: 0, edit: true}, hud: {sel: 0, add: 0, edit: false}}; let zDrag = null, zTimer = 0;
 const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
 const PAINT = [['', '#e9ebee', '跟车型'], ['#f1f2f3', '#f1f2f3', '白'], ['#17191b', '#17191b', '黑'], ['#8b9197', '#8b9197', '灰'], ['#4a5a48', '#4a5a48', '军绿'], ['#b9a27a', '#b9a27a', '沙'], ['#2c4a6e', '#2c4a6e', '蓝'], ['#8e1f1c', '#8e1f1c', '红'], ['#d9731f', '#d9731f', '橙'], ['#e8b7c4', '#e8b7c4', '粉']];
 /* 车衣怎么贴，名字和 Looks.java 里一样 */
+const SKINS = [['', '原色 / 自选图'], ['ridge', '山脊等高线'], ['rally', '落日拉力'], ['dune', '荒漠迷彩'], ['aurora', '极光']];
 const WRAPS = [['full', '整车'], ['tile', '平铺'], ['door', '车门'], ['hood', '机盖']];
 let CARS = [{id: 'tank400'}, {id: 'suv'}], MINE = [];
 const tplOf = {}; for (const c of CARS) fetch('/web/models/' + c.id + '/template.json').then(r => r.json()).then(t => { tplOf[c.id] = t; draw(); }).catch(() => 0);
@@ -58,7 +60,7 @@ const carName = id => tplOf[id] && tplOf[id].name || (id.slice(0, 3) === 'my.' ?
 
 /* ---------------------------------------------------------------- 右边 */
 const TABS = [['cluster', '仪表'], ['hud', 'HUD'], ['nav', '导航'], ['car', '车辆'], ['cam', '摄像头'], ['files', '文件'], ['sys', '系统'], ['about', '关于']];
-$('#tabs').innerHTML = TABS.map(t => '<button data-t=' + t[0] + '>' + t[1] + '</button>').join(''); $('#tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; if (t === 'car') cars(); if (t === 'files') filesIn(); $('#body').scrollTop = 0; draw(); } };
+$('#tabs').innerHTML = TABS.map(t => '<button data-t=' + t[0] + '>' + t[1] + '</button>').join(''); $('#tabs').onclick = e => { const t = e.target.dataset.t; if (t) { if (t !== tab) { zState.hud.edit = false; zState.hud.add = 0; } tab = t; if (t === 'car') cars(); if (t === 'files') filesIn(); $('#body').scrollTop = 0; draw(); } };
 const sw = (k, on) => '<div class="sw' + (on ? ' on' : '') + '" data-sw="' + k + '"></div>', seg = (k, v, l) => '<div class=seg>' + l.map(q => '<button data-seg="' + k + '" data-v="' + q[0] + '"' + (q[0] === v ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>';
 const LEAVE = t => '<div class=line><div class=x>离开本应用时收回画面<small>' + (t || (S.fgOnly ? '回到本应用时自动投回去' : '切到别的应用，画面也留着')) + '</small></div>' + sw('fgOnly', S.fgOnly) + '</div>';
 const out = id => S && S.outs.filter(o => o.id === id)[0] || {state: 'off'};
@@ -77,15 +79,19 @@ function zoneBox(kind, s) {
   const cfg = ZCFG[kind], st = zState[kind], on = !!s[cfg.cKey], zs = parseZones(kind, s[cfg.zKey]);
   if (st.sel >= zs.length) st.sel = Math.max(0, zs.length - 1);
   const cur = zs[st.sel];
+  const editing = st.edit && (kind !== 'hud' || S.parked !== false);
+  const switcher = kind === 'hud' ? '<button data-zkind=hud data-zdo=edit' + (S.parked === false ? ' disabled' : '') + '>' + (editing ? '完成编辑' : '编辑区域') + '</button>' : '';
+  if (on && !editing) return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>HUD 手绘区域 · 只读</b><small>滑动不会改动布局。停稳后可编辑区域或恢复模板。</small></div>' + switcher + sw(cfg.cKey, true) + '</div><canvas id=zonePad data-zkind=hud class=hpad style="pointer-events:none;touch-action:pan-y" width=960 height=480></canvas></div>';
+  const slider = (k, label, max) => '<div class=line><label class=k>' + label + '</label><input type=range data-zprop=' + k + ' data-zkind=' + kind + ' min=0 max=' + max + ' step=1 value=' + cur[k] + '><span>' + cur[k] + '%</span></div>';
   if (!on) return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>' + cfg.title + '</b><small>' + cfg.sub + '</small></div>' + sw(cfg.cKey, false) + '</div></div>';
-  return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>' + cfg.title + '</b><small>' + (st.add ? '请在下方画布按住拖动，画出一个新区域…' : '空白处拖动新建区域；点选区域后可拖动移位或拉四角调大小（最多 ' + cfg.max + ' 个）') + '</small></div>' + sw(cfg.cKey, true) + '</div>'
+  return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>' + cfg.title + '</b><small>' + (st.add ? '请在下方画布按住拖动，画出一个新区域…' : '空白处拖动新建区域；点选区域后可拖动移位或拉四角调大小（最多 ' + cfg.max + ' 个）') + '</small></div>' + switcher + sw(cfg.cKey, true) + '</div>'
     + '<canvas id=zonePad data-zkind=' + kind + ' class=hpad width=' + cfg.cw + ' height=' + cfg.ch + '></canvas>'
     + '<div class=zbar><button data-zkind=' + kind + ' data-zdo=add' + (st.add ? ' class=on' : '') + (zs.length >= cfg.max ? ' disabled' : '') + '>' + (st.add ? '正在画新区域…' : '+ 画新区域') + '</button>'
     + (cur ? '<button class=bad data-zkind=' + kind + ' data-zdo=del>删除区域 ' + (st.sel + 1) + '</button>' : '')
     + '<button data-zkind=' + kind + ' data-zdo=frame' + (s.zoneFrame ? ' class=on' : '') + '>' + (s.zoneFrame ? '边框：开' : '边框：无') + '</button>'
-    + '<button data-zkind=' + kind + ' data-zdo=reset>' + cfg.reset + '</button><button data-zkind=' + kind + ' data-zdo=clear>清空重画</button></div>'
+    + '<button data-zkind=' + kind + ' data-zdo=reset>恢复模板</button><button data-zkind=' + kind + ' data-zdo=clear>清空重画</button></div>'
     + (zs.length ? '<div class=zbar style="margin-top:10px">' + zs.map((z, i) => '<button data-zkind=' + kind + ' data-zsel=' + i + (i === st.sel ? ' class=on' : '') + '>' + (i + 1) + ' · ' + esc(zName(kind, z.what)) + '</button>').join('') + '</div>' : '<p style="margin-top:12px">当前没有区域，直接在上方画布按住拖出一个框即可。</p>')
-    + (cur ? '<h3 style="margin-top:16px">区域 ' + (st.sel + 1) + ' 显示什么　<small style="color:var(--dm);font-weight:400">(' + cur.x + ',' + cur.y + '　' + cur.w + '×' + cur.h + ')</small></h3><div class=zgrid>' + cfg.items.map(q => '<button data-zkind=' + kind + ' data-zwhat=' + q[0] + (cur.what === q[0] ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>' : '')
+    + (cur ? slider('opacity', '不透明度', 100) + slider('feather', '边缘羽化', 50) + '<h3 style="margin-top:16px">区域 ' + (st.sel + 1) + ' 显示什么　<small style="color:var(--dm);font-weight:400">(' + cur.x + ',' + cur.y + '　' + cur.w + '×' + cur.h + ')</small></h3><div class=zgrid>' + cfg.items.map(q => '<button data-zkind=' + kind + ' data-zwhat=' + q[0] + (cur.what === q[0] ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>' : '')
     + '</div>';
 }
 /* 背景会动的主题才有的设置。自选背景多几样：图从哪来、上面加什么、用哪套表 */
@@ -94,9 +100,15 @@ function wallBox(s) {
   return '<div class=box style="margin-top:18px">' + (own ? '<h3>背景用什么</h3>' + seg('photoSrc', s.photoSrc || 'one', [['one', '一张图片'], ['list', '图片视频轮播']]) + (list ? (S.media || []).length ? '' : '<p style="margin-top:14px">下面还没有添加图片或视频，先显示那一张图片。</p>' : '<div class=line style="margin-top:12px"><div class=x>图片<small>' + (s.photo ? '已经选了一张' : '还没有选，先用自带的') + '</small></div><button data-do=photo>选图片</button></div><h3 style="margin-top:20px">图上加什么</h3>' + seg('photoFx', s.photoFx || 'dust', [['none', '不加'], ['dust', '光点'], ['rain', '雨'], ['snow', '雪']])) + '<h3 style="margin-top:20px">表的样式</h3>' + seg('photoSkin', s.photoSkin || 'dial', [['dial', '圆表'], ['armor', '机甲框'], ['ring', '红圈表'], ['arc', '大弧表']]) + '<div style="height:12px"></div>' : '')
     + (list ? '' : '<div class=line><div class=x>背景动起来<small>' + (S.wall && s.motion !== false ? '现在没有动：' + esc(S.wall) : '关掉就是一张不动的图。车机带不动时会自己停') + '</small></div>' + sw('motion', s.motion !== false) + '</div>') + rng('wallDim', '压暗', 0, .6, .05, s.wallDim || 0, FMT.wallDim) + '</div>' + (list ? mediaBox(s) : '');
 }
+let transfer = '';
+function mediaProgress(msg, pct) {
+  transfer = '<small>' + esc(msg) + '</small>' + (pct == null ? '' :
+    '<progress style="width:100%;height:12px" max="100"' + (pct >= 0 ? ' value="' + pct + '"' : '') + '></progress>');
+  document.querySelectorAll('.mediaProgress').forEach(el => { el.innerHTML = transfer; });
+}
 function mediaBox(s) {
   const list = S && S.media || [], ver = s.mediaVer ? '?v=' + encodeURIComponent(s.mediaVer) : '';
-  return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>轮播图片与短视频（' + list.length + ' / 24）</b><small>按顺序轮播。图片会缩到 1920×1080 以内，视频不出声音</small></div><button class=go data-do=pickMedia>+ 上传图片/视频</button></div>'
+  return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>轮播图片与短视频（' + list.length + ' / 24）</b><small>按顺序轮播。图片会缩到 1920×1080 以内，视频不出声音</small></div><button class=go data-do=pickMedia>+ 上传图片/视频</button></div><div class=mediaProgress>' + transfer + '</div>'
     + '<div style="margin-top:14px">' + seg('mediaSec', String(s.mediaSec || 8), [['5', '5 秒'], ['8', '8 秒'], ['15', '15 秒'], ['30', '30 秒']]) + '</div>'
     + '<div style="margin-top:10px">' + seg('mediaFit', s.mediaFit || 'cover', [['cover', '铺满裁切'], ['contain', '完整居中']]) + '</div>'
     + (list.length ? '<div class=mlist>' + list.map((m, i) => '<div class=mrow>'
@@ -111,8 +123,9 @@ function mediaBox(s) {
 }
 /* 车衣：自己的图片贴到三维车上。拖滑块时左边的车跟着变 */
 function wrapBox(s) {
-  const on = !!s.wrap, h = s.wrapHow || 'full', hood = h === 'hood';
-  return '<div class=box><div class=line>' + (on ? '<img class=mthumb src="/wrap?v=' + esc(s.wrap) + '" alt="">' : '') + '<div class=x><b>车衣</b><small>' + (on ? '透明的地方露出车身颜色' : '选一张自己的图片，贴到三维车上') + '</small></div>' + (on ? '<button data-do=wrapOff>揭掉</button>' : '') + '<button class=go data-do=wrapPic>' + (on ? '换一张' : '选图片') + '</button></div>'
+  const on = !!s.wrap || !!s.wrapSkin, h = s.wrapHow || 'full', hood = h === 'hood';
+  return '<div class=box><div class=line>' + (s.wrap && !s.wrapSkin ? '<img class=mthumb src="/wrap?v=' + esc(s.wrap) + '" alt="">' : '') + '<div class=x><b>车衣</b><small>' + (on ? '透明的地方露出车身颜色' : '选一张自己的图片，贴到三维车上') + '</small></div>' + (on ? '<button data-do=wrapOff>揭掉</button>' : '') + '<button class=go data-do=wrapPic>' + (on ? '换一张' : '选图片') + '</button></div>'
+    + '<div style="margin-top:14px">' + seg('wrapSkin', s.wrapSkin || '', SKINS) + '</div>'
     + (on ? '<div style="margin:16px 0 8px">' + seg('wrapHow', h, WRAPS) + '</div>' + rng('wrapSize', '大小', .3, 3, .05, s.wrapSize || 1, FMT.wrapSize) + (h === 'tile' ? '' : rng('wrapX', hood ? '左右' : '前后', -1, 1, .02, s.wrapX || 0, FMT.wrapX) + rng('wrapY', hood ? '前后' : '上下', -1, 1, .02, s.wrapY || 0, FMT.wrapY)) + (h === 'full' || h === 'door' ? '<div class=line><div class=x>两边对称<small>图案都朝车头。图里有字就别开，右边的字会反</small></div>' + sw('wrapFlip', !!s.wrapFlip) + '</div>' : '') : '') + '</div>';
 }
 /* 车身姿态：坡度要先在平地上记一次水平 */
@@ -159,10 +172,10 @@ const PAGE = {
   cam: camPage, files: filesPage, about: aboutPage,
   cluster: s => {
     const cards = (m, c) => '<div class="grid' + c + '">' + THEMES.filter(q => !!q[4] === m).map(q => card('theme', q, s.theme === q[0], '')).join('') + '</div>', g = '<h3 class=cap>背景会动</h3>' + cards(true, ' h') + wallBox(s) + '<h3 class=cap>带三维车</h3>' + cards(false, ''), z = zoneBox('cluster', s) + (s.clusterCustom ? mediaBox(s) : '');
-    return shot('cluster') + OLD() + (s.clusterCustom ? z + '<div style="margin-top:18px"></div>' + g : g + z) + '<div class=box style="margin-top:18px"><h3>动力表显示什么</h3>' + seg('meter', s.meter, [['output', '动力输出 %'], ['power', '电功率 kW'], ['rpm', '推算转速']]) + '<p style="margin-top:14px">' + (s.meter === 'rpm' ? '按 265/65 R18 轮胎和 9AT 齿比推算，仅 D/M 挡直驱行驶时显示数值（熄火显 0，怠速或 4L 显 --）' : s.meter === 'power' ? '只算电池这一侧，发动机驱动时几乎不动' : '和原厂动力表一样，发动机和电机都算。负数是能量回收') + '</p></div>';
+    return shot('cluster') + OLD() + (s.clusterCustom ? z + '<div style="margin-top:18px"></div>' + g : g + z) + '<div class=box style="margin-top:18px"><h3>动力表显示什么</h3>' + seg('meter', s.meter, [['auto', '跟随动力模式'], ['output', '动力输出 %'], ['power', '电功率 kW'], ['rpm', '推算转速']]) + '<p style="margin-top:14px">' + (s.meter === 'auto' ? '纯电优先显示电功率，混动和智能优先显示动力输出。有实测发动机转速且运转时优先显示转速。' : s.meter === 'rpm' ? '按 265/65 R18 轮胎和 9AT 齿比推算，仅 D/M 挡直驱行驶时显示数值（熄火显 0，怠速或 4L 显 --）' : s.meter === 'power' ? '只算电池这一侧，发动机驱动时几乎不动' : '和原厂动力表一样，发动机和电机都算。负数是能量回收') + '</p></div>';
   },
   hud: s => { const g = '<div class="grid h">' + HUDS.map(q => card('hud', q, s.hud === q[0], 'hud-')).join('') + '</div>', z = zoneBox('hud', s) + (s.hudCustom ? mediaBox(s) : ''); return shot('hud') + OLD() + (s.hudCustom ? z + '<div style="margin-top:18px"></div>' + g : g + z) + '<div class=box style="margin-top:18px"><h3>整体偏移和亮度</h3>' + rng('hudX', '左右', -60, 60, 1, s.hudX, FMT.hudX) + rng('hudY', '上下', -40, 40, 1, s.hudY, FMT.hudY) + rng('hudZoom', '大小', .8, 1.2, .01, s.hudZoom, FMT.hudZoom) + rng('hudDim', '亮度', .3, 1, .05, s.hudDim, FMT.hudDim) + '</div>' + (s.hudCustom ? '' : '<div class=box><div class=line><div class=x>整屏都给我们用（坦克 400 请保持关闭）<small>坦克 400 原厂 HUD 关掉总开关会直接灭屏且无法关单组件，关闭此项才会避开原厂字</small></div>' + sw('hudFree', s.hudFree) + '</div><p>原厂 HUD 硬件图层在安卓副屏之上，软件无法覆盖。保持关闭时，画面只显示在原厂车速、限速和辅助驾驶四周的避让区。</p></div>'); },
-  nav: s => { const N = [['off', '不显示'], ['turn', '转向提示'], ['map', '地图画面']], n = S.nav || {}; return '<div class=box><h3>地图画面（推荐，兼容原厂高德）</h3><div class=line><div class=x>' + (s.mapOk ? '正在取中控屏上的画面' : '还没有允许，点右侧按钮开启') + '<small>把中控屏上的地图搬到仪表或 HUD，原厂高德和任意导航都能用（投地图时切回导航不会收回仪表）</small></div>' + (s.mapOk ? '<button data-do=mapStop>停止</button>' : '<button class=go data-do=mapAsk>允许地图画面</button>') + '</div><div style="margin-top:16px">' + seg('mapPart', s.mapPart, [['all', '整个屏'], ['left', '左边一半'], ['mid', '中间'], ['right', '右边一半']]) + '</div></div><div class=box><h3>仪表显示方式</h3>' + seg('clusterNav', s.clusterNav, N) + '</div><div class=box><h3>HUD 显示方式</h3>' + seg('hudNav', s.hudNav, N) + (s.hudNav === 'map' && !s.hudFree ? '<p style="margin-top:14px">原厂 HUD 无法关闭单个组件，HUD 仅右侧避让区可用于小窗地图；大尺寸地图建议投在仪表中间窗口。</p>' : '') + '</div>' + (s.clusterNav === 'off' && s.hudNav === 'off' ? '' : '<div class=box>' + LEAVE(S.fgOnly ? '现在一打开导航应用，仪表和 HUD 就变回原厂。要一直看转向提示，把它关掉。投地图画面时不会收回' : '') + '</div>') + '<div class=box><h3>转向提示（需高德公版广播）</h3><div class=line><div class=x>' + (D.nav.on ? '正在收到：' + esc(D.nav.road || '') : '现在没有收到') + '<small>' + esc(n.turn || '原厂「高德地图长城版」不发标准转向广播；用原厂导航请选上方「地图画面」，或另装高德车机公版') + '</small></div>' + (n.widget != null ? '<button data-do=widget>' + (n.widget ? '换一个来源' : '从原厂地图取') + '</button>' : '') + '</div></div>'; },
+  nav: s => { const N = [['off', '不显示'], ['turn', '转向提示'], ['map', '地图画面']], n = S.nav || {}; return '<div class=box><h3>地图画面（推荐，兼容原厂高德）</h3><div class=line><div class=x>' + (esc(s.mapMessage || (s.mapOk ? '已允许，正在共享中控画面' : '尚未共享中控画面'))) + '<small>在中控点「允许地图画面」，再在安卓弹窗点「立即开始」。会共享中控内容，请留意隐私。授权后，普通主题选「地图画面」，手绘布局需添加地图区域，再打开导航。</small></div>' + (s.mapOk ? '<button data-do=mapStop>停止</button>' : '<button class=go data-do=mapAsk>允许地图画面</button>') + '</div><div style="margin-top:16px">' + seg('mapPart', s.mapPart, [['all', '整个屏'], ['left', '左边一半'], ['mid', '中间'], ['right', '右边一半']]) + '</div></div><div class=box><h3>仪表显示方式</h3>' + seg('clusterNav', s.clusterNav, N) + '</div><div class=box><h3>HUD 显示方式</h3>' + seg('hudNav', s.hudNav, N) + (s.hudNav === 'map' && !s.hudFree ? '<p style="margin-top:14px">原厂 HUD 无法关闭单个组件，HUD 仅右侧避让区可用于小窗地图；大尺寸地图建议投在仪表中间窗口。</p>' : '') + '</div>' + (s.clusterNav === 'off' && s.hudNav === 'off' ? '' : '<div class=box>' + LEAVE(S.fgOnly ? '现在一打开导航应用，仪表和 HUD 就变回原厂。要一直看转向提示，把它关掉。投地图画面时不会收回' : '') + '</div>') + '<div class=box><h3>转向提示（需高德公版广播）</h3><div class=line><div class=x>' + (D.nav.on ? '正在收到：' + esc(D.nav.road || '') : '现在没有收到') + '<small>' + esc(n.turn || '原厂「高德地图长城版」不发标准转向广播；用原厂导航请选上方「地图画面」，或另装高德车机公版') + '</small></div>' + (n.widget != null ? '<button data-do=widget>' + (n.widget ? '换一个来源' : '从原厂地图取') + '</button>' : '') + '</div></div>'; },
   car: s => heatBox() + '<div class=box><h3>车型</h3>' + CARS.map(c => c.id).concat(MINE.map(c => 'my.' + c.id)).map(id => { const t = tplOf[id] || {}; return '<div class=line><div class=x>' + esc(carName(id)) + '<small>' + esc(t.credit || (id.slice(0, 3) === 'my.' ? '自己导入的' : '')) + '</small></div>' + (id.slice(0, 3) === 'my.' ? '<button class=bad data-do=dropCar data-o="' + id.slice(3) + '">删除</button>' : '') + (s.car === id ? '<button class=go>正在用</button>' : '<button data-do=useCar data-o="' + id + '">使用</button>') + '</div>'; }).join('') + '</div><div class=box><h3>车身颜色</h3><div class=cols>' + PAINT.map(q => '<i data-paint="' + q[0] + '" title="' + q[2] + '"' + (s.paint === q[0] ? ' class=on' : '') + ' style="background:' + (q[0] ? q[1] : 'linear-gradient(135deg,#f1f2f3 50%,#33383d 50%)') + '"></i>').join('') + '</div></div>' + wrapBox(s) + poseBox() + '<div class=box><h3>用别的车型</h3><div class=line><div class=x>导入车型文件<small>在电脑仿真器的“车型模板”里做好，把 .car 文件放进车机的 Download 文件夹</small></div><button data-do=carFiles>查找</button></div></div>',
   sys: s => '<div class=box><h3>数据</h3>' + (S.sources || []).map(q => '<div class=line><div class=x>' + esc(q.name) + '<small>' + esc(q.state) + '</small></div>' + (q.action ? '<button data-do=source data-o="' + esc(q.name) + '">' + esc(q.action) + '</button>' : '') + '</div>').join('') + (S.qnx ? '' : '<div class=line><div class=x>实车数据<small>没有连接，画面上只有手机和车机自己的数据</small></div><button class=go data-do=qnx>连接</button></div>') + '</div><div class=box><div class=line><div class=x>开机后自动投屏<small>只投确认过画面正常的屏</small></div>' + sw('auto', S.auto) + '</div>' + LEAVE() + '</div>' + '<div class=box><h3>投到哪块屏</h3>' + ['cluster', 'hud'].map(o => '<div class=line><div class=x>' + (out(o).name || '') + '<small>' + scr(o) + '</small></div><button data-do=pick data-o=' + o + '>换一块</button></div>').join('') + '</div>' + (S.draw != null ? '<div class=box><h3>画法</h3>' + seg('draw', S.draw, [['', '自动'], ['soft', '兼容'], ['old', '旧版']]) + '<p style="margin-top:14px">画面不正常时才换，下次投屏生效。兼容画法慢一些，旧版没有三维车。</p></div>' : '') + '<div class=box><h3>演示数据</h3>' + seg('demo', s.demo, [['', '关'], ['drive', '行驶'], ['trail', '越野'], ['park', '停车']]) + '</div><div class=box><div class=line><div class=x>恢复原厂画面<small>收回仪表和 HUD，并清掉残影</small></div><button class=bad data-do=restoreAll>恢复</button></div><div class=line><div class=x>采集和调试<small>采集实车数据、看日志、连手机</small></div><button data-do=tools>打开</button></div></div><div class=box>' + VER() + '<p>' + esc((tplOf[s.car] || {}).credit || '') + '</p><p>' + esc((tplOf[s.car] || {}).link || '') + '</p></div>'
 };
@@ -251,6 +264,7 @@ function paintZonePad(list, draft) {
 function bindZonePad() {
   const pad = $('#zonePad'); if (!pad) return; paintZonePad();
   const kind = pad.dataset.zkind || 'hud', cfg = ZCFG[kind], st = zState[kind];
+  if (!st.edit || kind === 'hud' && S.parked === false) return;
   const pt = e => { const r = pad.getBoundingClientRect(); return [Math.max(0, Math.min(cfg.W, (e.clientX - r.left) * cfg.W / (r.width || cfg.W))), Math.max(0, Math.min(cfg.H, (e.clientY - r.top) * cfg.H / (r.height || cfg.H)))]; };
   const snap = v => Math.round(v / cfg.snap) * cfg.snap, hit = cfg.W * (15 / 480);
   const pushLive = s => {
@@ -335,7 +349,7 @@ const DO = {
   pick: o => ask(out(o).name + '投到哪块屏？', '自动认出来的一般是对的。投上去看不到画面时，再换一块试。', [['取消']].concat((S.screens || []).slice(0, 5).map(q => ['屏 ' + q.id + '　' + q.w + '×' + q.h, () => run({act: 'pick', out: o, display: q.id})]))),
   useCar: o => web({car: o}), dropCar: o => ask('删除这个车型？', carName('my.' + o), [['取消'], ['删除', () => call({act: 'dropCar', id: o}).then(() => { cars(); poll(); }), 'bad']]),
   carFiles: () => call({act: 'carFiles'}).then(r => { const l = r.files || []; if (!l.length) return ask('没有找到车型文件', '把 .car 文件放进车机的 Download 文件夹再来。', [['知道了']]); ask('选一个车型文件', '', [['取消']].concat(l.slice(0, 4).map(f => [f.name, () => run({act: 'takeCar', path: f.path}, '已导入').then(cars)]))); }, e => say(e.error)),
-  photo: () => pickPic(false), wrapPic: () => pickPic(true), wrapOff: () => web({wrap: ''}),
+  photo: () => pickPic(false), wrapPic: () => pickPic(true), wrapOff: () => web({wrap: '', wrapSkin: ''}),
   pickMedia: () => {
     if (S.pick) return call({act: 'pickMedia'}).then(r => { const l = r.files; if (!l) return; if (!l.length) return ask('没有找到图片或视频', '把 jpg/png/webp/gif 图片或 mp4/webm 短视频放进车机 Download 目录，或直接用手机「座舱助手」上传。', [['知道了']]); ask('选择图片或短视频', '', [['取消']].concat(l.slice(0, 6).map(f => [f.name, () => run({act: 'takeMedia', path: f.path}, '已添加到轮播库')]))); }, e => say(e.error));
     const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm'; i.multiple = true; i.onchange = () => i.files.length && uploadMediaFiles(Array.prototype.slice.call(i.files)); i.click();
@@ -350,7 +364,7 @@ function pickPic(wrap) {
   const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => i.files[0] && (wrap ? wrapPic : photo)(i.files[0]); i.click();
 }
 /* 车衣整张留着，透明的地方也留着，长边缩到 2048 */
-function wrapPic(f) { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { const c = document.createElement('canvas'), k = Math.min(1, 2048 / Math.max(i.width, i.height)); c.width = Math.max(1, Math.round(i.width * k)); c.height = Math.max(1, Math.round(i.height * k)); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); const b = c.toDataURL('image/webp', .9); call({act: 'save', kind: 'wrap', at: 0, last: true, data: b.slice(b.indexOf(',') + 1)}).then(() => web({wrap: '' + Date.now()}), e => say(e.error)); }; i.onerror = () => say('这张图片打不开'); i.src = u; }
+function wrapPic(f) { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { const c = document.createElement('canvas'), k = Math.min(1, 2048 / Math.max(i.width, i.height)); c.width = Math.max(1, Math.round(i.width * k)); c.height = Math.max(1, Math.round(i.height * k)); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); const b = c.toDataURL('image/webp', .9); call({act: 'save', kind: 'wrap', at: 0, last: true, data: b.slice(b.indexOf(',') + 1)}).then(() => web({wrap: '' + Date.now(), wrapSkin: ''}), e => say(e.error)); }; i.onerror = () => say('这张图片打不开'); i.src = u; }
 /* 图片缩到 1920×720 再存，省内存 */
 function photo(f) { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { const c = document.createElement('canvas'), k = Math.max(1920 / i.width, 720 / i.height); c.width = 1920; c.height = 720; c.getContext('2d').drawImage(i, (1920 - i.width * k) / 2, (720 - i.height * k) / 2, i.width * k, i.height * k); URL.revokeObjectURL(u); const b = c.toDataURL('image/jpeg', .9); call({act: 'save', kind: 'photo', at: 0, last: true, data: b.slice(b.indexOf(',') + 1)}).then(() => web({photo: '' + Date.now()}), e => say(e.error)); }; i.onerror = () => say('这张图片打不开'); i.src = u; }
 /* 仿真器网页上传轮播图片/短视频：图片先缩到 1920×1080 以内，视频直接分块上传 */
@@ -359,8 +373,13 @@ function sendMediaBytes(name, u8) {
   const CHUNK = 196608;
   function step(at) {
     const end = Math.min(u8.length, at + CHUNK), last = end >= u8.length;
-    say('上传 ' + name + ' ' + Math.round(end * 100 / Math.max(1, u8.length)) + '%');
-    return call({act: 'save', kind: 'media', name: name, at: at, last: last, data: bytesToB64(u8.subarray(at, end))}).then(r => last ? r : step(end));
+    const pct = Math.min(99, Math.floor(at * 100 / Math.max(1, u8.length)));
+    mediaProgress('上传 ' + name + ' · ' + pct + '%  ' + fmtSize(at) + ' / ' + fmtSize(u8.length), pct);
+    return call({act: 'save', kind: 'media', name: name, at: at, last: last, data: bytesToB64(u8.subarray(at, end))}).then(r => {
+      if (!last) return step(end);
+      mediaProgress('已保存 ' + name + ' · 100%', 100);
+      return r;
+    });
   }
   return step(0);
 }
@@ -371,8 +390,9 @@ function cleanMediaName(raw, fallbackExt) {
 }
 function uploadMediaFiles(files) {
   let chain = Promise.resolve(), okN = 0;
-  files.forEach(f => {
+  files.forEach((f, i) => {
     chain = chain.then(() => {
+      mediaProgress('正在准备 ' + (i + 1) + ' / ' + files.length + ' · ' + f.name, -1);
       if (f.size > 31457280) { say(f.name + ' 超过 30 MB，已跳过'); return; }
       const lo = f.name.toLowerCase(), staticImg = /\.(jpe?g|png|webp)$/.test(lo);
       if (staticImg) {
@@ -398,11 +418,19 @@ function uploadMediaFiles(files) {
       });
     });
   });
-  chain.then(() => { if (okN) say('已上传 ' + okN + ' 个轮播文件'); poll(); });
+  chain.then(() => {
+    mediaProgress('已保存 ' + okN + ' / ' + files.length + ' 个文件' + (okN === files.length ? ' · 100%' : '，其余文件未上传'), Math.floor(okN * 100 / files.length));
+    poll();
+  }, () => mediaProgress('上传中断，请检查连接'));
 }
 const press = e => {
   const f = e.target.closest('[data-root],[data-fd],[data-fsort],[data-ck],[data-f]'); if (f && !f.disabled) return filesClick(f); const a = e.target.closest('[data-fold],[data-what],[data-ab]'); if (a && !a.disabled) return aboutClick(a.dataset);
   const x = e.target.closest('[data-cset],[data-csw],[data-seat],[data-look],[data-eye],[data-do],[data-seg],[data-card],[data-sw],[data-paint],[data-zdo],[data-zsel],[data-zwhat]'); if (!x || x.disabled) return; const d = x.dataset;
+  if (d.zdo === 'edit') {
+    if (S.parked === false) return;
+    zState.hud.edit = !zState.hud.edit; zState.hud.add = 0; shown = ''; draw(); return;
+  }
+  if (d.zkind === 'hud' && (!zState.hud.edit || S.parked === false)) return;
   if (d.zsel != null) { const k = d.zkind || 'hud', st = zState[k]; st.sel = +d.zsel; st.add = 0; shown = ''; draw(); return; }
   if (d.zwhat) {
     const k = d.zkind || 'hud', cfg = ZCFG[k], st = zState[k], zs = parseZones(k, S.set[cfg.zKey]);
@@ -419,7 +447,10 @@ const press = e => {
     if (d.zdo === 'add') { st.add = st.add ? 0 : 1; shown = ''; draw(); }
     else if (d.zdo === 'frame') { shown = ''; web({zoneFrame: !S.set.zoneFrame}); }
     else if (d.zdo === 'del' && zs[st.sel]) { zs.splice(st.sel, 1); st.sel = Math.max(0, Math.min(st.sel, zs.length - 1)); st.add = 0; save(zs); }
-    else if (d.zdo === 'reset') { st.sel = 0; st.add = 0; const ch = {}; ch[cfg.cKey] = true; ch[cfg.zKey] = cfg.def; shown = ''; web(ch); }
+    else if (d.zdo === 'reset') ask('恢复默认区域模板？', '只替换这块屏的区域布局，保留已上传的图片和视频。', [['取消'], ['恢复', () => {
+      if (!st.edit) return;
+      st.sel = 0; st.add = 0; st.edit = k !== 'hud'; shown = ''; web({[cfg.cKey]: true, [cfg.zKey]: cfg.def});
+    }, 'go']]);
     else if (d.zdo === 'clear') { st.sel = 0; st.add = 1; const ch = {}; ch[cfg.cKey] = true; ch[cfg.zKey] = ''; shown = ''; web(ch); }
     return;
   }
@@ -428,12 +459,30 @@ const press = e => {
   if (d.do) return DO[d.do](d.o); if (d.paint != null) return web({paint: d.paint}); if (d.card) return web({[d.card]: d.v}); if (d.seg === 'demo') return run({act: 'demo', on: !!d.v, scene: d.v || 'drive'}); if (d.seg === 'draw') return run({act: 'draw', v: d.v});
   if (d.seg === 'mediaSec') return web({mediaSec: +d.v});
   if (d.seg === 'wrapHow') { web({wrapHow: d.v, wrapX: 0, wrapY: 0, wrapSize: 1}); mode = 'auto'; return wrapSee(d.v); }
-  if (d.seg) { web({[d.seg]: d.v}); if (d.v === 'map' && !S.set.mapOk) DO.mapAsk(); return; } if (d.sw === 'auto') return run({act: 'auto', on: !S.auto}, !S.auto && S.fgOnly ? '已打开。离开本应用时，画面也留着' : ''); if (d.sw === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (d.sw) { zState.hud.add = 0; zState.cluster.add = 0; shown = ''; return web({[d.sw]: !S.set[d.sw]}); }
+  if (d.seg) { web({[d.seg]: d.v}); if (d.v === 'map' && !S.set.mapOk) DO.mapAsk(); return; } if (d.sw === 'auto') return run({act: 'auto', on: !S.auto}, !S.auto && S.fgOnly ? '已打开。离开本应用时，画面也留着' : ''); if (d.sw === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (d.sw) { if (d.sw === 'hudCustom') zState.hud.edit = false; zState.hud.add = 0; zState.cluster.add = 0; shown = ''; return web({[d.sw]: !S.set[d.sw]}); }
 };
 /* 手指还按着，触摸就被系统收走了：滑块不会再报松手 */
 $('#body').addEventListener('touchcancel', () => setTimeout(() => { if (busy && !zDrag) { busy = 0; draw(); } }, 0));
 $('#pic img').onerror = () => { if ($('#pic img').getAttribute('src')) $('#pic p').textContent = '这张图片打不开'; };
 $('#body').addEventListener('click', press); $('#bar').addEventListener('click', press); $('#pic').addEventListener('click', () => { $('#pic').className = ''; $('#pic img').removeAttribute('src'); });
+function zoneSlider(e) {
+  const el = e.target, k = el.dataset.zprop, kind = el.dataset.zkind;
+  if (!k || !kind) return;
+  const st = zState[kind], cfg = ZCFG[kind], zs = parseZones(kind, S.set[cfg.zKey]);
+  if (!st.edit || !zs[st.sel] || kind === 'hud' && S.parked === false) return;
+  zs[st.sel][k] = +el.value;
+  el.nextElementSibling.textContent = el.value + '%';
+  if (e.type === 'input') { busy = 1; paintZonePad(zs); }
+  else { busy = 0; web({[cfg.zKey]: fmtZones(kind, zs)}); }
+}
+$('#body').addEventListener('input', zoneSlider);
+$('#body').addEventListener('change', zoneSlider);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && zState.hud.edit) {
+    zState.hud.edit = false; zState.hud.add = 0; zDrag = null; busy = 0; clearTimeout(zTimer); zTimer = 0;
+    if (S) { shown = ''; draw(); }
+  }
+});
 let rt = 0; $('#body').addEventListener('input', e => { const c = e.target.dataset.cr; if (c) { busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = CFMT[c](v); clearTimeout(rt); rt = setTimeout(() => call({act: 'camLook', id: eye, look: {[c]: v}}).catch(() => 0), 150); return; } const k = e.target.dataset.r; if (!k) return; busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = FMT[k](v); if (k.slice(0, 4) === 'wrap') { S.set = Object.assign({}, S.set, {[k]: v}); wrapSee(S.set.wrapHow); } clearTimeout(rt); rt = setTimeout(() => call({act: 'web', set: {[k]: v}}).catch(() => 0), 40); }); $('#body').addEventListener('change', e => { const c = e.target.dataset.cr; if (c) { busy = 0; clearTimeout(rt); camDo({act: 'camLook', id: eye, look: {[c]: +e.target.value}}); return; } const k = e.target.dataset.r; if (!k) return; busy = 0; web({[k]: +e.target.value}); });
 let pt = 0, heard = null; function poll() { clearTimeout(pt); return call({act: 'state'}).then(r => { const first = !S; S = r; const q = r.say; if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); news(); filesTick(); noticeTick(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#top').dataset.e = e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.job && !S.job.over || S.tell && S.tell.busy || S.outs.some(o => o.state === 'trial') || S.up && S.up.step || S.steerHeat && (S.steerHeat.busy || S.steerHeat.learning)) ? 300 : 1000); }); }
 

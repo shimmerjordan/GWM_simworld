@@ -111,8 +111,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         if (!App.of(this).running()) return;
-        if (code == MapCast.ASK) App.of(this).platform().cast.answer(result, data);
-        else if ((code == CenterPage.PHOTO || code == CenterPage.WRAP) && page != null) page.picked(result, data, code == CenterPage.WRAP);
+        if ((code == CenterPage.PHOTO || code == CenterPage.WRAP) && page != null) page.picked(result, data, code == CenterPage.WRAP);
         else if (code == CenterPage.MEDIA && page != null) page.pickedMedia(result, data);
     }
 

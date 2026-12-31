@@ -145,7 +145,9 @@ public final class Cockpit {
         if (running) return;
         running = true;
         beats.set(0);
-        if (prefs.bool("demo", false)) sig.setDemo(true);
+        // 旧版本记下的演示开关不能带到下一次上车。
+        sig.setDemo(false);
+        if (prefs.bool("demo", false)) prefs.set("demo", false);
         live.settings(web());
         if (prefs.bool("debug", false)) debug(true);
         if (prefs.bool("carlink", false)) carLink(true); else linkSource();
@@ -222,6 +224,9 @@ public final class Cockpit {
         long lastSecond = 0;
         while (running) {
             long up = pf.up();
+            if (lastSecond != 0 && up - lastSecond > 30000 && sig.isDemo()) {
+                pf.runUi(() -> { if (sig.isDemo()) demo(false); });
+            }
             demo.step(up);
             cams.step(up);
             if (up - lastSecond >= 1000) {
@@ -322,7 +327,7 @@ public final class Cockpit {
         live.put(s.key, v, now);
         if (s == Sig.ODO) live.trip(now, pf.wall());
         if (s == Sig.TURN) cams.turned((int) v, now);
-        if (s == Sig.SPEED && v > 5 && sig.isDemo()) {
+        if (s == Sig.SPEED && v >= 1 && sig.isDemo()) {
             pf.runUi(new Runnable() {
                 @Override public void run() { if (sig.isDemo()) { demo(false); ui.toast("车在行驶，已退出演示数据"); } }
             });
@@ -335,6 +340,8 @@ public final class Cockpit {
         if (!truth.putText(s, v, src, prio, now)) return;
         sig.putText(s, v, src, prio, now);
         live.text(s.key, v, now);
+        if (s == Sig.GEAR && !"P".equals(v) && sig.isDemo())
+            pf.runUi(() -> { if (sig.isDemo()) demo(false); });
     }
 
     private File memory() { return new File(pf.dir(), "last.json"); }
@@ -400,7 +407,6 @@ public final class Cockpit {
         Boolean p = truth.parked(pf.up());
         if (on && Boolean.FALSE.equals(p)) { ui.toast("行驶中不能开演示数据"); return; }
         sig.setDemo(on);
-        prefs.set("demo", on);
         live.settings(web());
         for (Painter x : painters.values()) x.forget();
         box.step("数据", on ? "切到演示数据" : "切到实车数据");
@@ -482,6 +488,7 @@ public final class Cockpit {
     /** 应用退到后台或关闭时由 Activity 调用 */
     public void onBackground() {
         away = true;
+        if (sig.isDemo()) demo(false);
         leave();
     }
 
@@ -511,7 +518,8 @@ public final class Cockpit {
         if (!mapOk) return false;
         Map<String, Object> m = web();
         boolean hudMap = Boolean.TRUE.equals(m.get("hudCustom")) ? HudZones.has(String.valueOf(m.get("hudZones")), "map") : "map".equals(m.get("hudNav"));
-        return "map".equals(m.get("clusterNav")) || hudMap;
+        boolean clusterMap = Boolean.TRUE.equals(m.get("clusterCustom")) ? ClusterZones.has(String.valueOf(m.get("clusterZones")), "map") : "map".equals(m.get("clusterNav"));
+        return clusterMap || hudMap;
     }
 
     private void linkSource() {
@@ -560,7 +568,7 @@ public final class Cockpit {
         Object v = live.get("steerHeat");
         if (!(v instanceof Number)) return null;
         long now = pf.up();
-        if (sig.isDemo() || now - live.link() < 6000) return ((Number) v).doubleValue() > 0.5;
+        if (!sig.isDemo() && live.link() > 0 && now - live.link() < 6000) return ((Number) v).doubleValue() > 0.5;
         return null;
     }
 
@@ -569,10 +577,15 @@ public final class Cockpit {
         return steerHeat.snapshot(on, on != null, pf.steerHeatReady());
     }
 
+    public boolean heatingParked() {
+        long now = pf.up();
+        return !sig.isDemo() && "P".equals(truth.text(Sig.GEAR, now)) && truth.num(Sig.SPEED, now) == 0;
+    }
+
     /** 远程或中控触发方向盘加热开关。严格遵守停车安全护栏、幂等防误触和 QNX PRO 4194331 闭环校验 */
     public Map<String, Object> steerHeat(final boolean want, final String who) throws Guard.Refused {
-        if (Boolean.FALSE.equals(truth.parked(pf.up())))
-            throw new Guard.Refused("moving", "行驶中不允许自动弹出空调面板，请停稳挂 P 挡后再试");
+        if (!heatingParked())
+            throw new Guard.Refused("moving", "需要实车数据确认 P 挡、车速为零，暂未操作加热");
         if (cap.busy())
             throw new Guard.Refused("busy", "正在采集数据，采完再操作方向盘加热");
         Boolean cur = steerHeatNow();
@@ -804,9 +817,11 @@ public final class Cockpit {
         if (out.equals(Guard.LINK)) linkSource();
     }
 
+    public boolean autoEnabled() { return prefs.bool("auto", true); }
+
     /** 开机后自动投 */
     public void autoProject() {
-        if (!prefs.bool("auto", false) || guard.safeMode()) return;
+        if (!autoEnabled() || guard.safeMode() || cap.busy()) return;
         for (Guard.Out o : guard.all()) again(o);
     }
 
@@ -835,11 +850,11 @@ public final class Cockpit {
     // ------------------------------------------------------------ 网页画面的设置
 
     private static final Map<String, Object> WEB = Json.map("theme", "offroad", "hud", "clean", "clusterNav", "turn", "hudNav", "turn", "car", "tank400",
-            "mapPart", "mid", "meter", "output", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false,
+            "mapPart", "mid", "meter", "auto", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false,
             "hudCustom", false, "hudZones", HudZones.DEFAULT, "clusterCustom", false, "clusterZones", ClusterZones.DEFAULT,
             "zoneFrame", false, "mediaSec", 8, "mediaFit", "cover", "mediaVer", "", "sharp", true,
             "motion", true, "wallDim", 0, "photoSkin", "dial", "photoSrc", "one", "photoFx", "dust",
-            "wrap", "", "wrapHow", "full", "wrapSize", 1, "wrapX", 0, "wrapY", 0, "wrapFlip", false);
+            "wrap", "", "wrapSkin", "", "wrapHow", "full", "wrapSize", 1, "wrapX", 0, "wrapY", 0, "wrapFlip", false);
 
     private long mediaSeq;
 
@@ -849,6 +864,7 @@ public final class Cockpit {
         m.putAll(Json.obj(prefs.raw("web")));
         m.put("demo", sig.isDemo() ? prefs.str("scene", "drive") : "");
         m.put("mapOk", mapOk);
+        m.put("mapMessage", mapMessage);
         m.put("mediaList", media.compact());
         return m;
     }
@@ -860,6 +876,11 @@ public final class Cockpit {
     }
 
     private volatile boolean mapOk;
+    private volatile String mapMessage = "";
+    public void mapMessage(String value) {
+        mapMessage = value;
+        box.step("导航", value);
+    }
     private volatile String wallNote = "";
 
     /** 会动的背景为什么没有动，仪表的画面自己报上来的。空的就是没事 */
@@ -874,6 +895,7 @@ public final class Cockpit {
     public void mapReady(boolean on) {
         if (mapOk == on) return;
         mapOk = on;
+        mapMessage = "";
         box.step("导航", on ? "开始取中控屏的画面" : "不再取中控屏的画面");
         live.settings(web());
         if (!on) leave();
@@ -914,13 +936,18 @@ public final class Cockpit {
                 }
                 continue;
             }
+            if ("wrapSkin".equals(e.getKey()) && !Looks.isSkin(v)) continue;
+            if ("meter".equals(e.getKey()) && !"auto".equals(v) && !"power".equals(v) && !"output".equals(v) && !"rpm".equals(v)) continue;
             if ("mediaFit".equals(e.getKey())) {
                 if ("cover".equals(v) || "contain".equals(v)) now.put("mediaFit", v);
                 continue;
             }
             boolean ok = def instanceof Boolean ? v instanceof Boolean : def instanceof Number ? v instanceof Number
                     : v instanceof String && ((String) v).length() <= 40 && ((String) v).matches("[\\w#.-]*");
-            if (ok) now.put(e.getKey(), v);
+            if (ok) {
+                now.put(e.getKey(), v);
+                if ("wrap".equals(e.getKey()) && !change.containsKey("wrapSkin")) now.remove("wrapSkin");
+            }
         }
         prefs.set("web", now);
         Map<String, Object> m = web();

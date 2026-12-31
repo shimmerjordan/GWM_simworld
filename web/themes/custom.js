@@ -16,9 +16,9 @@ window.CustomCluster = (function () {
       const i = p.indexOf(':');
       if (i <= 0 || cached.length >= 10) return;
       const a = p.slice(i + 1).split(',');
-      if (a.length !== 4) return;
+      if (a.length !== 4 && a.length !== 6) return;
       const x = Math.round(+a[0] || 0), y = Math.round(+a[1] || 0), w = Math.round(+a[2] || 0), h = Math.round(+a[3] || 0);
-      if (w >= 80 && h >= 48) cached.push({what: p.slice(0, i), x: x, y: y, w: w, h: h});
+      if (w >= 80 && h >= 48) cached.push({what: p.slice(0, i), x: x, y: y, w: w, h: h, opacity: a.length === 6 ? +a[4] : 100, feather: +a[5] || 0});
     });
     return cached;
   }
@@ -31,7 +31,7 @@ window.CustomCluster = (function () {
 
   function mediaZones(S) {
     const zs = zones(S), out = [];
-    for (let i = 0; i < zs.length; i++) if (zs[i].what === 'media') out.push({x: zs[i].x, y: zs[i].y, w: zs[i].w, h: zs[i].h});
+    for (let i = 0; i < zs.length; i++) if (zs[i].what === 'media') out.push(zs[i]);
     return out;
   }
 
@@ -44,6 +44,7 @@ window.CustomCluster = (function () {
     const hasMap = !!S.mapped, hasMedia = !!(S.set.mediaList && S.set.mediaList.length);
     for (let i = 0; i < zs.length; i++) {
       const q = zs[i], hole = (q.what === 'map' && hasMap) || (q.what === 'media' && hasMedia) || q.what === 'car3d';
+      g = ZoneFX.begin(g, q);
       g.save();
       P2.rr(g, q.x + 1, q.y + 1, q.w - 2, q.h - 2, 16);
       if (!hole) {
@@ -54,6 +55,7 @@ window.CustomCluster = (function () {
       g.lineWidth = 1.6;
       g.stroke();
       g.restore();
+      g = ZoneFX.end(g, q);
     }
   }
 
@@ -63,6 +65,7 @@ window.CustomCluster = (function () {
     for (let i = 0; i < zs.length; i++) {
       const q = zs[i], x = q.x, y = q.y, w = q.w, h = q.h, cx = x + w / 2, cy = y + h / 2;
       if (q.what === 'speed' || q.what === 'power' || q.what === 'turn' || q.what === 'offroad' || q.what === 'car3d') continue;
+      g = ZoneFX.begin(g, q);
       g.save();
       if (framed) P2.rr(g, x + 2, y + 2, w - 4, h - 4, 15);
       else { g.beginPath(); g.rect(x, y, w, h); }
@@ -156,6 +159,7 @@ window.CustomCluster = (function () {
         if (h >= 130) P2.t(g, D.air + '　·　总里程 ' + P2.n(D.odo) + ' km', cx, y + h * .78, Math.min(22, h * .14), DM, sh({max: w - 24}));
       }
       g.restore();
+      g = ZoneFX.end(g, q);
     }
   }
 
@@ -166,6 +170,7 @@ window.CustomCluster = (function () {
       const q = zs[i];
       if (q.what !== 'speed' && q.what !== 'power' && q.what !== 'turn' && q.what !== 'offroad') continue;
       const x = q.x, y = q.y, w = q.w, h = q.h, cx = x + w / 2, cy = y + h / 2;
+      g = ZoneFX.begin(g, q);
       g.save();
       if (framed) P2.rr(g, x + 2, y + 2, w - 4, h - 4, 15);
       else { g.beginPath(); g.rect(x, y, w, h); }
@@ -228,6 +233,7 @@ window.CustomCluster = (function () {
         }
       }
       g.restore();
+      g = ZoneFX.end(g, q);
     }
   }
 

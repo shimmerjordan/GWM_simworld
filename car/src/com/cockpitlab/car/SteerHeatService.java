@@ -1,10 +1,8 @@
 package com.cockpitlab.car;
 
 import android.accessibilityservice.AccessibilityService;
-import android.accessibilityservice.GestureDescription;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Path;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
@@ -21,25 +19,20 @@ import com.cockpitlab.core.sig.SteerHeat;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 标准 Android 无障碍辅助服务：用于点击原厂空调悬浮面板（com.gwm.app.hvac）里的「方向盘加热」按钮。
  *
  * 实车核对（2026-12-30）证实 com.gwm.app.hvac 没有 Activity，是以 SystemUI 全局悬浮窗（HvacService）运行，
  * 因此开启 flagRetrieveInteractiveWindows 跨系统窗口检索，并支持：
- * 1. 按车上录制的精准步骤（控件 ID + 文本 + 归一化坐标）回放；
- * 2. 未标定时按原厂侧栏空调 + 前排空调 + 方向盘加热关键词自动匹配；
- * 3. 一键标定录制与只读控件树摘要导出到黑匣子日志。
+ * 只点击已核对的可见控件。旧版的一步标定只包含面板内的按钮，面板收起时必须先打开入口。
  */
 public final class SteerHeatService extends AccessibilityService {
     private static final String PKG_HVAC = "com.gwm.app.hvac";
     private static final String PKG_SYSUI = "com.android.systemui";
-    private static final String[] DOCK_KEYS = {"空调", "hvac", "climate", "air_cond", "ac_temp", "ac_icon", "iv_ac"};
-    private static final String[] FRONT_KEYS = {"前排空调", "前排", "front_hvac", "front_ac", "tab_front"};
-    private static final String[] HEAT_KEYS = {"方向盘加热", "steer_heat", "steering_heat", "wheel_heat", "sw_heat"};
+    private static final String DOCK_ID = PKG_SYSUI + ":id/gwm_fan_speed";
+    private static final String HEAT_ID = PKG_HVAC + ":id/steel_heatView";
+    private volatile boolean openedHere;
 
     private static volatile SteerHeatService live;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -104,60 +97,37 @@ public final class SteerHeatService extends AccessibilityService {
     }
 
     private String execute(boolean want, List<SteerHeat.Step> steps) {
-        Point scr = screenSize();
-        if (steps != null && !steps.isEmpty()) {
-            return runCalibrated(steps, scr);
+        openedHere = false;
+        Cockpit c = cockpit();
+        Boolean before = c == null ? null : c.steerHeatNow();
+        if (before == null || !c.heatingParked() || c.cap.busy()) return "没有实时停车或加热状态，已停止";
+        if (before.booleanValue() == want) return null;
+        if (!hasWindow(PKG_HVAC)) {
+            if (!clickExact(PKG_SYSUI, DOCK_ID)) return "找不到空调入口，请先手动打开前排空调";
+            openedHere = true;
+            waitWindow(PKG_HVAC, 1500);
         }
-        return runAuto(scr);
-    }
-
-    private String runCalibrated(List<SteerHeat.Step> steps, Point scr) {
-        for (int i = 0; i < steps.size(); i++) {
-            SteerHeat.Step st = steps.get(i);
-            boolean last = i == steps.size() - 1;
-            // 第一步如果是点侧栏打开空调，而空调面板已经开着，则直接跳过
-            if (!last && !PKG_HVAC.equals(st.pkg) && hasWindow(PKG_HVAC)) continue;
-            boolean clicked = false;
-            if (!st.id.isEmpty()) clicked = clickById(st.pkg, st.id);
-            if (!clicked && !st.text.isEmpty()) clicked = clickByKeywords(st.pkg, new String[]{st.text});
-            // 按位置点，只用在既没有名字也没有文字的按钮上，而且那个窗口要正开着。别的情况画面已经变了，不能乱点
-            if (!clicked && st.id.isEmpty() && st.text.isEmpty() && hasWindow(st.pkg)) {
-                float sx = st.x * (scr.x / (float) st.sw);
-                float sy = st.y * (scr.y / (float) st.sh);
-                clicked = tapAt(sx, sy);
-            }
-            if (!clicked) return "第 " + (i + 1) + " 步点击失败（" + (st.text.isEmpty() ? st.x + "," + st.y : st.text) + "）";
-            if (!last) {
-                if (!PKG_HVAC.equals(st.pkg)) waitWindow(PKG_HVAC, 1100);
-                else pause(420);
-            }
+        // 不能把标定中录下的任意点击或绝对坐标当成加热命令。
+        String id = HEAT_ID;
+        for (SteerHeat.Step step : steps) {
+            if (PKG_HVAC.equals(step.pkg) && step.id.startsWith(PKG_HVAC + ":id/")
+                    && (HEAT_ID.equals(step.id) || "方向盘加热".equals(step.text))) id = step.id;
         }
+        if (!hasWindow(PKG_HVAC)) return "未看到原厂空调面板，未操作加热";
+        Boolean now = c.steerHeatNow();
+        if (!c.heatingParked() || now == null || c.cap.busy()) return "实车状态变化，已停止";
+        if (now.booleanValue() == want) return null;
+        if (!clickExact(PKG_HVAC, id)) return "当前页没有可点击的方向盘加热按钮，请确认在前排空调页";
         return null;
     }
 
-    private String runAuto(Point scr) {
-        // 1. 拉起原厂空调悬浮窗
-        if (!hasWindow(PKG_HVAC)) {
-            boolean opened = clickByKeywords(PKG_SYSUI, DOCK_KEYS);
-            // 找不到就停，不按位置猜：点到的可能是别的开关
-            if (!opened) return "没有认出空调的入口。请先打开空调面板再试，或者点「标定按钮」手动录一遍";
-            waitWindow(PKG_HVAC, 1300);
-        }
-        // 2. 在空调窗口内找「方向盘加热」；若先看到「前排空调」标签则切进去再找
-        if (clickByKeywords(PKG_HVAC, HEAT_KEYS)) return null;
-        if (clickByKeywords(PKG_HVAC, FRONT_KEYS)) {
-            pause(480);
-            if (clickByKeywords(PKG_HVAC, HEAT_KEYS)) return null;
-        }
-        // 再扩大范围跨全部窗口搜索一次「方向盘加热」
-        if (clickByKeywords("", new String[]{"方向盘加热", "steer_heat", "steering_heat", "wheel_heat"})) return null;
-        Cockpit c = cockpit();
-        if (c != null) dumpVisible(c);
-        return "已尝试打开原厂空调，但未自动认出「方向盘加热」按钮（可能为无文字图标）。请点「标定按钮」手动点一次以永久记录位置";
-    }
-
     private void dismissHvac() {
-        if (!hasWindow(PKG_HVAC)) return;
+        if (!openedHere) return;
+        openedHere = false;
+        AccessibilityNodeInfo active = getRootInActiveWindow();
+        if (active == null) return;
+        try { if (!PKG_HVAC.contentEquals(String.valueOf(active.getPackageName()))) return; }
+        finally { active.recycle(); }
         performGlobalAction(GLOBAL_ACTION_BACK);
         pause(220);
     }
@@ -188,7 +158,7 @@ public final class SteerHeatService extends AccessibilityService {
                 if (!learning) return;
                 learning = false;
                 c = learnCockpit;
-                if (!recorded.isEmpty()) snap = new ArrayList<SteerHeat.Step>(recorded);
+                if (!recorded.isEmpty() && PKG_HVAC.equals(recorded.get(recorded.size() - 1).pkg)) snap = new ArrayList<SteerHeat.Step>(recorded);
                 recorded.clear();
             }
             if (c == null) return;
@@ -217,7 +187,8 @@ public final class SteerHeatService extends AccessibilityService {
             String txt = labelOf(src);
             Point scr = screenSize();
             SteerHeat.Step step = new SteerHeat.Step(pkg, id, txt, b.centerX(), b.centerY(), scr.x, scr.y);
-            boolean hitHeat = PKG_HVAC.equals(pkg) && matchesAny(txt + " " + id, HEAT_KEYS);
+            boolean hitHeat = PKG_HVAC.equals(pkg) && (HEAT_ID.equals(id) || "方向盘加热".equals(txt));
+            if (!hitHeat && !(PKG_SYSUI.equals(pkg) && DOCK_ID.equals(id))) return;
             long now = SystemClock.uptimeMillis();
             int count;
             synchronized (learnLock) {
@@ -248,7 +219,7 @@ public final class SteerHeatService extends AccessibilityService {
             c = learnCockpit;
             Boolean cur = c == null ? null : c.steerHeatNow();
             boolean flipped = cur != null && (learnInit == null || !cur.equals(learnInit));
-            if (forceByMatch || flipped || recorded.size() >= SteerHeat.MAX_STEPS) {
+            if (forceByMatch || (flipped && PKG_HVAC.equals(recorded.get(recorded.size() - 1).pkg))) {
                 learning = false;
                 snap = new ArrayList<SteerHeat.Step>(recorded);
                 recorded.clear();
@@ -315,95 +286,22 @@ public final class SteerHeatService extends AccessibilityService {
         return out;
     }
 
-    private boolean clickById(String pkg, String viewId) {
+    private boolean clickExact(String pkg, String id) {
         List<AccessibilityNodeInfo> rs = roots(pkg);
         try {
-            for (int i = 0; i < rs.size(); i++) {
-                List<AccessibilityNodeInfo> found = rs.get(i).findAccessibilityNodeInfosByViewId(viewId);
-                if (found == null) continue;
+            for (AccessibilityNodeInfo root : rs) {
+                List<AccessibilityNodeInfo> hits = root.findAccessibilityNodeInfosByViewId(id);
+                if (hits == null || hits.isEmpty()) continue;
                 try {
-                    for (int j = 0; j < found.size(); j++) {
-                        if (clickNodeOrBounds(found.get(j))) return true;
-                    }
-                } finally {
-                    for (int j = 0; j < found.size(); j++) found.get(j).recycle();
-                }
+                    if (hits.size() != 1) return false;
+                    AccessibilityNodeInfo n = hits.get(0);
+                    return id.equals(n.getViewIdResourceName()) && pkg.equals(String.valueOf(n.getPackageName()))
+                            && n.isVisibleToUser() && n.isEnabled() && n.isClickable()
+                            && n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                } finally { for (AccessibilityNodeInfo n : hits) n.recycle(); }
             }
-        } finally {
-            for (int i = 0; i < rs.size(); i++) rs.get(i).recycle();
-        }
+        } finally { for (AccessibilityNodeInfo root : rs) root.recycle(); }
         return false;
-    }
-
-    private boolean clickByKeywords(String pkg, String[] keys) {
-        List<AccessibilityNodeInfo> rs = roots(pkg);
-        try {
-            for (int i = 0; i < rs.size(); i++) {
-                AccessibilityNodeInfo hit = findKeywordNode(rs.get(i), keys, 0);
-                if (hit != null) {
-                    try {
-                        if (clickNodeOrBounds(hit)) return true;
-                    } finally { hit.recycle(); }
-                }
-            }
-        } finally {
-            for (int i = 0; i < rs.size(); i++) rs.get(i).recycle();
-        }
-        return false;
-    }
-
-    private AccessibilityNodeInfo findKeywordNode(AccessibilityNodeInfo n, String[] keys, int depth) {
-        if (n == null || depth > 14) return null;
-        String id = n.getViewIdResourceName() == null ? "" : n.getViewIdResourceName();
-        String lbl = labelOf(n);
-        if (matchesAny(lbl + " " + id, keys)) return AccessibilityNodeInfo.obtain(n);
-        int cnt = n.getChildCount();
-        for (int i = 0; i < cnt; i++) {
-            AccessibilityNodeInfo ch = n.getChild(i);
-            if (ch == null) continue;
-            try {
-                AccessibilityNodeInfo hit = findKeywordNode(ch, keys, depth + 1);
-                if (hit != null) return hit;
-            } finally { ch.recycle(); }
-        }
-        return null;
-    }
-
-    private boolean clickNodeOrBounds(AccessibilityNodeInfo target) {
-        AccessibilityNodeInfo cur = AccessibilityNodeInfo.obtain(target);
-        for (int hop = 0; hop < 4 && cur != null; hop++) {
-            if (cur.isClickable() && cur.isEnabled()) {
-                boolean ok = cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                cur.recycle();
-                if (ok) return true;
-                break;
-            }
-            AccessibilityNodeInfo p = cur.getParent();
-            cur.recycle();
-            cur = p;
-        }
-        if (cur != null) cur.recycle();
-        Rect b = new Rect();
-        target.getBoundsInScreen(b);
-        return b.width() > 0 && b.height() > 0 && tapAt(b.centerX(), b.centerY());
-    }
-
-    private boolean tapAt(float x, float y) {
-        Path p = new Path();
-        p.moveTo(x, y);
-        GestureDescription g = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(p, 0, 60))
-                .build();
-        final CountDownLatch latch = new CountDownLatch(1);
-        final boolean[] ok = {false};
-        boolean sent = dispatchGesture(g, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription gestureDescription) { ok[0] = true; latch.countDown(); }
-            @Override public void onCancelled(GestureDescription gestureDescription) { latch.countDown(); }
-        }, ui);
-        if (!sent) return false;
-        try { latch.await(600, TimeUnit.MILLISECONDS); }
-        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        return ok[0];
     }
 
     private String dumpVisible(Cockpit c) {
@@ -470,15 +368,6 @@ public final class SteerHeatService extends AccessibilityService {
             b.append(n.getContentDescription());
         }
         return b.toString().trim();
-    }
-
-    private static boolean matchesAny(String hay, String[] keys) {
-        if (hay == null || hay.isEmpty()) return false;
-        String lo = hay.toLowerCase(Locale.ROOT);
-        for (int i = 0; i < keys.length; i++) {
-            if (!keys[i].isEmpty() && lo.contains(keys[i].toLowerCase(Locale.ROOT))) return true;
-        }
-        return false;
     }
 
     private static void pause(long ms) {

@@ -17,7 +17,7 @@
       if (D.warn.length) { P2.pill(g, 957, 618, 560, 38, 'rgba(160,20,10,.75)', null, 0, 10); P2.t(g, D.warn.slice(0, 3).join('   '), 957, 619, 23, TX, {max: 530}); } else P2.t(g, D.clock + '　　' + D.air + '　　总续航 ' + P2.n(D.range) + ' km', 957, 618, 23, TX, o); P2.tyres(g, D, 957, 552, {col: '#ffffff', size: 19, h: 30, line: 'rgba(255,255,255,.7)', bad: RD});
     },
     fast(g, D, S) {
-      const p = D.pw.p, a = pw(D.pw.on ? p : 0), v = D.spdF; if (Math.abs(a - pw(0)) > .5) P2.arc(g, L[0], L[1], 184, pw(0), a, 12, p < 0 ? GR : AC, 'round'); if (v > .5) P2.arc(g, R[0], R[1], 184, A0, spd(v), 12, D.over ? RD : AC, 'round'); P2.big(g, 'phS', D.kmh, 1531, 340, 86, D.over ? RD : '#ffffff', {max: 170}); P2.t(g, D.pw.text, 383, 446, 22, p < 0 ? GR : DM); if (D.blink && D.turnL) P2.sig(g, 664, 164, 44, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1250, 164, 44, 1, GR);
+      const p = D.pw.p, a = pw(D.pw.on ? p : 0), v = D.spdF; if (Math.abs(a - pw(0)) > .5) P2.arc(g, L[0], L[1], 184, pw(0), a, 12, p < 0 ? GR : AC, 'round'); if (v > .5) P2.arc(g, R[0], R[1], 184, A0, spd(v), 12, D.over ? RD : AC, 'round'); P2.big(g, 'phS', D.kmh, 1531, 340, 86, D.over ? RD : '#ffffff', {max: 170}); P2.t(g, D.pw.text, 383, 446, 22, p < 0 ? GR : DM);
     }
   };
   const skin = S => SKINS[S.set.photoSkin] || SKINS.dial, FX = {none: 0, dust: 1, rain: 2, snow: 3};

@@ -54,6 +54,8 @@ public abstract class OutService extends Service {
     private FrameLayout root;
     private WebView web;
     private TextureView map;
+    private ZoneLayer mapLayer;
+    private VideoSlot video;
     private boolean leaving;
 
     // ------------------------------------------------------------ 主进程说的话
@@ -121,6 +123,11 @@ public abstract class OutService extends Service {
             // 画网页的进程没了，连自己一起退，主进程会重开一次
             @Override public void gone(boolean crashed) { log("网页内核" + (crashed ? "崩了" : "被系统收走了")); leave(""); }
         });
+        video = new VideoSlot(root, out.equals("hud") ? 480 : 1920, (seq, why) -> {
+            if (leaving || web == null) return;
+            if (!why.isEmpty()) Wire.tell(hub, Wire.LOG, p -> p.writeString(why));
+            web.evaluateJavascript("window.mediaEnded && window.mediaEnded(" + seq + "," + Json.write(why) + ")", null);
+        });
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         web.loadUrl(Pages.AT + "web/out.html?s=" + out + (soft ? "&soft=23" : ""));
     }
@@ -136,6 +143,11 @@ public abstract class OutService extends Service {
         @JavascriptInterface public void ready() { Wire.tell(hub, Wire.READY, null); }
         @JavascriptInterface public void stat(String s) { Wire.tell(hub, Wire.STAT, p -> p.writeString(cut(s))); }
         @JavascriptInterface public void log(String s) { Wire.tell(hub, Wire.LOG, p -> p.writeString(cut(s))); }
+        @JavascriptInterface public void video(String json) {
+            if (json != null && json.length() <= 2048) ui.post(() -> {
+                if (!leaving && video != null) video.show(json);
+            });
+        }
         @JavascriptInterface public void hole(String s) { ui.post(() -> dig(s)); }
         @JavascriptInterface public void probe() {
             ui.post(() -> { if (!leaving) Probe.run(pres.getWindow(), web, (two, three, seen) -> { if (!leaving) web.evaluateJavascript("probed(" + two + "," + three + ",'" + seen + "')", null); }); });
@@ -146,7 +158,7 @@ public abstract class OutService extends Service {
 
     private void dig(String json) {
         if (leaving || root == null) return;
-        if (map != null) { root.removeView(map); map = null; Wire.tell(hub, Wire.SURFACE, p -> p.writeInt(0)); }
+        if (map != null) { root.removeView(mapLayer); mapLayer = null; map = null; Wire.tell(hub, Wire.SURFACE, p -> p.writeInt(0)); }
         List<Object> a = json == null || json.isEmpty() ? null : Json.arr(Json.parse(json));
         if (a == null || a.size() < 5) return;
         // 页面的一个点是屏上的几个点
@@ -172,7 +184,9 @@ public abstract class OutService extends Service {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h);
         lp.leftMargin = x;
         lp.topMargin = y;
-        root.addView(map = t, 0, lp);
+        mapLayer = new ZoneLayer(pres.getContext(), a.size() > 5 ? num(a.get(5)) : 100, a.size() > 6 ? num(a.get(6)) : 0);
+        mapLayer.addView(map = t, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(mapLayer, video != null && root.getChildCount() > 1 ? 1 : 0, lp);
     }
 
     /** 风挡上黑色等于透明，白底的地图会是一块刺眼的白。深色地图压暗底色、提亮线条；浅色地图先反色，颜色的种类不变 */
@@ -185,7 +199,7 @@ public abstract class OutService extends Service {
             private final Bitmap b = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
             private boolean flip;
             @Override public void run() {
-                if (map != null && map != t || leaving) return;
+                if (map != t || leaving) return;
                 if (t.isAvailable()) {
                     t.getBitmap(b);
                     long sum = 0;
@@ -250,6 +264,7 @@ public abstract class OutService extends Service {
         ui.post(() -> {
             if (leaving) return;
             leaving = true;
+            if (video != null) video.close();
             if (root == null || !root.isAttachedToWindow()) { Process.killProcess(Process.myPid()); return; }
             root.removeAllViews();
             final View clean = new View(pres.getContext()) {

@@ -124,7 +124,10 @@ final class CenterPage extends FrameLayout {
             }
             case "mapAsk": return c.onUi(() -> {
                 try { p.cast.ask(a); }
-                catch (ActivityNotFoundException | SecurityException e) { throw new HttpServer.Halt(409, "这台车机没有录屏授权的界面，地图画面用不了"); }
+                catch (ActivityNotFoundException | SecurityException e) {
+                    p.cast.failed("无法打开录屏授权页面，地图画面用不了", e);
+                    throw new HttpServer.Halt(409, "无法打开录屏授权页面");
+                }
                 return Json.map("ok", true);
             });
             case "mapStop": return c.onUi(() -> { p.cast.stop(); return Json.map("ok", true); });
@@ -152,7 +155,9 @@ final class CenterPage extends FrameLayout {
                 String f = Json.str(m, "path", "");
                 for (Object o : mediaCandidates()) if (f.equals(Json.str(Json.obj(o), "path", ""))) {
                     File src = new File(f);
-                    importMedia(Uri.fromFile(src), src.getName());
+                    try { importMedia(Uri.fromFile(src), src.getName(), ""); }
+                    catch (Exception e) { mediaProgress("导入失败", null); throw e; }
+                    mediaProgress("已保存 · 100%", 100);
                     return Json.map("ok", true, "media", c.media.list());
                 }
                 throw new HttpServer.Halt(404, "没有这个媒体文件");
@@ -218,11 +223,13 @@ final class CenterPage extends FrameLayout {
         hands.execute(() -> {
             int ok = 0;
             String err = null;
+            int idx = 0;
             for (Uri u : list) {
-                try { importMedia(u, displayName(u)); ok++; }
+                try { importMedia(u, displayName(u), (++idx) + " / " + list.size() + " · "); ok++; }
                 catch (Exception e) { err = e.getMessage() == null ? "媒体文件导入失败" : e.getMessage(); c.box.warn("轮播媒体", err); }
             }
             final String msg = ok > 0 ? "已添加 " + ok + " 个轮播媒体" + (err != null ? "（部分失败：" + err + "）" : "") : (err == null ? "未导入媒体" : err);
+            mediaProgress(msg + (ok == list.size() ? " · 100%" : ""), 100 * ok / list.size());
             post(() -> { if (web != null) web.evaluateJavascript("say(" + Json.write(msg) + ");poll()", null); });
         });
     }
@@ -236,8 +243,21 @@ final class CenterPage extends FrameLayout {
         return seg == null ? "media" : seg;
     }
 
+    private void mediaProgress(String msg, Integer pct) {
+        post(() -> { if (web != null) web.evaluateJavascript("mediaProgress(" + Json.write(msg) + "," + pct + ")", null); });
+    }
+
+    private long lengthOf(Uri u) {
+        if ("file".equals(u.getScheme())) return new File(u.getPath()).length();
+        try (Cursor cur = a.getContentResolver().query(u, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (cur != null && cur.moveToFirst() && !cur.isNull(0)) return cur.getLong(0);
+        } catch (RuntimeException ignore) { }
+        return -1;
+    }
+
     /** 导入轮播媒体：静态图（JPG/PNG/WebP）缩到 1920×1080 以内（要铺满整块仪表，再小就糊了）；GIF 与 MP4/WebM 直接流式落盘（≤30MB） */
-    private void importMedia(Uri u, String hint) throws Exception {
+    private void importMedia(Uri u, String hint, String prefix) throws Exception {
+        mediaProgress(prefix + "正在准备导入", -1);
         if (c.media.count() >= MediaBox.MAX_ITEMS) throw new HttpServer.Halt(409, "轮播媒体最多保存 " + MediaBox.MAX_ITEMS + " 个");
         String mime = "file".equals(u.getScheme()) ? MediaBox.mimeOf(hint) : a.getContentResolver().getType(u);
         String ext = MediaBox.extOf(hint);
@@ -267,14 +287,20 @@ final class CenterPage extends FrameLayout {
                 s.getFD().sync();
             } finally { out.recycle(); }
         } else {
-            long total = 0;
+            long total = 0, next = 0, length = lengthOf(u);
             try (InputStream in = open(u); FileOutputStream s = new FileOutputStream(part)) {
                 byte[] buf = new byte[65536];
                 for (int n; (n = in.read(buf)) > 0; ) {
                     total += n;
                     if (total > MediaBox.MAX_BYTES) { part.delete(); throw new HttpServer.Halt(413, "单个轮播文件最多 30 MB"); }
                     s.write(buf, 0, n);
+                    if (total >= next) {
+                        int pct = length > 0 ? (int) Math.min(99, total * 100 / length) : -1;
+                        mediaProgress(prefix + "已读取 " + (total / 1024) + " KB" + (pct >= 0 ? " · " + pct + "%" : ""), pct);
+                        next = total + Math.max(262144, length / 50);
+                    }
                 }
+                mediaProgress(prefix + "正在保存", 99);
                 s.getFD().sync();
             }
             if (total <= 0) { part.delete(); throw new HttpServer.Halt(400, "文件为空"); }

@@ -41,19 +41,37 @@ final class MapCast {
 
     private MediaProjectionManager manager() { return (MediaProjectionManager) app.getSystemService(Context.MEDIA_PROJECTION_SERVICE); }
 
-    /** 弹出系统的询问。弹不出来就抛异常 */
     void ask(Activity a) {
         if (p != null) return;
-        a.startActivityForResult(manager().createScreenCaptureIntent(), ASK);
+        c.mapMessage("请在中控系统弹窗确认截取屏幕，会镜像中控画面");
+        a.startActivity(new Intent(a, MapConsentActivity.class));
+    }
+
+    Intent consent() {
+        return manager().createScreenCaptureIntent();
+    }
+
+    void failed(String why, RuntimeException error) {
+        c.mapMessage(why);
+        if (error != null) c.box.warn("导航", error.getClass().getSimpleName());
+        c.ui.toast(why);
     }
 
     void answer(int result, Intent data) {
-        if (result != Activity.RESULT_OK || data == null) { c.ui.toast("没有允许，地图画面不能用"); return; }
-        p = manager().getMediaProjection(result, data);
-        if (p == null) return;
-        p.registerCallback(new MediaProjection.Callback() {
-            @Override public void onStop() { off(); }
-        }, ui);
+        if (result != Activity.RESULT_OK) {
+            failed("系统未批准屏幕共享（返回码 " + result + "），未投地图", null);
+            return;
+        }
+        if (data == null) { failed("系统返回的授权数据为空，未投地图", null); return; }
+        if (p != null) return;
+        try {
+            final MediaProjection next = manager().getMediaProjection(result, data);
+            if (next == null) { failed("系统没有提供屏幕共享会话", null); return; }
+            next.registerCallback(new MediaProjection.Callback() {
+                @Override public void onStop() { if (p == next) off(); }
+            }, ui);
+            p = next;
+        } catch (RuntimeException e) { failed("系统无法建立屏幕共享会话", e); return; }
         c.mapReady(true);
         for (String k : shows.keySet()) attach(k);
         c.ui.toast("可以打开地图了。投着地图时，切到别的应用画面也留着");
@@ -93,7 +111,8 @@ final class MapCast {
         if (p == null || s == null || s.d != null) return;
         try {
             s.d = p.createVirtualDisplay(NAME + out, s.w, s.h, 160, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, s.s, null, ui);
-            c.box.step("导航", "地图画面送到" + Cockpit.label(out) + " " + s.w + "×" + s.h);
-        } catch (RuntimeException e) { c.box.crash("地图画面", e); }
+            if (s.d == null) c.mapMessage("授权成功，系统未创建地图显示窗口");
+            else c.box.step("导航", "地图画面送到" + Cockpit.label(out) + " " + s.w + "×" + s.h);
+        } catch (RuntimeException e) { c.mapMessage("授权成功，地图显示窗口创建失败"); c.box.crash("地图画面", e); }
     }
 }

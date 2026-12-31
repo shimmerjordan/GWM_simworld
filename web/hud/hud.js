@@ -14,9 +14,9 @@
     if (!raw) return zList;
     raw.split(';').forEach(p => {
       const i = p.indexOf(':'); if (i <= 0) return;
-      const a = p.slice(i + 1).split(','); if (a.length !== 4) return;
+      const a = p.slice(i + 1).split(','); if (a.length !== 4 && a.length !== 6) return;
       const x = +a[0], y = +a[1], w = +a[2], h = +a[3];
-      if (w >= 16 && h >= 12) zList.push({what: p.slice(0, i), x: x, y: y, w: w, h: h});
+      if (w >= 16 && h >= 12) zList.push({what: p.slice(0, i), x: x, y: y, w: w, h: h, opacity: a.length === 6 ? +a[4] : 100, feather: +a[5] || 0});
     });
     return zList;
   }
@@ -159,13 +159,13 @@
     }
     Hud(id, {
       name: s.name, tip: s.tip, color: C, bg: '#000000',
-      window: (D, S) => { if (S.set.hudCustom) { const q = zoneOf(S, 'map'); return q ? {x: q.x, y: q.y, w: q.w, h: q.h} : null; } return S.free() ? {x: 252, y: 26, w: 188, h: 168} : half(D, S) ? {x: 236, y: 32, w: 204, h: 150} : {x: 364, y: 40, w: 74, h: 142}; },
+      window: (D, S) => { if (S.set.hudCustom) { const q = zoneOf(S, 'map'); return q || null; } return S.free() ? {x: 252, y: 26, w: 188, h: 168} : half(D, S) ? {x: 236, y: 32, w: 204, h: 150} : {x: 364, y: 40, w: 74, h: 142}; },
       car: {box: (D, S) => S.set.hudCustom ? null : S.nav() && S.set.hudNav === 'turn' ? null : S.free() ? [244, 20, 200, 180] : half(D, S) ? [236, 32, 204, 150] : null, only: s.trail ? 'trail' : null,
         look: Object.assign({style: 'holo', line: C, fill: .9, sky: '#0a2a3a', hor: C, gnd: '#04121a', keyDir: [-.4, .6, .6], g: [1, 0, 1, 0], c0: '#000000', c1: C, fade: [5, 30, .5, 1], shadow: 0, other: '#ffffff', beam: '#000000', glow: .8, box: 1}, s.look || {}),
         cam: {drive: {pitch: .17, dist: 13.5, at: [0, 1, -3], fov: .54, hor: .26}, park: {pitch: .12, hor: .3}}},
       key: (D, S) => P2.key(D) + '|' + P2.dist(D.nav.left) + P2.time(D.nav.time) + S.free() + D.hudNavi + (S.set.car || '') + !!S.set.hudCustom + (S.set.hudZones || '') + !!S.set.zoneFrame + (S.set.mediaVer || '') + ((S.set.mediaList && S.set.mediaList.length) || 0) + D.acOn + D.acFan,
       slow(g, D, S) {
-        if (S.set.hudCustom) { const zs = zonesOf(S); for (let i = 0; i < zs.length; i++) drawSlowZone(g, D, S, zs[i], zs); return; }
+        if (S.set.hudCustom) { const zs = zonesOf(S); for (let i = 0; i < zs.length; i++) { const c = ZoneFX.begin(g, zs[i]); drawSlowZone(c, D, S, zs[i], zs); ZoneFX.end(c, zs[i]); } return; }
         const n = S.nav(), full = S.free(), m = S.mapped; if (s.frame) s.frame(g, D, S, full, {C, HOT, D0});
         if (D.steerHeat) P2.icon(g, 'steerHeat', full ? 28 : 44, 18, 17, '#ff9a2e');
         if (!full) {                                     /* 原厂的开着：只用两边和上下避让区 */
@@ -180,7 +180,7 @@
         wide(g, D, n, 212, 236, 444);
       },
       fast(g, D, S) {
-        if (S.set.hudCustom) { const zs = zonesOf(S); for (let i = 0; i < zs.length; i++) drawFastZone(g, D, S, zs[i]); return; }
+        if (S.set.hudCustom) { const zs = zonesOf(S); for (let i = 0; i < zs.length; i++) { const q = zs[i]; if (q.what === 'speed' || q.what === 'power' || q.what === 'turn' || q.what === 'offroad') { const c = ZoneFX.begin(g, q); drawFastZone(c, D, S, q); ZoneFX.end(c, q); } } return; }
         const full = S.free(); if (D.blink && D.turnL) P2.sig(g, full ? 130 : 136, full ? 40 : 54, 28, -1, G, s.glow ? 8 : 0); if (D.blink && D.turnR) P2.sig(g, full ? 170 : 204, full ? 40 : 54, 28, 1, G, s.glow ? 8 : 0);
         if (full) { if (s.speed) s.speed(g, D, S); else P2.big(g, 'h' + id, D.kmh, 126, 108, 96, D.over ? W : '#ffffff', Object.assign({max: 190}, big, s.glow ? {glow: [C, 10]} : {})); const k = D.pw.on ? D.pw.k : 0; if (!s.own) { g.fillStyle = OFF; g.fillRect(36, 166, 180, 3); g.fillStyle = k < 0 ? G : HOT; g.fillRect(k < 0 ? 96 + k * 60 : 96, 164, Math.abs(k) * (k < 0 ? 60 : 120), 7); g.fillStyle = C; g.fillRect(95, 161, 2, 13); } }
         else { /* 功率：顶上一条 */ const k = D.pw.on ? D.pw.k : 0; g.fillStyle = OFF; g.fillRect(136, 16, 208, 3); g.fillStyle = k < 0 ? G : HOT; g.fillRect(k < 0 ? 204 + k * 68 : 204, 13, Math.abs(k) * (k < 0 ? 68 : 140), 9); g.fillStyle = C; g.fillRect(203, 10, 2, 15); }

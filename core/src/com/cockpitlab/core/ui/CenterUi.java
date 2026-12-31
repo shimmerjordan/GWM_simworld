@@ -398,7 +398,7 @@ public final class CenterUi {
             Platform.Screen s = c.picked(o);
             if (s != null && c.guard.trusted(o, s.sign())) any = true;
         }
-        final boolean auto = c.prefs.bool("auto", false);
+        final boolean auto = c.autoEnabled();
         toggle("开机自动投", any ? "只投确认过的屏" : "先确认过一块屏", x2, y + 224, side, auto, any || auto, new Runnable() {
             @Override public void run() { c.auto(!auto); }
         });

@@ -27,7 +27,7 @@
       const v = D.spdF, p = D.pw.p, a = pw(D.pw.on ? p : 0); P2.needle(g, 'gtN', C[0], C[1], spd(v), 196, 60, 'n', q => { q.shadowColor = 'rgba(0,0,0,.55)'; q.shadowBlur = 8; q.shadowOffsetX = 5; q.shadowOffsetY = 6; q.fillStyle = '#d9150c'; P2.poly(q, [[-2, -194], [2, -194], [6.5, -112], [-6.5, -112]]); q.fill(); q.shadowColor = 'transparent'; q.fillStyle = 'rgba(255,255,255,.55)'; P2.poly(q, [[-.6, -190], [.6, -190], [1, -114], [-2, -114]]); q.fill(); });
       P2.big(g, 'gtS', D.kmh, 957, 350, 92, D.over ? RD : '#ffffff', {italic: 1, max: 190}); P2.arc(g, PW[0], PW[1], 84, pw(0), a, 9, p < 0 ? GR : p > 110 ? RD : YE); P2.t(g, D.pw.text, PW[0], PW[1] - 2, 50, p < 0 ? GR : TX, I); P2.t(g, D.pw.u, PW[0], PW[1] + 34, 17, DM);
       const gx = -D.g[1] * 112, gy = D.g[0] * 112, l = Math.hypot(gx, gy), k = l > 76 ? 76 / l : 1; if (tr.length > 26) tr.shift(); tr.push([GG[0] + gx * k, GG[1] + gy * k]); tr.forEach((q, i) => { g.beginPath(); g.arc(q[0], q[1], 1.5 + i * .12, 0, TAU); g.fillStyle = 'rgba(255,210,31,' + i / 60 + ')'; g.fill(); }); const e = tr[tr.length - 1]; g.beginPath(); g.arc(e[0], e[1], 7.5, 0, TAU); g.fillStyle = YE; g.fill(); P2.t(g, (l / 112).toFixed(2) + ' g', GG[0], GG[1] + 62, 19, TX);
-      if (D.blink && D.turnL) P2.sig(g, 770, 170, 44, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1144, 170, 44, 1, GR); if (S.view === 'trail') { P2.t(g, '坡度 ' + Math.round(D.pitchF) + '°   侧倾 ' + Math.round(D.rollF) + '°', 1530, 176, 18, TX, {line: ['rgba(0,0,0,.6)', 4]}); }
+      if (S.view === 'trail') { P2.t(g, '坡度 ' + Math.round(D.pitchF) + '°   侧倾 ' + Math.round(D.rollF) + '°', 1530, 176, 18, TX, {line: ['rgba(0,0,0,.6)', 4]}); }
     }
   });
 })();

@@ -24,7 +24,7 @@
     fast(g, D, S) {
       const p = D.pw.p, a = pw(D.pw.on ? p : 0), z = pw(0), v = D.spdF, fade = (c, d) => (i, k) => P2.mix(c, d, k); if (p < 0) P2.segs(g, L[0], L[1], 158, 184, A0, A1, 42, 1.6, (i, k) => { const b = A0 + 270 * k; return b >= a && b <= z ? GR : 0; }); else P2.segs(g, L[0], L[1], 158, 184, A0, A1, 42, 1.6, (i, k) => { const b = A0 + 270 * k; return b >= z && b <= a ? P2.mix(CY, PK, Math.min(1, (k - .28) * 1.6)) : 0; });
       P2.segs(g, R[0], R[1], 158, 184, A0, A1, 40, 1.6, (i, k) => k * 200 <= v ? D.over ? RD : P2.mix(VI, PK, Math.min(1, k * 2)) : 0); const tip = (c, b, col, id) => P2.needle(g, id, c[0], c[1], b, 190, 60, col, q => { q.shadowColor = col; q.shadowBlur = 16; q.fillStyle = '#fff'; P2.rr(q, -2.4, -188, 4.8, 34, 2.4); q.fill(); q.fill(); }); tip(L, a, p < 0 ? GR : CY, 'neL'); tip(R, spd(v), D.over ? RD : PK, 'neR');
-      P2.big(g, 'neS', D.kmh, 1531, 344, 66, '#ffffff', Object.assign({max: 190}, gl(D.over ? RD : PK, 22))); P2.t(g, D.pw.text, 383, 438, 18, p < 0 ? GR : TX, O); if (D.blink && D.turnL) P2.sig(g, 688, 158, 44, -1, GR, 18); if (D.blink && D.turnR) P2.sig(g, 1226, 158, 44, 1, GR, 18);
+      P2.big(g, 'neS', D.kmh, 1531, 344, 66, '#ffffff', Object.assign({max: 190}, gl(D.over ? RD : PK, 22))); P2.t(g, D.pw.text, 383, 438, 18, p < 0 ? GR : TX, O);
       if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 356, r: 205, dx: 258, col: '#d9f8ff', hot: PK, f: F.tech});
     }
   });

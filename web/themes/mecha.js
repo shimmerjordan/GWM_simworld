@@ -29,7 +29,7 @@
     fast(g, D, S) {
       const p = D.pw.on ? D.pw.p : 0; chan(g, LU, Math.max(0, p) / 150, 20, k => k > .75 ? RD : k > .5 ? AM : CY, OFF); chan(g, LD, Math.max(0, -p) / 60, 20, GR, OFF, true); P2.t(g, D.pw.text, 378, 348, 36, p < 0 ? GR : TX, T); P2.t(g, D.pw.u, 378, 376, 15, DM, T);
       P2.big(g, 'mcS', D.kmh, 957, 196, 104, D.over ? '#ff6a55' : '#eafcff', {f: F.tech, max: 230, glow: [D.over ? RD : CY, 22]}); if (!S.mapped) P2.t(g, 'km/h', 1096, 222, 20, CY, T);
-      if (D.blink && D.turnL) P2.sig(g, 716, 190, 50, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1198, 190, 50, 1, GR); if (S.mapped) return;
+      if (S.mapped) return;
       /* 扫描线和框角 */
       const y = 150 + D.t * 60 % 400; g.fillStyle = P2.lg(g, 0, y - 40, 0, y, ['rgba(95,230,255,0)', 'rgba(95,230,255,.10)']); g.fillRect(600, y - 40, 714, 40); if (S.view === 'trail') P2.tilt(g, D, {x: 957, y: 370, r: 220, dx: 286, col: '#bff4ff', hot: AM, f: F.tech});
     }

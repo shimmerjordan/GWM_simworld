@@ -135,6 +135,25 @@ final class LiveTests {
                 yes(!new QnxParser().feed("Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast 65578,0 1 0 0", 2000, false, o), "半行也认了");
                 eq("{}", o.v.toString());
             });
+            g.test("区域透明度和羽化兼容旧布局，限制无效数值", () -> {
+                String basic = "media:100,100,180,96";
+                String fx = basic + ",64,22";
+                eq(basic, com.cockpitlab.core.theme.ClusterZones.clean(basic + ",100,0"));
+                eq(fx, com.cockpitlab.core.theme.ClusterZones.format(com.cockpitlab.core.theme.ClusterZones.parse(fx)));
+                eq(fx, com.cockpitlab.core.theme.HudZones.format(com.cockpitlab.core.theme.HudZones.parse(fx)));
+                eq(basic + ",0,50", com.cockpitlab.core.theme.HudZones.clean(basic + ",-9,99"));
+                eq(null, com.cockpitlab.core.theme.HudZones.clean(basic + ",NaN,10"));
+            });
+            g.test("转速只认实时全局数值，不收历史、无效值和状态位", () -> {
+                QnxParser p = new QnxParser();
+                Got o = new Got();
+                p.feed(pro("65566,0 959.25"), 1000, true, o);
+                for (String line : new String[]{"65566,0 -1", "65566,0 8192", "65566,0 123 bad", "65566,1 800", "4915229,0 2"})
+                    p.feed(pro(line), 1001, false, o);
+                eq(null, o.v.get("rpm"));
+                p.feed(pro("65566,0 959.25"), 1002, false, o);
+                eq(959.25, o.v.get("rpm"));
+            });
             g.test("日志解析：方向、胎压、模式、HUD 开关", () -> {
                 QnxParser p = new QnxParser();
                 Got o = new Got();
@@ -379,7 +398,15 @@ final class LiveTests {
                 eq("cat", c.web().get("theme"));
                 eq("tank400", c.web().get("car"));
                 near(1.2, ((Number) c.web().get("hudZoom")).doubleValue(), 1e-9);
-                eq("output", c.web().get("meter"));
+                eq("auto", c.web().get("meter"));
+                c.web(Json.map("wrap", "mine"));
+                for (String id : new String[]{"ridge", "rally", "dune", "aurora", ""}) {
+                    eq(id, c.web(Json.map("wrapSkin", id)).get("wrapSkin"));
+                    eq("mine", c.web().get("wrap"));
+                }
+                c.web(Json.map("wrapSkin", "ridge"));
+                eq("ridge", c.web(Json.map("wrapSkin", "invalid")).get("wrapSkin"));
+                eq("", c.web(Json.map("wrap", "uploaded")).get("wrapSkin"));
                 ask(api, "web", "set", Json.map("meter", "power"));
                 eq("power", c.web().get("meter"));
                 ask(api, "web", "set", Json.map("meter", "rpm"));

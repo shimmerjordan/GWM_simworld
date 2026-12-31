@@ -5,7 +5,7 @@ const Live = (function () {
   /* 实车的值和演示的值分开放，来回切换不会串 */
   const real = {}, fake = {}; let raw = real, linked = 0; const me = {seq: 0, get raw() { return raw; }, link: 0, mode: '', rate: 0};
   /* 这些值断流后多久作废（毫秒）。没列出来的，只要日志还在走就一直有效 */
-  const AGE = {speed: 2000, shown: 2000, power: 2500, output: 2500, accel: 1500, tgt: 700, lane: 700, turn: 2500, pitch: 1500, roll: 1500, heading: 8000, altitude: 15000, sats: 15000, navIcon: 20000, navDist: 20000, navRoad: 20000, navCur: 20000,
+  const AGE = {rpm: 2000, speed: 2000, shown: 2000, power: 2500, output: 2500, accel: 1500, tgt: 700, lane: 700, turn: 2500, pitch: 1500, roll: 1500, heading: 8000, altitude: 15000, sats: 15000, navIcon: 20000, navDist: 20000, navRoad: 20000, navCur: 20000,
     navLeft: 20000, navTime: 20000, limit: 20000, camDist: 20000, title: 1e9, artist: 1e9, gear: 4000};
   /* 停车断电后还能照着上次的数显示，画淡一点 */
   const KEEP = {fuel: 1, soc: 1, odo: 1, ev: 1, dte: 1, range: 1, kwh: 1, trip: 1, tp0: 1, tp1: 1, tp2: 1, tp3: 1, tt0: 1, tt1: 1, tt2: 1, tt3: 1};
@@ -53,10 +53,11 @@ const Live = (function () {
   };
   let outF = 0, lack = 0; Object.assign(D.pw, METER.output, {id: 'output', text: '--'});
   function calcRpm(dt) {
+    if (D.rpmReal !== (D.rpm != null)) rpmValid = false;
     D.rpmReal = D.rpm != null;
-    if (D.rpm != null) { rpmF = rpmValid ? near(rpmF, D.rpm, .12, dt) : D.rpm; rpmValid = true; D.rpmEst = Math.round(rpmF); return; }
-    if (D.eng === 0 || D.engOn === false) { rpmF = near(rpmF, 0, .14, dt); rpmValid = true; D.rpmEst = 0; return; }
-    if (D.engOn && (D.gear === 'D' || D.gear === 'M') && D.gearN >= 1 && D.gearN <= 9 && D.real >= 8 && D.four !== '4L') {
+    if (D.rpmReal) { rpmF = rpmValid ? near(rpmF, D.rpm, .12, dt) : D.rpm; rpmValid = true; D.rpmEst = Math.round(D.rpm); return; }
+    if (D.eng === 0) { rpmF = near(rpmF, 0, .14, dt); rpmValid = true; D.rpmEst = 0; return; }
+    if (D.eng === 2 && (D.gear === 'D' || D.gear === 'M') && D.gearN >= 1 && D.gearN <= 9 && D.real >= 8 && D.four !== '4L') {
       const r = Math.max(650, Math.min(6500, (D.real / 3.6) / RPM_TIRE * 60 * RPM_FINAL * RPM_RATIO[D.gearN]));
       rpmF = rpmValid && rpmF > 100 ? near(rpmF, r, .14, dt) : r; rpmValid = true; D.rpmEst = Math.round(rpmF); return;
     }
@@ -64,12 +65,16 @@ const Live = (function () {
   }
   function meter(dt) {
     const M = D.pw, v = me.get('output'); outF = near(outF, v == null ? 0 : v, .12, dt);
-    const want = me.meter || (me.set && me.set.meter) || 'output';
+    const want = me.meter || (me.set && me.set.meter) || 'auto';
     /* 充电时原厂指针无效，8 秒没有就先改显示电功率 */
     lack = v != null || D.pwr == null ? 0 : lack + dt;
-    const id = want === 'rpm' ? 'rpm' : (want === 'power' || lack > 8 ? 'power' : 'output');
+    const electric = me.get('hyb') === 1 || (me.get('hyb') == null && D.evLamp === 1);
+    const auto = electric && D.pwr != null ? 'power' : D.rpmReal && D.rpm > 0 ? 'rpm' : v == null && D.pwr != null ? 'power' : 'output';
+    const id = want === 'auto' ? auto : want === 'rpm' ? 'rpm' : (want === 'power' || lack > 8 ? 'power' : 'output');
     if (id !== M.id) Object.assign(M, METER[id], {id});
     if (id === 'rpm') {
+      M.name = D.rpmReal ? '发动机转速' : '推算转速';
+      M.u = D.rpmReal ? 'rpm' : '估算 rpm';
       M.on = D.rpmEst != null; M.v = M.on ? rpmF : 0; M.p = M.on ? M.pos(M.v) : 0;
       M.k = M.on ? Math.max(0, Math.min(1, M.p / M.full)) : 0; M.text = M.on ? '' + D.rpmEst : '--';
       return;
@@ -90,10 +95,10 @@ const Live = (function () {
     const s = raw.speed; D.live = now - me.link < 6000 || me.demoOn;
     if (s && now - s[1] <= AGE.speed) {
       if (s[1] !== seenAt) { const h = (s[1] - seenAt) / 1000; if (h > 0 && h < .6) { acc = acc * .6 + (s[0] - seenV) / h * .4; acc = Math.max(-45, Math.min(30, acc)); } else acc = 0; seenAt = s[1]; seenV = s[0]; }
-      const go = Math.max(0, seenV + acc * Math.min(.25, (now - seenAt) / 1000) * .8); est = estAt ? near(est, go, .06, dt) : go; if (seenV === 0 && est < .4) est = 0; estAt = t; D.real = est;
+      const go = Math.max(0, seenV + acc * Math.min(.25, (now - seenAt) / 1000) * .8); est = estAt ? near(est, go, .06, dt) : go; if (seenV === 0 && (est < .4 || g('gear') === 'P')) est = 0; estAt = t; D.real = est;
       /* 原厂表显 = 1.03 × 实际 + 1.25；原厂自己算好的数还新鲜就直接用它的整数 */
       const f = est < .3 ? 0 : est * 1.03 + 1.25, sh = g('shown'); D.spdF = f; let n = Math.floor(f + .5);
-      if (D.spd != null && Math.abs(f - D.spd) < .62) n = D.spd; if (sh != null && now - raw.shown[1] < 450 && Math.abs(sh - f) < 2.5) n = Math.round(sh); D.spd = n;
+      if (D.spd != null && Math.abs(f - D.spd) < .62) n = D.spd; if (f > 0 && sh != null && now - raw.shown[1] < 450 && Math.abs(sh - f) < 2.5) n = Math.round(sh); D.spd = n;
     } else { D.spd = null; D.real = 0; est = near(est, 0, .3, dt); D.spdF = est < .3 ? 0 : est * 1.03 + 1.25; estAt = 0; acc = 0; }
     D.run += D.real / 3.6 * dt; const p = g('power'); D.pwr = p; D.pwrF = near(D.pwrF, p == null ? 0 : p, .12, dt);
     /* 纵向加速度由车速算：日志里那一项一秒只有两次 */
@@ -135,7 +140,11 @@ const Live = (function () {
 
   /* ---------------------------------------------------------------- 演示：一段六十秒的行程，循环 */
   const put = (k, v) => { fake[k] = [v, clock()]; };
-  me.demo = function (on, scene) { me.demoOn = on; me.scene = scene || ''; for (const k in fake) delete fake[k]; raw = on ? fake : real; seenAt = 0; estAt = 0; if (!on) me.link = linked; };
+  me.demo = function (on, scene) { me.demoOn = on; me.scene = scene || ''; for (const k in fake) delete fake[k]; raw = on ? fake : real;
+    seenAt = estAt = seenV = est = acc = rpmF = outF = lack = 0; rpmValid = false;
+    D.spd = D.rpmEst = null; D.spdF = D.real = D.pwrF = D.blink0 = D.blink = D.lamp.turnL = D.lamp.turnR = 0;
+    D.turnL = D.turnR = false; D.cars.length = 0;
+    if (!on) me.link = linked; };
   function demo() {
     const t = me.at != null ? me.at : Date.now() / 1000 % 3600 /* 用钟点，几块屏演示的是同一刻 */, s = me.scene, c = t % 60; me.link = clock();
     let v = s === 'park' ? 0 : s === 'trail' ? 11 + 6 * Math.sin(t / 3) : c < 4 ? 0 : c < 20 ? 86 * (1 - Math.pow(1 - (c - 4) / 16, 2)) : c < 44 ? 86 + 7 * Math.sin(c / 2.4) : 86 * Math.max(0, 1 - (c - 44) / 13); v = Math.max(0, v);
@@ -143,7 +152,7 @@ const Live = (function () {
     put('speed', v); put('gear', s === 'park' || v === 0 && c > 57 ? 'P' : 'D' + Math.max(1, Math.min(9, Math.ceil(v / 13)))); put('power', s === 'park' ? 1.2 : up ? 34 + 88 * Math.sin((c - 4) / 16 * Math.PI) : cut ? -42 * Math.min(1, v / 30) : 16 + 9 * Math.sin(t * 1.3)); put('output', s === 'park' ? 0 : up ? 12 + 46 * Math.sin((c - 4) / 16 * Math.PI) : cut ? -44 * Math.min(1, v / 30) : 7 + 5 * Math.sin(t * 1.3)); put('brake', cut || v === 0 ? 1 : 0);
     put('soc', 71); put('fuel', 63.4); put('ev', 74); put('dte', 533); put('odo', 12681); put('trip', 42.6 + (t % 3600) / 90); put('tripT', 2710); put('volt', 351); put('amp', 24); put('kwh', 23.8); put('cons', 9.4); put('outTemp', s === 'trail' ? -6 : 4); put('cabin', 23);
     put('hyb', 2); put('mode', s === 'trail' ? 'mud' : 'std'); put('four', s === 'trail' ? 3 : 2); put('lockR', s === 'trail' ? 1 : 0); [[238, 24], [236, 25], [241, 22], [240, 23]].forEach((x, i) => { put('tp' + i, x[0]); put('tt' + i, x[1]); });
-    put('eng', up || s === 'trail' ? 2 : 0); put('pos', 1); put('low', s === 'park' ? 0 : 1); put('high', 0); put('turn', c > 31 && c < 36 ? 1 : 0); put('steer', s === 'trail' ? 60 * Math.sin(t / 2) : 10 * Math.sin(t / 4)); put('ignition', 4); put('heading', (312 + 14 * Math.sin(t / 9) + 360) % 360); put('altitude', s === 'trail' ? 2846 : 46);
+    put('eng', up || s === 'trail' ? 2 : 0); put('pos', 1); put('low', s === 'park' ? 0 : 1); put('high', 0); put('turn', s !== 'park' && c > 31 && c < 36 ? 1 : 0); put('steer', s === 'trail' ? 60 * Math.sin(t / 2) : 10 * Math.sin(t / 4)); put('ignition', 4); put('heading', (312 + 14 * Math.sin(t / 9) + 360) % 360); put('altitude', s === 'trail' ? 2846 : 46);
     put('pitch', s === 'trail' ? 11 * Math.sin(t / 2.6) + 3 : 1.2 * Math.sin(t / 5)); put('roll', s === 'trail' ? 8 * Math.sin(t / 2.1 + 1) : .8 * Math.sin(t / 4)); put('regen', 2);
     if (s !== 'trail' && s !== 'park') { put('lane', {c: .0011 * Math.sin(t / 7), l: 1, r: 1}); put('tgt', [[.1, 26 + 9 * Math.sin(t / 5), 0, 1], [-3.5, 12 + 14 * Math.sin(t / 8), 0], [3.6, 40 + 12 * Math.cos(t / 6), 1]]); put('acc', c > 22 && c < 44 ? 1 : 0); put('accSet', 85);
       put('navIcon', c < 36 ? 3 : 2); put('navDist', Math.max(20, 900 - (c % 36) * 24)); put('navRoad', c < 36 ? '北四环西路' : '学院路'); put('navCur', '中关村大街'); put('navLeft', 12400 - c * 20); put('navTime', 1260 - c); put('limit', 80); }

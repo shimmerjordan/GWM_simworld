@@ -94,7 +94,7 @@ public final class PageApi {
         for (Map.Entry<String, Cockpit.Src> e : c.sources().entrySet())
             src.add(Json.map("name", e.getKey(), "state", e.getValue().state, "action", e.getValue().action));
         Map<String, Object> r = Json.map("version", c.pf.version(), "outs", outs, "screens", scr, "sources", src, "demo", c.sig.isDemo(), "qnx", c.qnxOn(),
-                "parked", c.truth.parked(c.pf.up()), "auto", c.prefs.bool("auto", false), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "media", c.media.list(), "steerHeat", c.steerHeatState(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
+                "parked", c.truth.parked(c.pf.up()), "auto", c.autoEnabled(), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "media", c.media.list(), "steerHeat", c.steerHeatState(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
                 "notice", !c.pf.version().equals(c.prefs.str("noticed", "")), "up", c.update());
         Extra e = extra;
         // 平台自己的状况：能不能用系统的选图、转向提示从哪来

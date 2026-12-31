@@ -147,6 +147,12 @@ public final class QnxParser {
         if (Double.isNaN(v)) return false;
         int i = (int) v;
         switch (id) {
+            // 仅当原厂在实时日志中明确广播全局转速时采用。历史、状态位和配置均不能当转速。
+            case 65566:
+                if (history || !in(v, 0, 8191.875) || !s.substring(b).trim().matches("[0-9]+(?:[.][0-9]+)?[ ]*;?")
+                        || !s.startsWith("broadcast 65566,0 ", s.indexOf("broadcast ", p))) return false;
+                out.num(Sig.RPM, v);
+                return true;
             case 3342356:
             case 65537: return !history && now - espAt > ESP_FRESH && speed(v, now, out);
             case 7012371: if (!history) out.live("shown", v); return true;

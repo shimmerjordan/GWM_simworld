@@ -9,7 +9,7 @@ import java.util.Map;
 
 /**
  * 仪表盘（1920×720）自定义手绘区域与显示项模型。车机中控、手机助手与仪表投屏共用同一套编码和校验。
- * 格式：what:x,y,w,h;what:x,y,w,h（坐标按 1920×720 整数像素，空串表示清空画布）。
+ * 格式：what:x,y,w,h[,不透明度0~100,羽化0~50]（坐标按 1920×720 整数像素，空串表示清空画布）。
  */
 public final class ClusterZones {
     public static final int W = 1920, H = 720, MIN_W = 120, MIN_H = 72, MAX_ZONES = 10;
@@ -42,9 +42,15 @@ public final class ClusterZones {
 
     public static final class Zone {
         public String what;
-        public int x, y, w, h;
+        public int x, y, w, h, opacity, feather;
 
         public Zone(String what, int x, int y, int w, int h) {
+            this(what, x, y, w, h, 100, 0);
+        }
+
+        public Zone(String what, int x, int y, int w, int h, int opacity, int feather) {
+            this.opacity = clamp(opacity, 0, 100);
+            this.feather = clamp(feather, 0, 50);
             this.what = NAMES.containsKey(what) ? what : "speed";
             this.w = clamp(w, MIN_W, W);
             this.h = clamp(h, MIN_H, H);
@@ -88,14 +94,16 @@ public final class ClusterZones {
             if (colon <= 0 || colon >= p.length() - 1) return null;
             String what = p.substring(0, colon).trim();
             if (!NAMES.containsKey(what)) return null;
-            String[] nums = p.substring(colon + 1).split(",");
-            if (nums.length != 4) return null;
+            String[] nums = p.substring(colon + 1).split(",", -1);
+            if (nums.length != 4 && nums.length != 6) return null;
             try {
+                for (String field : nums) if (!Float.isFinite(Float.parseFloat(field.trim()))) return null;
                 int x = Math.round(Float.parseFloat(nums[0].trim()));
                 int y = Math.round(Float.parseFloat(nums[1].trim()));
                 int w = Math.round(Float.parseFloat(nums[2].trim()));
                 int h = Math.round(Float.parseFloat(nums[3].trim()));
-                list.add(new Zone(what, x, y, w, h));
+                list.add(new Zone(what, x, y, w, h, nums.length == 6 ? Math.round(Float.parseFloat(nums[4])) : 100,
+                        nums.length == 6 ? Math.round(Float.parseFloat(nums[5])) : 0));
             } catch (NumberFormatException e) {
                 return null;
             }
@@ -112,10 +120,11 @@ public final class ClusterZones {
             String p = parts[i];
             int colon = p.indexOf(':');
             if (colon <= 0) continue;
-            String[] nums = p.substring(colon + 1).split(",");
-            if (nums.length != 4) continue;
+            String[] nums = p.substring(colon + 1).split(",", -1);
+            if (nums.length != 4 && nums.length != 6) continue;
             list.add(new Zone(p.substring(0, colon), Integer.parseInt(nums[0]), Integer.parseInt(nums[1]),
-                    Integer.parseInt(nums[2]), Integer.parseInt(nums[3])));
+                    Integer.parseInt(nums[2]), Integer.parseInt(nums[3]),
+                    nums.length == 6 ? Integer.parseInt(nums[4]) : 100, nums.length == 6 ? Integer.parseInt(nums[5]) : 0));
         }
         return list;
     }
@@ -128,6 +137,7 @@ public final class ClusterZones {
             Zone z = list.get(i);
             if (i > 0) b.append(';');
             b.append(z.what).append(':').append(z.x).append(',').append(z.y).append(',').append(z.w).append(',').append(z.h);
+            if (z.opacity != 100 || z.feather != 0) b.append(',').append(z.opacity).append(',').append(z.feather);
         }
         return b.toString();
     }

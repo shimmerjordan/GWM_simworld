@@ -12,6 +12,6 @@
       if (n) { P2.arrow(g, n.icon, 806, 168, 42, BL); P2.t(g, P2.dist(n.dist), 838, 168, 32, TX, {a: 'l'}); P2.t(g, n.road, 950, 169, 25, TX, {a: 'l', max: 250}); } else P2.t(g, D.anyOpen ? D.warn[0] : (D.mode || '') + '  ' + (D.four || '') + '  ' + (D.hyb || ''), 957, 166, 24, D.anyOpen ? '#ffb0a6' : DM); if (D.limit) P2.limit(g, D.limit, 1256, 176, 25);
       P2.tyres(g, D, 1206, 520, {col: '#ffffff', size: 18, h: 34, line: 'rgba(255,255,255,.5)', bad: RD, temp: 1, dim: DM}); [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((k, i) => { if (!(D.off || D.four === '4L' || D.lockR)) return; P2.pill(g, 656 + i * 48, 546, 42, 32, k[1] ? 'rgba(74,168,255,.3)' : 'rgba(0,0,0,.4)', k[1] ? BL : 'rgba(255,255,255,.2)', 1.5, 8); P2.t(g, k[0], 656 + i * 48, 547, 19, k[1] ? TX : DM); });
     },
-    fast(g, D, S) { if (D.blink && D.turnL) P2.sig(g, 664, 168, 40, -1, GR); if (D.blink && D.turnR) P2.sig(g, D.limit ? 1206 : 1250, 168, 40, 1, GR); if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 350, r: 190, dx: 250, col: '#ffffff', hot: BL}); }
+    fast(g, D, S) { if (!S.mapped && S.view === 'trail') P2.tilt(g, D, {x: 957, y: 350, r: 190, dx: 250, col: '#ffffff', hot: BL}); }
   });
 })();

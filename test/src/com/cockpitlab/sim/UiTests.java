@@ -167,6 +167,15 @@ final class UiTests {
                 yes(c.foregroundOnly(), "车主的开关被改了");
                 go(c, true);
                 eq(Guard.ON, state(s, "cluster"));
+                c.web(Json.map("clusterNav", "turn", "clusterCustom", true, "clusterZones", "map:100,100,400,200,70,20"));
+                map(c, true);
+                go(c, false);
+                eq(Guard.ON, state(s, "cluster"));
+                go(c, true);
+                c.web(Json.map("clusterNav", "map", "clusterZones", "media:100,100,400,200"));
+                go(c, false);
+                eq(Guard.OFF, state(s, "cluster"));
+                go(c, true);
                 // 在应用里停掉地图，画面不动
                 map(c, true);
                 map(c, false);
@@ -230,7 +239,7 @@ final class UiTests {
                 s.set(Sig.SPEED, 4.0);
                 s.set(Sig.GEAR, "D");
                 s.feedOnce();
-                yes(s.app().sig.isDemo(), "低速不该退出演示");
+                await("离开驻车即退出演示", 2000, () -> !s.app().sig.isDemo());
                 eq("moving", fails(Guard.Refused.class, () -> s.app().onUi(() -> { s.app().project("cluster", 2, true); return null; })).code);
                 s.set(Sig.SPEED, 30.0);
                 s.feedOnce();
@@ -296,8 +305,11 @@ final class UiTests {
                 tap(s, "屏 2");
                 tap(s, "试投 15 秒");
                 tap(s, "画面正常，保留");
+                yes(s.app().autoEnabled(), "默认应开启开机投屏");
                 tap(s, "开机自动投");
-                yes(s.app().prefs.bool("auto", false), "开关没打开");
+                yes(!s.app().autoEnabled(), "允许手动关闭");
+                tap(s, "开机自动投");
+                yes(s.app().autoEnabled(), "开关没打开");
                 s.quit();
                 s.start();
                 eq(Guard.OFF, state(s, "cluster"));

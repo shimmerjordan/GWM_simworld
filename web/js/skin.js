@@ -29,7 +29,6 @@ const K2 = {
     const n = S.nav(); if (n) { const x = xn || 960; P2.pill(g, x, 172, 268, 62, c.bg, P2.rgba(c.ac, .75), 2, 12); P2.arrow(g, n.icon, x - 100, 172, 44, c.ac); P2.t(g, P2.dist(n.dist), x - 66, n.road ? 159 : 172, 28, c.tx, {f: F.tech, a: 'l'}); if (n.road) P2.t(g, n.road, x - 66, 187, 20, c.tx, {a: 'l', max: 184}); }
   },
   warn(g, D, S, c, x, y) { if (!D.warn.length) return; const t = D.warn.slice(0, 3).join('   '), w = Math.min(560, P2.w(g, t, 23) + 86); P2.pill(g, x, y, w, 42, 'rgba(150,16,8,.86)', '#ffb0a4', 1.5, 8); P2.icon(g, 'warn', x - w / 2 + 28, y - 1, 24, '#fff'); P2.t(g, t, x + 14, y + 1, 23, '#fff', {max: w - 70}); },
-  signs(g, D, c, x0, x1, y) { if (D.blink && D.turnL) P2.sig(g, x0, y, 46, -1, '#4dff9e'); if (D.blink && D.turnR) P2.sig(g, x1, y, 46, 1, '#4dff9e'); },
   /* 越野时：坡度、侧倾、三把锁 */
   trail(g, D, S, c, x, y) { if (S.mapped || !(D.off || D.four === '4L')) return; P2.pill(g, x, y, 470, 44, c.bg, P2.rgba(c.ac, .5), 1.5, 10); P2.t(g, '坡度 ' + (D.pitch == null ? '--' : Math.round(D.pitchF) + '°'), x - 172, y + 1, 21, c.tx, {max: 100}); P2.t(g, '侧倾 ' + (D.roll == null ? '--' : Math.round(D.rollF) + '°'), x - 64, y + 1, 21, c.tx, {max: 100}); [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((k, i) => { P2.pill(g, x + 40 + i * 66, y, 58, 30, k[1] ? P2.rgba(c.ac, .32) : 'rgba(255,255,255,.08)', k[1] ? c.ac : 'rgba(255,255,255,.3)', 1.5, 6); P2.t(g, k[0] + (k[1] ? '锁' : ''), x + 40 + i * 66, y + 1, 19, k[1] ? c.tx : c.dm); }); }
 };
@@ -56,7 +55,7 @@ SKINS.armor = {
     const A = this, L = A.L, R = A.R, p = D.pw.on ? D.pw.p : 0, z = K2.pos(0), k = K2.pos(p), s = K2.sweep(Math.min(1, D.spdF / 240), S); K2.hatch(g, L[0] + 24, L[1] + 162, 348, 20, 46, 6, 0, s, D.over ? c.rd : c.tx);
     if (S.sweep > 0) K2.hatch(g, R[0] + 24, R[1] + 162, 348, 20, 46, 6, 0, S.sweep, c.tx); else if (p < 0) K2.hatch(g, R[0] + 24, R[1] + 162, 348, 20, 46, 6, k - .005, z, c.ok); else if (p > .5) K2.hatch(g, R[0] + 24, R[1] + 162, 348, 20, 46, 6, z, k, p > 90 ? c.a2 : c.tx);
     P2.big(g, 'arS', D.kmh, L[0] + 172, L[1] + 104, 118, D.over ? c.rd : c.tx, K2.tech({max: 220})); P2.big(g, 'arP', D.pw.text, R[0] + 172, R[1] + 104, 106, p < 0 ? c.ok : c.tx, K2.tech({max: 220}));
-    P2.big(g, 'arR', K2.rpm(D), 1010, 607, 30, c.tx, K2.tech({max: 100})); if (D.rpmEst > 0 || S.sweep > 0) K2.hatch(g, 806, 624, 310, 7, 50, 2, 0, K2.sweep(Math.min(1, (D.rpmEst || 0) / 6000), S), c.a2); K2.signs(g, D, c, 640, 1286, 172);
+    P2.big(g, 'arR', K2.rpm(D), 1010, 607, 30, c.tx, K2.tech({max: 100})); if (D.rpmEst > 0 || S.sweep > 0) K2.hatch(g, 806, 624, 310, 7, 50, 2, 0, K2.sweep(Math.min(1, (D.rpmEst || 0) / 6000), S), c.a2);
   }
 };
 
@@ -83,7 +82,7 @@ SKINS.ring = {
     const A = this, k = K2.sweep(Math.min(1, D.spdF / 240), S), p = D.pw.on ? D.pw.p : 0, z = K2.pos(0), q = S.sweep > 0 ? S.sweep : K2.pos(p), dg = x => A.A0 + 270 * x; if (k > .003) P2.arc(g, A.C[0][0], A.C[0][1], 156, A.A0, dg(k), 12, D.over ? '#ffd0c8' : c.ac); if (Math.abs(q - z) > .004) P2.arc(g, A.C[1][0], A.C[1][1], 156, dg(z), dg(q), 12, q < z ? c.ok : c.ac);
     [[0, k], [1, q]].forEach(n => P2.needle(g, 'rgN', A.C[n[0]][0], A.C[n[0]][1], dg(n[1]), 166, 40, c.ac, x => { x.shadowColor = '#ff3b5c'; x.shadowBlur = 10; x.fillStyle = '#fff'; P2.poly(x, [[0, -128], [-9, -164], [9, -164]]); x.fill(); }));
     P2.big(g, 'rgS', D.kmh, A.C[0][0], A.C[0][1] + 4, 88, D.over ? '#ff8a7a' : c.tx, K2.tech({max: 170})); P2.big(g, 'rgP', D.pw.text, A.C[1][0], A.C[1][1] + 4, 82, p < 0 ? c.ok : c.tx, K2.tech({max: 170}));
-    P2.big(g, 'rgR', K2.rpm(D), 1010, 608, 30, c.tx, K2.tech({max: 100})); if (D.rpmEst > 0 || S.sweep > 0) K2.hatch(g, 800, 625, 318, 7, 54, 2, 0, K2.sweep(Math.min(1, (D.rpmEst || 0) / 6000), S), c.ac); K2.signs(g, D, c, 652, 1270, 172);
+    P2.big(g, 'rgR', K2.rpm(D), 1010, 608, 30, c.tx, K2.tech({max: 100})); if (D.rpmEst > 0 || S.sweep > 0) K2.hatch(g, 800, 625, 318, 7, 54, 2, 0, K2.sweep(Math.min(1, (D.rpmEst || 0) / 6000), S), c.ac);
   }
 };
 
@@ -113,7 +112,7 @@ SKINS.arc = {
   fast(g, D, S, c) {
     const A = this, p = D.pw.on ? D.pw.p : 0, z = K2.pos(0), h = K2.pos(90), k = S.sweep > 0 ? S.sweep : K2.pos(p); if (k < z - .004) A.band(g, k, z, -22, 16, c.ok); else if (k > z + .004) { A.band(g, z, Math.min(k, h), -22, 16, c.a3); if (k > h) A.band(g, h, k, -22, 16, c.a2); } const a = A.spot(k); g.beginPath(); g.moveTo(a[0] - a[2] * 28, a[1] - a[3] * 28); g.lineTo(a[0] + a[2] * 24, a[1] + a[3] * 24); g.lineWidth = 5; g.strokeStyle = '#fff'; g.stroke();
     P2.big(g, 'acS', D.kmh, 530, 408, 196, D.over ? c.rd : c.tx, K2.tech({max: 330, italic: 1})); P2.big(g, 'acP', D.pw.text, 872, 353, 30, p < 0 ? c.ok : c.tx, K2.tech({max: 70, italic: 1})); P2.big(g, 'acR', K2.rpm(D), 484, 535, 32, c.tx, K2.tech({max: 120, italic: 1}));
-    if (D.rpmEst > 0 || S.sweep > 0) K2.hatch(g, 282, 553, 278, 7, 48, 2, 0, K2.sweep(Math.min(1, (D.rpmEst || 0) / 6000), S), c.a2); K2.signs(g, D, c, 1140, 1262, 172);
+    if (D.rpmEst > 0 || S.sweep > 0) K2.hatch(g, 282, 553, 278, 7, 48, 2, 0, K2.sweep(Math.min(1, (D.rpmEst || 0) / 6000), S), c.a2);
   }
 };
 /* 主题里用：把一套表和颜色拼成主题要的几个函数 */

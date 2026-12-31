@@ -10,6 +10,7 @@ import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.ProgressBar;
 
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
@@ -36,7 +37,8 @@ final class MediaPanel {
     private final MainActivity a;
     private final Link link;
     final LinearLayout root;
-    private final TextView countView, tipView, uploadBtn;
+    private final TextView countView, tipView, uploadBtn, transferInfo;
+    private final ProgressBar progress;
     private final LinearLayout secRow, fitRow, listBox;
     private final TextView[] secBtns = new TextView[SECS.length];
     private final TextView fitCover, fitContain;
@@ -61,6 +63,13 @@ final class MediaPanel {
             if (!uploading) a.pickMedia();
         });
         root.addView(uploadBtn, Kit.wide(10));
+        progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        transferInfo = Kit.text(a, "", 14, Kit.SUB, true);
+        root.addView(progress, Kit.wide(8));
+        root.addView(transferInfo, Kit.wide(4));
+        Kit.show(progress, false);
+        Kit.show(transferInfo, false);
 
         secRow = Kit.row(a);
         for (int i = 0; i < SECS.length; i++) {
@@ -147,13 +156,22 @@ final class MediaPanel {
         }
     }
 
+    private void transfer(String msg, int pct) {
+        Kit.show(progress, true);
+        Kit.show(transferInfo, true);
+        progress.setIndeterminate(pct < 0);
+        if (pct >= 0) progress.setProgress(pct);
+        Kit.set(transferInfo, msg);
+    }
+
     /** 后台线程逐个压缩静态图或直传短视频到车机 root="media" */
     void upload(final List<Uri> uris) {
         if (uris == null || uris.isEmpty() || uploading) return;
         final CarClient cli = link.client;
         if (cli == null) { link.toast("还没有连上车机"); return; }
         uploading = true;
-        Kit.set(uploadBtn, "正在准备上传…");
+        Kit.set(uploadBtn, "正在上传…");
+        transfer("正在准备上传…", -1);
         Kit.paint(uploadBtn, Kit.PLAIN, false);
         Thread t = new Thread(() -> {
             int ok = 0;
@@ -161,6 +179,7 @@ final class MediaPanel {
             for (int i = 0; i < uris.size(); i++) {
                 final int idx = i + 1, totalN = uris.size();
                 try {
+                    link.ui.post(() -> transfer("正在准备第 " + idx + " / " + totalN + " 个文件", -1));
                     uploadOne(cli, uris.get(i), idx, totalN);
                     ok++;
                 } catch (Exception e) {
@@ -172,6 +191,8 @@ final class MediaPanel {
             link.ui.post(() -> {
                 uploading = false;
                 Kit.set(uploadBtn, "+ 从手机上传图片或短视频");
+                transfer("车机已保存 " + okCount + " / " + uris.size() + (err == null ? " 个文件 · 100%" : " 个文件 · " + err),
+                        100 * okCount / uris.size());
                 if (okCount > 0) link.toast("已上传 " + okCount + " 个轮播文件" + (err != null ? "（部分失败：" + err + "）" : ""));
                 else if (err != null) link.toast(err);
                 link.poke();
@@ -251,10 +272,11 @@ final class MediaPanel {
                 private int lastPct = -1;
                 @Override public void at(long done, long total) {
                     int pct = total <= 0 ? 0 : (int) Math.min(100, done * 100 / total);
-                    if (pct != lastPct && (pct == 100 || pct - lastPct >= 5)) {
-                        lastPct = pct;
-                        link.ui.post(() -> Kit.set(uploadBtn, "正在上传 (" + idx + "/" + totalN + ") " + pct + "%…"));
-                    }
+                    if (pct == lastPct) return;
+                    lastPct = pct;
+                    String msg = idx + " / " + totalN + "   " + Kit.size(done) + " / " + Kit.size(total)
+                            + (pct == 100 ? " · 等待车机确认保存" : " · " + pct + "%");
+                    link.ui.post(() -> transfer(msg, Math.min(99, pct)));
                 }
                 @Override public boolean cancelled() { return false; }
             });

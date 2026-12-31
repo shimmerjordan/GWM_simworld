@@ -25,9 +25,9 @@ function Stage(host, which, opt) {
     if (!raw) return out;
     raw.split(';').forEach(p => {
       const i = p.indexOf(':'); if (i <= 0 || p.slice(0, i) !== 'media') return;
-      const a = p.slice(i + 1).split(','); if (a.length !== 4) return;
+      const a = p.slice(i + 1).split(','); if (a.length !== 4 && a.length !== 6) return;
       const x = Math.round(+a[0] || 0), y = Math.round(+a[1] || 0), w = Math.round(+a[2] || 0), h = Math.round(+a[3] || 0);
-      if (w >= 16 && h >= 12) out.push({x: x, y: y, w: w, h: h});
+      if (w >= 16 && h >= 12) out.push({x: x, y: y, w: w, h: h, opacity: a.length === 6 ? +a[4] : 100, feather: +a[5] || 0});
     });
     return out;
   }
@@ -36,7 +36,7 @@ function Stage(host, which, opt) {
   function syncMedia() {
     if (!deck) return;
     const slots = customCluster() ? CustomCluster.mediaZones(me) : which === 'hud' ? hudMediaZones() : reel() ? [{x: 0, y: 0, w: W, h: H}] : [];
-    deck.sync(slots, me.set.mediaList || [], {sec: me.set.mediaSec || 8, fit: me.set.mediaFit || 'cover', ver: me.set.mediaVer || '', frame: !!me.set.zoneFrame, paused: document.hidden || !!window.held});
+    deck.sync(slots.filter(z => z.opacity !== 0), me.set.mediaList || [], {dim: which === 'hud' ? me.set.hudDim : 1, sec: me.set.mediaSec || 8, fit: me.set.mediaFit || 'cover', ver: me.set.mediaVer || '', frame: !!me.set.zoneFrame, zoom: which === 'hud' ? me.set.hudZoom : 1, dx: which === 'hud' ? me.set.hudX : 0, dy: which === 'hud' ? me.set.hudY : 0, paused: document.hidden || !!window.held});
   }
 
   /* ---- 会动的背景。关了动效或者打不开时，底下那张不动的画还在 */
@@ -77,6 +77,7 @@ function Stage(host, which, opt) {
       const paintC = () => { gb.clearRect(0, 0, W, H); CustomCluster.drawBase(gb, D, me); put(baseV); ok = true; unit = D.pw.id; me.repaint = paintC; };
       paintC();
       const cz = CustomCluster.zoneOf(me, 'car3d');
+      ZoneFX.style(glV, cz);
       carOn(cz ? [cz.x, cz.y, cz.w, cz.h] : null);
       if (car && cz) { Object.assign(car.look, LOOK0, {mats: {}, sky: '#18222e', hor: '#3a4a5c', gnd: '#0d1218', reflect: 0}); if (me.set.paint) car.look.paint = me.set.paint; car.props(null); }
       syncMedia();
@@ -84,6 +85,7 @@ function Stage(host, which, opt) {
     }
     const wd = wallDef(); if (th.scene || wd && !th.photo) img(ART + th.id + '/' + (wd ? wd.pic : th.scene.src || 'scene.webp'), i => { if (th === t0) { me.scene = i; under(); } }); if (th.photo) img(me.set.photo ? 'photo?v=' + me.set.photo : ART + 'retro/scene.webp', i => { if (th === t0) { me.scene = i; under(); } });
     const dim = th.wall ? me.set.wallDim || 0 : 0, paint = f => { gb.clearRect(0, 0, W, H); if (dim) { gb.fillStyle = 'rgba(0,0,0,' + dim + ')'; gb.fillRect(0, 0, W, H); const w = me.mapped && pick(th.window); if (w) gb.clearRect(w.x, w.y, w.w, w.h); } if (f) gb.drawImage(f, 0, 0, W, H); if (th.base) { gb.save(); th.base(gb, D, me); gb.restore(); } put(baseV); ok = true; unit = D.pw.id; me.repaint = () => paint(f); }; if (th.frame) img(ART + th.id + '/' + th.frame, i => { if (th === me.th && th.id === me.id) paint(i); }); else paint(null);
+    ZoneFX.style(glV, null);
     carOn(th.car && pick(th.car.box)); if (car && th.car) { Object.assign(car.look, LOOK0, {mats: {}}, th.car.look || {}); if (me.set.paint && !(th.car.look || {}).paint) car.look.paint = me.set.paint; car.props(null); if (th.props) img(ART + th.id + '/' + (th.props.src || 'props.webp'), i => { if (i && th === me.th && car) { car.props(th.props, i); propsOk = true; } }); }
     syncMedia();
   };
@@ -117,21 +119,22 @@ function Stage(host, which, opt) {
   const pick = v => typeof v === 'function' ? v(D, me) : v;
   /* 导航画面占了窗口：把窗口里的东西都藏起来，露出底下的投屏 */
   me.map = function () {
-    if (customCluster()) { const q = CustomCluster.zoneOf(me, 'map'); return q && me.mapOk ? {x: q.x, y: q.y, w: q.w, h: q.h} : null; }
+    if (customCluster()) { const q = CustomCluster.zoneOf(me, 'map'); return q && me.mapOk ? q : null; }
     const w = th && pick(th.window); if (which === 'hud' && me.set.hudCustom) return w && me.mapOk ? w : null; const n = me.set[which + 'Nav'] || 'turn'; return n === 'map' && w && me.mapOk ? w : null;
   };
   /* 这块屏要不要画转向提示：设置里没关，而且真的有导航数据 */
   const back = {on: true, icon: 'rear', dist: 0, road: ''};
   me.nav = () => { if (D.revs && D.rear != null) { back.dist = D.rear / 100; back.road = D.rear < 50 ? '太近了' : '后方'; return back; } if (customCluster() || which === 'hud' && me.set.hudCustom) return D.nav.on ? D.nav : null; return me.set[which + 'Nav'] !== 'off' && D.nav.on ? D.nav : null; };
   /* 告诉外面洞在屏上的哪里、要中控屏的哪一块。HUD 可以整个挪动缩放，洞跟着走 */
-  let holeKey = ''; function hole(m) { let s = ''; if (m) { const k = which === 'hud' ? me.set.hudZoom || 1 : 1, dx = which === 'hud' ? me.set.hudX || 0 : 0, dy = which === 'hud' ? me.set.hudY || 0 : 0; s = JSON.stringify([Math.round((m.x - W / 2) * k + W / 2 + dx), Math.round((m.y - H / 2) * k + H / 2 + dy), Math.round(m.w * k), Math.round(m.h * k), me.set.mapPart || 'mid']); } if (s === holeKey) return; holeKey = s; if (window.Bridge && Bridge.hole) Bridge.hole(s); }
+  let holeKey = ''; function hole(m) { let s = ''; if (m) { const k = which === 'hud' ? me.set.hudZoom || 1 : 1, dx = which === 'hud' ? me.set.hudX || 0 : 0, dy = which === 'hud' ? me.set.hudY || 0 : 0; s = JSON.stringify([Math.round((m.x - W / 2) * k + W / 2 + dx), Math.round((m.y - H / 2) * k + H / 2 + dy), Math.round(m.w * k), Math.round(m.h * k), me.set.mapPart || 'mid', m.opacity == null ? 100 : m.opacity, m.feather || 0]); } if (s === holeKey) return; holeKey = s; if (window.Bridge && Bridge.hole) Bridge.hole(s); }
   const fast = g => { g.clearRect(0, 0, W, H); if (customCluster()) { g.save(); CustomCluster.drawFast(g, D, me); g.restore(); } else if (th.fast) { g.save(); th.fast(g, D, me); g.restore(); } };
   me.frame = function () {
     const D = Live.D, t0 = performance.now(); if (!th || !ok) return; if (unit !== D.pw.id) me.repaint(); const cc = customCluster(), m = me.map(); if (which === 'hud') { const f = me.free(); if (f !== me.freeNow) { me.freeNow = f; me.use(th.id); return; } } if (!!m !== me.mapped) { me.mapped = !!m; if (!cc) glV.style.visibility = m ? 'hidden' : ''; under(); dig(m); wallAt = 0; if ((cc || th.wall) && me.repaint) me.repaint(); slowKey = ''; holeKey = ''; } hole(m);
     if (car && car.ready && (cc || !m) && (cc || th.car) && me.box) { drive3d(D.dt); put(glV); }
     if (wallOn && t0 - wallAt >= (Soft.three ? 62 : q < .9 ? 46 : 30)) { const dt = Live.step || Math.min(.1, wallAt ? (t0 - wallAt) / 1000 : .033); wallAt = t0; if (Live.at != null) wall.clock(Live.at); wall.draw(D, dt, {hole: m, intro: me.boot}); put(wallV); }
     const k = (cc ? CustomCluster.key(D, me) : (th.key || P2.key)(D, me)) + '|' + me.view + '|' + !!m;
-    if (k !== slowKey || t0 - slowAt > 1000) { slowKey = k; slowAt = t0; gs.clearRect(0, 0, W, H); if (cc) { gs.save(); CustomCluster.drawSlow(gs, D, me); gs.restore(); } else if (th.slow) { gs.save(); th.slow(gs, D, me); gs.restore(); } if (which === 'cluster' && !cc) badge(gs); put(slowV); }
+    if (k !== slowKey || t0 - slowAt > 1000) { slowKey = k; slowAt = t0; gs.clearRect(0, 0, W, H); if (cc) { gs.save(); CustomCluster.drawSlow(gs, D, me); gs.restore(); } else if (th.slow) { gs.save(); th.slow(gs, D, me); gs.restore(); } if (which === 'cluster' && !cc) badge(gs);
+      else if (D.demo) { const x = W / 2, y = H - 17; P2.pill(gs, x, y, 100, 22, '#ffb02c', null, 0, 10); P2.t(gs, '演示数据', x, y, 14, '#231500'); } put(slowV); }
     if (fastV.each) fastV.each(fast); else { fast(gf); put(fastV); }
     /* 亮起来的头一秒多：背景从左到右亮，表走一个来回。写出来的数不跟着走 */
     me.boot = opt.now || !bootAt ? 1 : Math.min(1, (t0 - bootAt) / 1700); me.sweep = me.boot < 1 ? Math.sin(Math.PI * me.boot) : 0; if (veil) me.boot = 0;

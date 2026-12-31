@@ -35,7 +35,7 @@
     fast(g, D, S) {
       const p = D.pw.p, a = pw(p), z = pw(0), v = D.spdF; if (D.pw.on) { if (p < 0) P2.segs(g, L[0], L[1], 172, 181, A0, z, 14, .8, (i, k) => A0 + (z - A0) * k >= a ? GR : 0); else P2.segs(g, L[0], L[1], 172, 181, z, A1, 34, .8, (i, k) => z + (A1 - z) * k <= a ? k > .8 ? RD : OR : 0); }
       P2.segs(g, R[0], R[1], 172, 181, A0, A1, 50, .8, (i, k) => k * 200 <= v ? k > .6 ? RD : OR : 0); needle(g, 'ofL', L, D.pw.on ? a : z, p < 0 ? GR : OR); needle(g, 'ofR', R, spd(v), D.over ? RD : OR); P2.big(g, 'ofS', D.kmh, 1531, 340, 78, D.over ? '#ff6a52' : '#ffffff', {max: 150}); if (D.pw.on) P2.t(g, D.pw.text, 383, 442, 19, p < 0 ? GR : DM);
-      if (D.blink && D.turnL) P2.sig(g, 650, 157, 40, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1264, 157, 40, 1, GR); if (S.mapped) return;
+      if (S.mapped) return;
       if (S.view !== 'drive') P2.tilt(g, D, {x: 957, y: 340, r: 205, dx: 252, col: '#ffffff', hot: OR}); if (!S.nav()) P2.compass(g, D, 957, 158, 340, '#ffffff', OR, {size: 17});
     }
   });

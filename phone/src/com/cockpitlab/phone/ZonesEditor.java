@@ -1,5 +1,7 @@
 package com.cockpitlab.phone;
 
+import android.app.AlertDialog;
+import android.widget.SeekBar;
 import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
@@ -29,7 +31,12 @@ import java.util.Set;
 final class ZonesEditor {
     private static final class Box {
         String what;
-        int x, y, w, h;
+        int x, y, w, h, opacity = 100, feather;
+        Box(String what, int x, int y, int w, int h, int opacity, int feather) {
+            this(what, x, y, w, h);
+            this.opacity = opacity;
+            this.feather = feather;
+        }
         Box(String what, int x, int y, int w, int h) { this.what = what; this.x = x; this.y = y; this.w = w; this.h = h; }
     }
 
@@ -45,6 +52,9 @@ final class ZonesEditor {
     private final LinearLayout body, zoneChips, itemGrid;
     private final TextView addBtn, delBtn, frameBtn;
     private final Pad pad;
+    private final TextView editBtn;
+    private final LinearLayout tools;
+    private boolean editing;
 
     private List<Box> zones;
     private boolean custom, zoneFrame;
@@ -62,20 +72,21 @@ final class ZonesEditor {
         this.a = a;
         this.link = link;
         this.isCluster = isCluster;
+        editing = isCluster;
         if (isCluster) {
             canvasW = ClusterZones.W; canvasH = ClusterZones.H;
             minW = ClusterZones.MIN_W; minH = ClusterZones.MIN_H;
             maxZones = ClusterZones.MAX_ZONES; snapStep = 10;
             customKey = "clusterCustom"; zonesKey = "clusterZones";
             defZones = ClusterZones.DEFAULT; items = ClusterZones.ITEMS;
-            titleStr = "仪表盘区域手绘与配置"; resetStr = "避让预设";
+            titleStr = "仪表盘区域手绘与配置"; resetStr = "恢复模板";
         } else {
             canvasW = HudZones.W; canvasH = HudZones.H;
             minW = HudZones.MIN_W; minH = HudZones.MIN_H;
             maxZones = HudZones.MAX_ZONES; snapStep = 2;
             customKey = "hudCustom"; zonesKey = "hudZones";
             defZones = HudZones.DEFAULT; items = HudZones.ITEMS;
-            titleStr = "HUD 区域手绘与配置"; resetStr = "避让预设";
+            titleStr = "HUD 区域手绘与配置"; resetStr = "恢复模板";
         }
         zones = parseBoxes(defZones);
         root = Kit.col(a);
@@ -85,6 +96,7 @@ final class ZonesEditor {
         toggleBtn = chip("", false);
         toggleBtn.setOnClickListener(v -> {
             custom = !custom;
+            editing = isCluster;
             addArmed = false;
             push(custom, formatBoxes(zones), true);
             refreshUi(true);
@@ -96,10 +108,16 @@ final class ZonesEditor {
         root.addView(tipText, Kit.wide(4));
 
         body = Kit.col(a);
+        editBtn = smallBtn("编辑区域", v -> {
+            editing = !editing;
+            addArmed = false;
+            refreshUi(true);
+        });
+        body.addView(editBtn, Kit.wide(8));
         pad = new Pad();
         body.addView(pad, Kit.wide(10));
 
-        LinearLayout tools = Kit.row(a);
+        tools = Kit.row(a);
         addBtn = smallBtn("+ 画新区域", v -> {
             if (zones.size() >= maxZones) { link.toast("最多可画 " + maxZones + " 个区域"); return; }
             addArmed = !addArmed;
@@ -114,10 +132,16 @@ final class ZonesEditor {
             }
         });
         TextView resetBtn = smallBtn(resetStr, v -> {
-            zones = parseBoxes(defZones);
-            sel = 0;
-            addArmed = false;
-            commit();
+            new AlertDialog.Builder(a).setTitle("恢复默认区域模板？")
+                    .setMessage("将替换这块屏的手绘布局，保留已上传的图片和视频。")
+                    .setNegativeButton("取消", null).setPositiveButton("恢复", (d, w) -> {
+                        if (!editing) return;
+                        zones = parseBoxes(defZones);
+                        sel = 0;
+                        addArmed = false;
+                        editing = isCluster;
+                        commit();
+                    }).show();
         });
         TextView clearBtn = smallBtn("清空", v -> {
             zones = new ArrayList<Box>();
@@ -161,9 +185,9 @@ final class ZonesEditor {
     private List<Box> parseBoxes(String raw) {
         List<Box> out = new ArrayList<Box>();
         if (isCluster) {
-            for (ClusterZones.Zone z : ClusterZones.parse(raw)) out.add(new Box(z.what, z.x, z.y, z.w, z.h));
+            for (ClusterZones.Zone z : ClusterZones.parse(raw)) out.add(new Box(z.what, z.x, z.y, z.w, z.h, z.opacity, z.feather));
         } else {
-            for (HudZones.Zone z : HudZones.parse(raw)) out.add(new Box(z.what, z.x, z.y, z.w, z.h));
+            for (HudZones.Zone z : HudZones.parse(raw)) out.add(new Box(z.what, z.x, z.y, z.w, z.h, z.opacity, z.feather));
         }
         return out;
     }
@@ -176,6 +200,7 @@ final class ZonesEditor {
             Box z = list.get(i);
             if (i > 0) b.append(';');
             b.append(z.what).append(':').append(z.x).append(',').append(z.y).append(',').append(z.w).append(',').append(z.h);
+            if (z.opacity != 100 || z.feather != 0) b.append(',').append(z.opacity).append(',').append(z.feather);
         }
         return b.toString();
     }
@@ -204,6 +229,7 @@ final class ZonesEditor {
             if (matchC && matchZ) { wishCustom = null; wishZones = null; holdUntil = 0; }
             else return;
         }
+        if (!remoteCustom) editing = isCluster;
         custom = remoteCustom;
         zoneFrame = Json.bool(web, "zoneFrame", false);
         zones = parseBoxes(cleanRemote);
@@ -230,18 +256,23 @@ final class ZonesEditor {
 
     private void refreshUi(boolean force) {
         String raw = formatBoxes(zones);
-        String key = custom + "|" + zoneFrame + "|" + addArmed + "|" + sel + "|" + raw;
+        String key = editing + "|" + custom + "|" + zoneFrame + "|" + addArmed + "|" + sel + "|" + raw;
         if (!force && key.equals(drawnKey)) return;
         drawnKey = key;
 
         Kit.set(toggleBtn, custom ? "已启用手绘区域" : "开启手绘区域");
         Kit.chip(toggleBtn, custom);
         Kit.set(tipText, !custom ? "透明叠加、默认无边框、不遮挡原厂元素；开启后可在 " + canvasW + "×" + canvasH + " 画布自由画框并配图片/视频轮播。"
+                : !editing ? "当前只读，滑动画布不会改变布局。点编辑区域后可调整或恢复模板。"
                 : addArmed ? "请在下方画布按住拖动，画出一个新区域…"
                 : "红虚线为原厂元素位；媒体区在最底层，数据组件可叠放其上（与车机实时同步）。");
         Kit.show(body, custom);
         if (!custom) return;
 
+        Kit.show(editBtn, !isCluster);
+        Kit.set(editBtn, editing ? "完成编辑，返回只读" : "只读 · 编辑区域");
+        Kit.show(tools, editing);
+        Kit.show((View) zoneChips.getParent(), editing);
         Kit.chip(addBtn, addArmed);
         addBtn.setEnabled(zones.size() < maxZones);
         Kit.set(frameBtn, zoneFrame ? "边框：开" : "边框：无");
@@ -263,11 +294,13 @@ final class ZonesEditor {
             zoneChips.addView(c, Kit.at(Kit.WRAP, Kit.WRAP, 0, i == 0 ? 0 : 6, 0, 0, 0));
         }
 
-        Kit.show(whatTitle, cur != null);
-        Kit.show(itemGrid, cur != null);
+        Kit.show(whatTitle, editing && cur != null);
+        Kit.show(itemGrid, editing && cur != null);
         if (cur != null) {
             Kit.set(whatTitle, "区域 " + (sel + 1) + " 显示什么（" + cur.x + "," + cur.y + "  " + cur.w + "×" + cur.h + "）");
             itemGrid.removeAllViews();
+            addSlider("不透明度", cur.opacity, 100, false);
+            addSlider("边缘羽化", cur.feather, 50, true);
             LinearLayout row = null;
             for (int i = 0; i < items.length; i += 2) {
                 if ((i / 2) % 3 == 0) {
@@ -287,6 +320,38 @@ final class ZonesEditor {
             }
         }
         pad.invalidate();
+    }
+
+    void lockHud() {
+        if (isCluster || !editing) return;
+        editing = dragging = addArmed = false;
+        refreshUi(true);
+    }
+
+    private void addSlider(String title, int value, int max, boolean fade) {
+        LinearLayout row = Kit.row(a);
+        TextView caption = Kit.text(a, title + " " + value + "%", 14, Kit.INK, false);
+        row.addView(caption, Kit.at(Kit.dp(120), Kit.WRAP, 0, 0, 0, 0, 0));
+        SeekBar slider = new SeekBar(a);
+        slider.setMax(max);
+        slider.setProgress(value);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
+            @Override public void onProgressChanged(SeekBar bar, int v, boolean user) {
+                if (!user || !editing || sel < 0 || sel >= zones.size()) return;
+                Box cur = zones.get(sel);
+                if (fade) cur.feather = v; else cur.opacity = v;
+                Kit.set(caption, title + " " + v + "%");
+                pad.invalidate();
+                if (!dragging) push(true, formatBoxes(zones), true);
+            }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                dragging = false;
+                if (editing) commit();
+            }
+        });
+        row.addView(slider, Kit.share(0));
+        itemGrid.addView(row, Kit.wide(6));
     }
 
     private TextView chip(String text, boolean on) {
@@ -439,6 +504,7 @@ final class ZonesEditor {
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
+            if (!editing) return false;
             float k = scale();
             float lx = Math.max(0f, Math.min(canvasW, e.getX() / k));
             float ly = Math.max(0f, Math.min(canvasH, e.getY() / k));

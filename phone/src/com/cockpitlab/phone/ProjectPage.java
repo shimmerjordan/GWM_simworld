@@ -339,6 +339,7 @@ final class ProjectPage extends Page {
         p.addView(looks, Kit.wide(0));
         rows.clear();
         new Row("theme", "仪表主题", false);
+        new Row("meter", "动力表", true);
         new Row("photoSrc", "背景用什么", true);
         new Row("photoSkin", "表的样式", true);
         clusterEditor = ZonesEditor.forCluster(a, link);
@@ -349,6 +350,7 @@ final class ProjectPage extends Page {
         mediaPanel = new MediaPanel(a, link);
         looks.addView(mediaPanel.root, Kit.wide(0));
         new Row("paint", "车身颜色", false);
+        new Row("wrapSkin", "内置车衣", true);
         wrapPanel = new WrapPanel(a, link);
         looks.addView(wrapPanel.root, Kit.wide(28));
         new Row("wrapHow", "贴法", true);
@@ -386,7 +388,7 @@ final class ProjectPage extends Page {
         Map<String, Object> l = Json.obj(st.get("looks")), web = Json.obj(st.get("web"));
         Kit.show(looks, !l.isEmpty());
         Kit.show(old, l.isEmpty());
-        boolean own = Json.str(web, "theme", "").equals("photo"), worn = !Json.str(web, "wrap", "").isEmpty();
+        boolean own = Json.str(web, "theme", "").equals("photo"), worn = !Json.str(web, "wrap", "").isEmpty() || !Json.str(web, "wrapSkin", "").isEmpty();
         for (Row r : rows) {
             List<Object> items = Json.arr(l.get(r.key));
             r.update(Json.str(web, r.key, ""), items);
@@ -399,7 +401,9 @@ final class ProjectPage extends Page {
         wrapPanel.update(worn);
         boolean clusterMap = Json.bool(web, "clusterCustom", false) ? ClusterZones.has(Json.str(web, "clusterZones", ""), "map") : Json.str(web, "clusterNav", "").equals("map");
         boolean hudMap = Json.bool(web, "hudCustom", false) ? HudZones.has(Json.str(web, "hudZones", ""), "map") : Json.str(web, "hudNav", "").equals("map");
-        Kit.show(mapNote, !Json.bool(web, "mapOk", false) && (clusterMap || hudMap));
+        String detail = Json.str(web, "mapMessage", "");
+        Kit.set(mapNote, detail.isEmpty() ? "请在车机「导航 → 允许地图画面」点系统弹窗的「立即开始」，会共享中控内容。" : detail);
+        Kit.show(mapNote, (!Json.bool(web, "mapOk", false) || !detail.isEmpty()) && (clusterMap || hudMap));
         String now = Json.str(st, "theme", "");
         StringBuilder k = new StringBuilder(now);
         for (Object o : link.list("themes")) k.append('|').append(Json.str(Json.obj(o), "id", "")).append(Json.str(Json.obj(o), "name", ""));
@@ -458,7 +462,7 @@ final class ProjectPage extends Page {
         t.start();
     }
 
-    @Override void hide() { shots = null; }
+    @Override void hide() { shots = null; if (hudEditor != null) hudEditor.lockHud(); }
 
     private void pull() {
         Thread me = Thread.currentThread();

@@ -664,6 +664,10 @@ final class NetTests {
             });
             g.test("方向盘加热远程控制：权限拦截、行驶保护、幂等、闭环确认、超时与标定", () -> {
                 Rig r = new Rig().pair();
+                // 不确认 P 挡和静止状态时不能打开面板
+                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "steerHeat", "on", true))));
+                r.c.feed(Sig.SPEED, 0, "QNX", 12);
+                r.c.feedText(Sig.GEAR, "P", "QNX", 12);
                 // 1. 未开启无障碍：409 a11y
                 CarClient.ApiError e1 = fails(CarClient.ApiError.class, () -> r.cli.post("/api/do", Json.map("act", "steerHeat", "on", true)));
                 eq(409, e1.code);
