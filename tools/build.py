@@ -198,15 +198,11 @@ def apk(name, module, api, min_api, title, debug=False, code=0, ver='', site=SIT
         z.writestr('assets/shell', frame or shell(module))
         for f in sorted((ROOT / 'assets/fonts').iterdir()):
             z.write(f, f'assets/fonts/{f.name}')
-        for f in sorted((ROOT / 'web/art/thumb').iterdir()) if module == 'phone' else []:
-            z.write(f, f'assets/thumb/{f.name}', zipfile.ZIP_STORED)
-        for f in sorted((ROOT / 'web/about').iterdir()) if module == 'phone' else []:
-            z.write(f, f'assets/about/{f.name}', zipfile.ZIP_STORED if f.suffix == '.webp' else None)
         if box:
             z.writestr('assets/tell', tell.seal(tell.cert(java('keytool'), *keystore()), box.encode()))
         elif name == module and (KEYS / 'tell.bin').is_file():
             z.write(KEYS / 'tell.bin', 'assets/tell')
-        for f in pages() if module == 'car' else []:
+        for f in pages():
             # 已经压过的不再压，读起来快
             z.write(swap.get(str(f), f), f'assets/{f.relative_to(ROOT).as_posix()}', zipfile.ZIP_STORED if f.suffix in ('.webp', '.woff2') else None)
     run([BT / f'zipalign{EXE}', '-f', '-p', '4', w / 'base.apk', w / 'aligned.apk'])

@@ -18,6 +18,7 @@ public final class App extends Application {
     Link link;
     Transfers transfers;
     Updates updates;
+    Home home;
 
     static App of(Context c) { return (App) c.getApplicationContext(); }
 
@@ -41,5 +42,6 @@ public final class App extends Application {
         link = new Link(this);
         transfers = new Transfers(this, link);
         updates = new Updates(this, link, transfers);
+        home = new Home(this, link);
     }
 }

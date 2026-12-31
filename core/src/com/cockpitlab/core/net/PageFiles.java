@@ -19,7 +19,10 @@ public final class PageFiles {
 
     /** 自选背景、封面、车衣存的时候不带后缀 */
     public static String type(String path) {
-        return path.equals("/photo") || path.equals("/cover") ? "image/jpeg" : path.equals("/wrap") ? "image/webp" : path.endsWith(".json") ? "application/json" : MediaBox.mimeOf(path);
+        if (path.equals("/photo") || path.equals("/cover")) return "image/jpeg";
+        if (path.equals("/wrap")) return "image/webp";
+        String e = path.substring(path.lastIndexOf('.') + 1);
+        return e.equals("html") ? "text/html" : e.equals("js") ? "text/javascript" : e.equals("css") ? "text/css" : e.equals("json") ? "application/json" : e.equals("woff2") ? "font/woff2" : MediaBox.mimeOf(path);
     }
 
     private PageFiles() { }

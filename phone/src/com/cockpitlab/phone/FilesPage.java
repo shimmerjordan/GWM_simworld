@@ -204,6 +204,8 @@ final class FilesPage extends Page {
     // ------------------------------------------------------------ 在哪个文件夹
 
     /** 传文件传到哪。还没问到车机有哪些文件夹时，放进“收到的文件” */
+    @Override String title() { return "车机里的文件"; }
+
     String root() { return root.isEmpty() ? "inbox" : root; }
     String path() { return path; }
     private String in(String n) { return path.isEmpty() ? n : path + "/" + n; }

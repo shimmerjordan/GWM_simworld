@@ -29,6 +29,8 @@ final class CamPage extends Page {
 
     CamPage(MainActivity a) { super(a); }
 
+    @Override String title() { return "摄像头"; }
+
     /** 车机报来的几路，前后左右排在前面 */
     static List<Map<String, Object>> cams(Link link) {
         List<Map<String, Object>> out = new ArrayList<>(), rest = new ArrayList<>();

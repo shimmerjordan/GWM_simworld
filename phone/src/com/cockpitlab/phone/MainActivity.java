@@ -2,73 +2,76 @@ package com.cockpitlab.phone;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
-import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
-import android.view.Gravity;
 import android.view.View;
-import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.ValueCallback;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-
-import com.cockpitlab.core.json.Json;
-import com.cockpitlab.droid.Self;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
-/** 主界面：没连上时是“连接”，连上后是投屏、摄像头、文件、数据、更多五页。采集、使用说明这些从“更多”里打开。 */
+/** 主界面是一张网页（Studio），没连车机也能用。连接、文件、摄像头、采集这几页盖在它上面，返回就收起。 */
 public final class MainActivity extends Activity implements Link.Watcher {
-    private static final int PICK = 1, PHOTOS = 4, MEDIA = 5, WRAP = 6, FILES = 2, MORE = 4;
-    private static final String[] NAMES = {"投屏", "摄像头", "文件", "数据", "更多"};
+    private static final int PICK = 1, PHOTOS = 4, CHOOSE = 5;
 
     private Link link;
+    private Home home;
+    private Studio studio;
     private ConnectPage connect;
-    private ProjectPage project;
     private FilesPage files;
-    CapturePage capture;
-    LogPage log;
-    private Page[] pages;
-    /** 从“更多”里一层层打开的，最上面的在最前 */
+    private CamPage cams;
+    private DataPage data;
+    private CapturePage capture;
+    private LogPage log;
+    /** 盖在主界面上的，最上面的在最前 */
     private final Deque<Page> stack = new ArrayDeque<>();
     private Page now;
-    private int tab;
-    private TextView back, title, status, off, lost;
-    private LinearLayout tabs;
+    private TextView title, status, lost;
+    private LinearLayout over;
     private FrameLayout body;
+    private int mode = -1;
     /** 从别的应用分享进来、还没连上车机时先放着 */
     private List<Uri> waiting = new ArrayList<>();
-    private Dialog notice;
+    /** 页面在等用户选图 */
+    private ValueCallback<Uri[]> chosen;
     Dialog pin;
-    Updates.Board board;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Kit.init(this);
+        turn(getResources().getConfiguration());
         link = App.of(this).link;
-        board = App.of(this).updates.new Board(this);
+        home = App.of(this).home;
         connect = new ConnectPage(this);
+        files = new FilesPage(this);
+        cams = new CamPage(this);
+        data = new DataPage(this);
         capture = new CapturePage(this);
         log = new LogPage(this);
-        pages = new Page[]{project = new ProjectPage(this), new CamPage(this), files = new FilesPage(this), new DataPage(this), new MorePage(this)};
-        if (b != null) tab = b.getInt("tab", 0);
 
-        LinearLayout root = Kit.col(this), head = Kit.row(this), names = Kit.col(this);
-        head.setPadding(Kit.dp(18), Kit.dp(10), Kit.dp(8), Kit.dp(8));
-        back = Kit.flat(this, "‹", v -> onBackPressed());
+        FrameLayout root = new FrameLayout(this);
+        root.addView(studio = new Studio(this), new FrameLayout.LayoutParams(Kit.FULL, Kit.FULL));
+        over = Kit.col(this);
+        over.setBackgroundColor(Kit.BG);
+        over.setClickable(true);
+        LinearLayout head = Kit.row(this), names = Kit.col(this);
+        head.setPadding(Kit.dp(18), Kit.dp(10), Kit.dp(18), Kit.dp(8));
+        TextView back = Kit.flat(this, "‹", v -> onBackPressed());
         back.setTextSize(30);
         back.setPadding(0, 0, 0, Kit.dp(6));
         back.setTextColor(Kit.INK);
@@ -79,139 +82,129 @@ public final class MainActivity extends Activity implements Link.Watcher {
         names.addView(title);
         names.addView(status);
         head.addView(names, Kit.share(0));
-        off = Kit.flat(this, "断开", v -> { if (on()) link.leave(); else push(pages[MORE]); });
-        head.addView(off);
-        root.addView(head);
+        over.addView(head);
         lost = Kit.text(this, "", 14, Kit.DARK, true);
         lost.setBackgroundColor(Kit.RED);
         lost.setPadding(Kit.dp(18), Kit.dp(8), Kit.dp(18), Kit.dp(8));
-        root.addView(lost, Kit.wide(0));
-        root.addView(board.bar, Kit.wide(0));
+        over.addView(lost, Kit.wide(0));
         body = new FrameLayout(this);
-        root.addView(body, Kit.at(Kit.FULL, 0, 1, 0, 0, 0, 0));
-
-        tabs = Kit.row(this);
-        tabs.setBackgroundColor(Kit.BAR);
-        for (int i = 0; i < NAMES.length; i++) {
-            final int n = i;
-            LinearLayout t = Kit.col(this);
-            View mark = new View(this);
-            TextView x = Kit.text(this, NAMES[i], 16, Kit.SUB, true);
-            x.setGravity(Gravity.CENTER);
-            t.addView(mark, Kit.at(Kit.FULL, 3, 0, 14, 0, 14, 0));
-            t.addView(x, Kit.at(Kit.FULL, 54, 0, 0, 0, 0, 0));
-            t.setOnClickListener(v -> { tab = n; stack.clear(); changed(); });
-            tabs.addView(t, Kit.share(0));
-        }
-        root.addView(tabs, Kit.wide(0));
+        over.addView(body, Kit.at(Kit.FULL, 0, 1, 0, 0, 0, 0));
+        Kit.show(over, false);
+        root.addView(over, new FrameLayout.LayoutParams(Kit.FULL, Kit.FULL));
         setContentView(root);
-        root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
-            @Override public boolean onPreDraw() {
-                root.getViewTreeObserver().removeOnPreDrawListener(this);
-                Self.shown(MainActivity.this);
-                return true;
-            }
-        });
         take(getIntent());
         if (b == null && link.mode == Link.NONE && !link.cars.isEmpty()) link.connect(link.cars.get(0));
-        welcome();
     }
 
-    /** 免费说明，每个版本第一次打开时说一次 */
-    private void welcome() {
-        final SharedPreferences p = getSharedPreferences("app", Context.MODE_PRIVATE);
-        if (p.getString("noticed", "").equals(Self.name())) return;
-        notice = new AlertDialog.Builder(this).setTitle("使用声明").setMessage(InfoPage.word(this, "notice") + "\n\n" + InfoPage.word(this, "disclaim"))
-                .setPositiveButton("知道了", (d, w) -> p.edit().putString("noticed", Self.name()).apply()).setCancelable(false).show();
+    /** 手机上只竖着用；平板、展开的折叠屏随便转 */
+    private void turn(Configuration c) {
+        setRequestedOrientation(c.smallestScreenWidthDp < 600 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
     }
 
-    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putInt("tab", tab); }
+    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); turn(c); }
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); take(i); changed(); }
 
     @Override protected void onStart() {
         super.onStart();
+        home.front = this;
         link.visible(true);
+        App.of(this).updates.visible(true);
         link.watch(this);
-        board.start();
         if (now != null && !now.shown) { now.shown = true; now.show(); }
     }
 
     @Override protected void onStop() {
         super.onStop();
         link.unwatch(this);
-        board.stop();
+        App.of(this).updates.visible(false);
         link.visible(false);
+        studio.show(false);
+        if (home.front == this) home.front = null;
         if (now != null) { now.shown = false; now.hide(); }
     }
 
     @Override protected void onDestroy() {
         if (pin != null) pin.dismiss();
-        if (notice != null) notice.dismiss();
-        board.end();
+        studio.end();
         super.onDestroy();
     }
 
     @Override public void onBackPressed() {
-        if (now != null && now.back()) return;
-        if (stack.isEmpty()) { super.onBackPressed(); return; }
-        stack.pop();
-        changed();
+        if (now != null) {
+            if (now.back()) return;
+            stack.poll();
+            changed();
+        } else studio.back(super::onBackPressed);
     }
 
-    /** 在现在这页上面再打开一页 */
-    void push(Page p) {
-        if (stack.contains(p)) return;
-        stack.push(p);
+    // ------------------------------------------------------------ 盖在主界面上的几页
+
+    /** 主界面点了哪一样 */
+    void go(String page) {
+        switch (page) {
+            case "link": push(connect); break;
+            case "files": push(files); break;
+            case "cams": push(cams); break;
+            case "capture": push(capture); break;
+            case "log": push(log); break;
+            case "data": push(data); break;
+            case "remote":
+                if (on()) startActivity(new Intent(this, RemoteActivity.class)); else push(connect);
+                break;
+            default: break;
+        }
+    }
+
+    private void push(Page p) {
+        // 除了连接，别的都要先连上
+        Page q = p.needsCar() && !on() ? connect : p;
+        stack.remove(q);
+        stack.push(q);
         changed();
     }
 
     private boolean on() { return link.mode == Link.ON || link.mode == Link.LOST; }
 
-    // ------------------------------------------------------------ 刷新
-
     @Override public void changed() {
-        boolean on = on();
+        boolean on = on(), moved = mode != link.mode;
+        // 是来连接的，连上了就回到刚才的地方
+        if (moved && link.mode == Link.ON && mode != Link.LOST) stack.remove(connect);
+        mode = link.mode;
         if (on && !waiting.isEmpty()) {
-            tab = FILES;
             stack.clear();
+            stack.push(files);
             // 先清空再传：开始传会马上再刷新一次界面，又走到这里
             List<Uri> l = waiting;
             waiting = new ArrayList<>();
             App.of(this).transfers.upload(l, "inbox", "");
         }
         if (!on) stack.removeIf(Page::needsCar);
+        if (on && pin != null) { pin.dismiss(); pin = null; }
         Page top = stack.peek();
-        Kit.show(back, top != null);
-        Kit.set(title, top != null ? top.title() : on ? Json.str(link.state, "name", link.car.name) : "座舱助手");
-        Kit.set(status, on ? link.car.host + (Json.str(link.state, "version", "").isEmpty() ? "" : "　车机版本 " + Json.str(link.state, "version", ""))
-                : link.mode == Link.BUSY ? "正在连 " + link.car.name + "…" : waiting.isEmpty() ? "还没有连车机" : "连上后就传 " + waiting.size() + " 个文件");
-        Kit.show(off, top == null);
-        Kit.set(off, on ? "断开" : "更多");
-        Kit.show(tabs, on);
+        show(top);
+        studio.show(top == null && home.front == this);
+        if (moved) studio.nudge();
+        if (top == null) return;
+        Kit.set(title, top.title());
+        String s = on ? link.car.name : link.mode == Link.BUSY ? "正在连" + link.car.name : waiting.isEmpty() ? "没有连车机" : "连上后就传 " + waiting.size() + " 个文件";
+        Kit.set(status, s);
         Kit.show(lost, link.mode == Link.LOST);
         Kit.set(lost, link.mode == Link.LOST ? "和车机断开了，正在重连。" + link.error : "");
-        // 断线后画面是旧的，压暗一点，别把旧车速当成现在的
+        // 断线后画面是旧的，压暗一点，别把旧数据当成现在的
         body.setAlpha(link.mode == Link.LOST ? 0.4f : 1);
-        if (on && pin != null) { pin.dismiss(); pin = null; }
-        open(top != null ? top : on ? pages[tab] : connect);
-        for (int i = 0; i < tabs.getChildCount(); i++) {
-            LinearLayout t = (LinearLayout) tabs.getChildAt(i);
-            t.getChildAt(0).setBackgroundColor(i == tab ? Kit.INK : 0);
-            ((TextView) t.getChildAt(1)).setTextColor(i == tab ? Kit.INK : Kit.SUB);
-            if (i == MORE) Kit.set((TextView) t.getChildAt(1), Json.str(link.state, "capture", "idle").equals("idle") ? NAMES[i] : "采集中");
-            t.setSelected(i == tab);
-        }
-        now.update();
+        top.update();
     }
 
-    private void open(Page p) {
+    private void show(Page p) {
         if (p == now) return;
         if (now != null && now.shown) { now.shown = false; now.hide(); }
         View had = getCurrentFocus();
         if (had != null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(had.getWindowToken(), 0);
         now = p;
         body.removeAllViews();
+        Kit.show(over, p != null);
+        if (p == null) return;
         body.addView(p.view());
         p.update();
         p.shown = true;
@@ -222,43 +215,56 @@ public final class MainActivity extends Activity implements Link.Watcher {
 
     void pick() {
         askNotify();
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        try { startActivityForResult(i, PICK); }
-        catch (ActivityNotFoundException e) { link.toast("手机上没有文件选择器"); }
+        open(files("*/*", true), PICK, "手机上没有文件选择器");
+    }
+
+    void pickPhotos() { photos(PHOTOS, true); }
+
+    /** 页面要选图片或视频。只要图片就开相册，视频常放在别处，开文件选择器 */
+    void choose(String[] types, boolean many, ValueCallback<Uri[]> back) {
+        chosen(null);
+        chosen = back;
+        boolean pics = types != null && types.length > 0;
+        if (pics) for (String t : types) if (!t.startsWith("image/")) pics = false;
+        if (pics) photos(CHOOSE, many);
+        else open(files("*/*", many).putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"}), CHOOSE, "手机上没有文件选择器");
+    }
+
+    /** 选好了，或者没选。页面在等，一定要答一次 */
+    private void chosen(Uri[] l) {
+        ValueCallback<Uri[]> c = chosen;
+        chosen = null;
+        if (c != null) c.onReceiveValue(l);
+    }
+
+    private static Intent files(String type, boolean many) { return new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many); }
+
+    private void photos(int code, boolean many) {
+        Intent old = files("image/*", many);
+        if (Build.VERSION.SDK_INT >= 33) {
+            Intent i = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+            if (many) i.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, Math.min(60, MediaStore.getPickImagesMaxLimit()));
+            try { startActivityForResult(i, code); return; } catch (ActivityNotFoundException e) { /* 用旧的那种 */ }
+        }
+        open(old, code, "手机上没有相册选择器");
+    }
+
+    private void open(Intent i, int code, String none) {
+        try { startActivityForResult(i, code); }
+        catch (ActivityNotFoundException e) { link.toast(none); if (code == CHOOSE) chosen(null); }
     }
 
     @Override protected void onActivityResult(int code, int result, Intent i) {
         super.onActivityResult(code, result, i);
-        if (code != PICK && code != PHOTOS && code != MEDIA && code != WRAP || result != RESULT_OK || i == null) return;
         List<Uri> l = new ArrayList<>();
-        if (i.getClipData() != null) for (int k = 0; k < i.getClipData().getItemCount(); k++) l.add(i.getClipData().getItemAt(k).getUri());
-        else if (i.getData() != null) l.add(i.getData());
-        if (code == WRAP) { if (!l.isEmpty()) project.uploadWrap(l.get(0)); }
+        if (result == RESULT_OK && i != null) {
+            if (i.getClipData() != null) for (int k = 0; k < i.getClipData().getItemCount(); k++) l.add(i.getClipData().getItemAt(k).getUri());
+            else if (i.getData() != null) l.add(i.getData());
+        }
+        if (code == CHOOSE) chosen(l.isEmpty() ? null : l.toArray(new Uri[0]));
+        else if (l.isEmpty()) return;
         else if (code == PHOTOS) capture.photos(l);
-        else if (code == MEDIA) project.uploadMedia(l);
-        else App.of(this).transfers.upload(l, files.root(), files.path());
-    }
-
-    void pickMedia() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*")
-                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/mp4", "video/webm"})
-                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        try { startActivityForResult(i, MEDIA); }
-        catch (ActivityNotFoundException e) { link.toast("手机上没有文件选择器"); }
-    }
-
-    void pickPhotos() { pickPhotos(PHOTOS, true); }
-
-    void pickWrap() { pickPhotos(WRAP, false); }
-
-    private void pickPhotos(int code, boolean many) {
-        Intent old = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
-        Intent i = Build.VERSION.SDK_INT < 33 ? old : new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
-        if (i != old && many) i.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, Math.min(60, MediaStore.getPickImagesMaxLimit()));
-        try {
-            try { startActivityForResult(i, code); } catch (ActivityNotFoundException e) { startActivityForResult(old, code); }
-        } catch (ActivityNotFoundException e) { link.toast("手机上没有相册选择器"); }
+        else if (code == PICK) App.of(this).transfers.upload(l, files.root(), files.path());
     }
 
     private void take(Intent i) {
@@ -275,8 +281,9 @@ public final class MainActivity extends Activity implements Link.Watcher {
         }
         // 处理过就清掉，转屏重建时不会再传一遍
         setIntent(new Intent(this, MainActivity.class));
-        if (l.isEmpty()) link.toast("分享过来的不是文件");
+        if (l.isEmpty()) { link.toast("分享过来的不是文件"); return; }
         waiting.addAll(l);
+        if (!on() && !stack.contains(connect)) stack.push(connect);
     }
 
     private void askNotify() {

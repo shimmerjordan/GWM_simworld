@@ -4,10 +4,11 @@
 const Soft = {two: false, three: false};
 /* 换替身。不用换就返回画布自己；换了就返回一个 div，画完要调 push() 把内容搬过去。solid：内容不透明，相邻两块可以叠一点，不留缝 */
 Soft.view = function (c, three, solid) {
-  if (!(three ? Soft.three : Soft.two)) return c; const N = 240, lap = solid ? 1 : 0, d = document.createElement('div'), mid = three ? document.createElement('canvas') : null; let t = [], w = 0, h = 0;
+  if (!(three ? Soft.three : Soft.two)) return c; const N = 240, lap = solid ? 1 : 0, d = document.createElement('div'), mid = three ? document.createElement('canvas') : null; let t = [], w = 0, h = 0, own = false;
   d.className = c.className; d.style.cssText = c.style.cssText + ';overflow:hidden'; if (c.parentNode) c.parentNode.replaceChild(d, c);
+  /* 外面定过多大就照外面的：HUD 的预览按两倍画，摆出来还是原来大 */
   function grid() {
-    if (w !== c.width || h !== c.height) { w = c.width; h = c.height; d.innerHTML = ''; t = []; if (mid) { mid.width = w; mid.height = h; } else { d.style.width = w + 'px'; d.style.height = h + 'px'; }
+    if (w !== c.width || h !== c.height) { w = c.width; h = c.height; d.innerHTML = ''; t = []; if (mid) { mid.width = w; mid.height = h; } else if (own || !d.style.width) { own = true; d.style.width = w + 'px'; d.style.height = h + 'px'; }
       for (let y = 0; y < h; y += N) for (let x = 0; x < w; x += N) { const q = document.createElement('canvas'), a = Math.min(N + lap, w - x), b = Math.min(N + lap, h - y); q.width = a; q.height = b; q.style.cssText = 'position:absolute;left:' + x / w * 100 + '%;top:' + y / h * 100 + '%;width:' + a / w * 100 + '%;height:' + b / h * 100 + '%'; d.appendChild(q); t.push([q.getContext('2d'), x, y, a, b]); } }
   }
   /* 每一帧都要重画的：格子少时（HUD 只有两格）直接在每一格上各画一遍，比整张取像素快一倍；格子多了反而慢 */

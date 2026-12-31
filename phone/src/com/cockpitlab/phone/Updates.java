@@ -1,6 +1,5 @@
 package com.cockpitlab.phone;
 
-import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -8,12 +7,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.provider.Settings;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.LinearLayout;
-import android.widget.ProgressBar;
-import android.widget.ScrollView;
-import android.widget.TextView;
 
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
@@ -26,12 +19,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 /** 更新：手机应用自己的，和车机应用的。车机没有外网，或者还是不会自己更新的旧版，就由手机下载好传过去。 */
-final class Updates {
+final class Updates implements Runnable {
     private static final String CAR = "com.cockpitlab.car";
 
     private final App app;
@@ -122,182 +113,48 @@ final class Updates {
         catch (ActivityNotFoundException | SecurityException e) { return false; }
     }
 
-    // ------------------------------------------------------------ 界面
+    // ------------------------------------------------------------ 状况。弹窗在网页里
 
     private static String s(Map<String, Object> m, String k) { return Json.str(m, k, ""); }
-    private static String mb(double n) { return String.format(java.util.Locale.CHINA, "%.1f", n / 1048576); }
 
-    /** 主界面上的提示条、对话框，和写着版本的那几行 */
-    final class Board implements Runnable {
-        private final MainActivity a;
-        final TextView bar;
-        private final List<Line> lines = new ArrayList<>();
-        private Dialog box;
-        private TextView title, text;
-        private ProgressBar run;
-        private LinearLayout keys;
-        /** 对话框里说的是哪一个；用户点了检查、正在等结果的是哪一个 */
-        private Updater on, asked;
-        private String shown = "";
+    /** 应用在前面时才查新版、看车机的状况 */
+    void visible(boolean on) {
+        front = on;
+        link.ui.removeCallbacks(this);
+        if (!on) return;
+        me.look(false);
+        car.look(false);
+        run();
+    }
 
-        Board(MainActivity a) {
-            this.a = a;
-            bar = Kit.text(a, "", 15, Kit.DARK, true);
-            bar.setBackgroundColor(Kit.LIVE);
-            bar.setPadding(Kit.dp(18), Kit.dp(11), Kit.dp(18), Kit.dp(11));
-            bar.setOnClickListener(v -> { on = car; tick(); });
-            Kit.show(bar, false);
-        }
+    @Override public void run() {
+        tick();
+        link.ui.postDelayed(this, 400);
+    }
 
-        /** “座舱助手 0.4.0　检查更新”这样的一行 */
-        View line(Updater u, String name) {
-            Line l = new Line(u, name);
-            lines.add(l);
-            l.update();
-            return l.row;
-        }
+    private void tick() {
+        boolean live = link.mode == Link.ON;
+        theirs = live ? s(link.state, "version") : "";
+        wait = !live ? null : Boolean.FALSE.equals(link.state.get("parked")) ? "行驶" : !Json.str(link.state, "capture", "idle").equals("idle") ? "采集" : null;
+        final String did = s(car.state(), "did");
+        if (did.isEmpty()) return;
+        car.act("ok");
+        link.toast("车机应用已更新到 " + did);
+        // 传过去的包用完了，别留在车机的收件夹里
+        link.ask(c -> c.delete("/api/file?root=inbox&path=" + CarClient.enc(Release.file("car", did))), null, e -> { });
+    }
 
-        private final class Line {
-            final Updater u;
-            final String name;
-            final LinearLayout row = Kit.row(a), col = Kit.col(a);
-            final TextView top = Kit.text(a, "", 16, Kit.INK, false), sub = Kit.text(a, "", 14, Kit.SUB, false), key;
+    /** up 是手机应用的，carUp 是车机应用的。没连着、也没有做到一半的，就没有后一样 */
+    Map<String, Object> facts() {
+        Map<String, Object> m = Json.map("up", me.state()), c = car.state();
+        if (!theirs.isEmpty() || !s(c, "step").isEmpty() && !s(c, "step").equals("find")) m.put("carUp", c);
+        return m;
+    }
 
-            Line(Updater u, String name) {
-                this.u = u;
-                this.name = name;
-                col.addView(top);
-                col.addView(sub);
-                row.addView(col, Kit.share(0));
-                key = Kit.button(a, "检查更新", Kit.PLAIN, v -> { asked = u; u.act("look"); tick(); });
-                row.addView(key);
-            }
-
-            void update() {
-                Map<String, Object> m = u.state();
-                Kit.set(top, name + " " + s(m, "now"));
-                String t = s(m, "step").equals("find") ? "正在查…" : !s(m, "step").isEmpty() ? "" : !s(m, "why").isEmpty() ? s(m, "why") : Json.bool(m, "can", false) ? "有新版 " + s(m, "ver") : "";
-                Kit.set(sub, t);
-                Kit.show(sub, !t.isEmpty());
-            }
-        }
-
-        void start() {
-            front = true;
-            me.look(false);
-            car.look(false);
-            link.ui.removeCallbacks(this);
-            run();
-        }
-
-        void stop() {
-            front = false;
-            link.ui.removeCallbacks(this);
-        }
-
-        void end() { if (box != null) box.dismiss(); box = null; }
-
-        @Override public void run() {
-            tick();
-            link.ui.postDelayed(this, 400);
-        }
-
-        private void tick() {
-            boolean live = link.mode == Link.ON;
-            theirs = live ? Json.str(link.state, "version", "") : "";
-            wait = !live ? null : Boolean.FALSE.equals(link.state.get("parked")) ? "行驶" : !Json.str(link.state, "capture", "idle").equals("idle") ? "采集" : null;
-            for (Line l : lines) l.update();
-            Map<String, Object> m = me.state(), c = car.state();
-            if (did(me, m, "座舱助手")) return;
-            if (did(car, c, "车机上的座舱工坊")) {
-                // 传过去的包用完了，别留在车机的收件夹里
-                String f = Release.file("car", s(c, "did"));
-                link.ask(x -> x.delete("/api/file?root=inbox&path=" + CarClient.enc(f)), null, e -> { });
-                return;
-            }
-            if (asked != null && !s(asked.state(), "step").equals("find")) { if (talks(asked.state())) on = asked; asked = null; }
-            if (on == null && talks(m)) on = me;
-            // 车机的新版只在上面亮一条，点了才问；已经开始的要看着
-            if (on == null && !s(c, "step").isEmpty() && talks(c)) on = car;
-            if (on != null && !talks(on.state())) on = null;
-            Kit.show(bar, on == null && Json.bool(c, "ask", false));
-            Kit.set(bar, "车机应用有新版 " + s(c, "ver") + "，点这里更新");
-            if (on == null) end(); else show(on.state(), on == car);
-        }
-
-        private boolean did(Updater u, Map<String, Object> m, String name) {
-            if (s(m, "did").isEmpty()) return false;
-            link.toast(name + "已更新到 " + s(m, "did"));
-            u.act("ok");
-            return true;
-        }
-
-        /** 有话要在对话框里说 */
-        private boolean talks(Map<String, Object> m) {
-            String p = s(m, "step");
-            return !p.isEmpty() && !p.equals("find") || m.containsKey("back") || Json.bool(m, "ask", false);
-        }
-
-        private void show(Map<String, Object> m, boolean theirs) {
-            String step = s(m, "step"), ver = s(m, "ver"), who = theirs ? "车机应用" : "手机应用", h, t;
-            boolean can = Json.bool(m, "can", false);
-            double done = Json.num(m, "done", 0), all = Json.num(m, "total", 0);
-            String[] k;
-            if (m.containsKey("back")) { h = s(m, "back") + " 打不开，已退回 " + s(m, "now"); t = "原因：" + s(m, "fault"); k = new String[]{"知道了", "ok"}; }
-            else if (step.equals("get")) { h = "正在下载 " + ver; t = all > 0 ? mb(done) + " / " + mb(all) + " MB" : "正在连接…"; k = new String[]{"取消", "later"}; }
-            else if (step.equals("use")) {
-                h = theirs ? "正在传到车机" : "正在换上 " + ver;
-                t = theirs ? all > 0 ? mb(done) + " / " + mb(all) + " MB" : "" : "应用会自己重新打开，几秒就好。";
-                k = theirs ? new String[]{"取消", "later"} : new String[0];
-            }
-            else if (step.equals("hold")) { h = ver + " 下载好了"; t = s(m, "why") + "。"; k = new String[]{"以后再说", "later", theirs ? "传到车机" : "换上", "go"}; }
-            else if (step.equals("told")) { h = who + "更新到 " + ver; t = s(m, "why") + "。"; k = new String[]{"再试一次", "get", "知道了", "ok"}; }
-            else if (step.equals("bad")) { h = ver.isEmpty() ? "没有查到新版" : "没有更新成"; t = s(m, "why") + "。"; k = new String[]{"关闭", "ok", "再试一次", ver.isEmpty() || !can ? "look" : "get"}; }
-            else { h = who + "有新版 " + ver; t = "现在是 " + s(m, "now") + "。\n\n" + s(m, "notes"); k = new String[]{"忽略此版本", "skip", "以后再说", "later", "更新", "get"}; }
-
-            if (box == null) make();
-            Kit.set(title, h);
-            Kit.set(text, t);
-            Kit.show(run, all > 0);
-            run.setProgress(all > 0 ? (int) (done * 1000 / all) : 0);
-            String now = String.join(",", k);
-            if (now.equals(shown)) return;
-            shown = now;
-            keys.removeAllViews();
-            for (int i = 0; i < k.length; i += 2) {
-                final String act = k[i + 1];
-                boolean main = i == k.length - 2;
-                TextView b = Kit.button(a, k[i], main ? Kit.HOT : Kit.PLAIN, v -> { if (on != null) on.act(act); if (!act.equals("get") && !act.equals("go") && !act.equals("look")) on = null; tick(); });
-                b.setTextSize(15);
-                b.setPadding(Kit.dp(13), 0, Kit.dp(13), 0);
-                keys.addView(b, Kit.at(Kit.WRAP, Kit.WRAP, 0, i == 0 ? 0 : 8, 0, 0, 0));
-            }
-        }
-
-        private void make() {
-            shown = "";
-            LinearLayout l = Kit.col(a);
-            l.setPadding(Kit.dp(22), Kit.dp(20), Kit.dp(22), Kit.dp(18));
-            title = Kit.title(a, "");
-            l.addView(title);
-            text = Kit.text(a, "", 15, Kit.SUB, false);
-            ScrollView s = new ScrollView(a);
-            s.addView(text);
-            // 说明长的时候在里面滚，按钮一直看得见
-            l.addView(s, Kit.at(Kit.FULL, Kit.WRAP, 1, 0, 10, 0, 0));
-            run = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
-            run.setMax(1000);
-            l.addView(run, Kit.wide(12));
-            keys = Kit.row(a);
-            keys.setGravity(android.view.Gravity.END);
-            l.addView(keys, Kit.wide(18));
-            box = new Dialog(a);
-            box.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-            box.setContentView(l);
-            box.setCancelable(false);
-            box.getWindow().setBackgroundDrawable(Kit.box(Kit.PANEL, 10));
-            box.getWindow().setLayout(Math.min(a.getResources().getDisplayMetrics().widthPixels - Kit.dp(32), Kit.dp(460)), ViewGroup.LayoutParams.WRAP_CONTENT);
-            box.show();
-        }
+    /** 弹窗上的按钮 */
+    Object act(Map<String, Object> m) throws IOException {
+        boolean his = s(m, "who").equals("car");
+        if (!(his ? car : me).act(s(m, "do"))) throw new IOException("没有这个动作");
+        return Json.map("ok", true, his ? "carUp" : "up", (his ? car : me).state());
     }
 }

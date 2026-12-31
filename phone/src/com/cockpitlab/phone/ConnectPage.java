@@ -30,11 +30,14 @@ final class ConnectPage extends Page {
 
     ConnectPage(MainActivity a) { super(a); }
 
+    @Override String title() { return "连接车机"; }
+    @Override boolean needsCar() { return false; }
+
     @Override View build() {
         ScrollView s = new ScrollView(a);
         LinearLayout p = Kit.page(s);
-        p.addView(Kit.text(a, "在车机上打开座舱工坊，进“系统 → 采集和调试 → 调试”，打开手机调试。", 16, Kit.INK, false), Kit.wide(6));
-        p.addView(Kit.text(a, "手机和车机要在同一个网络里：连同一个 Wi-Fi，或者让车机连手机的热点。", 14, Kit.SUB, false), Kit.wide(6));
+        p.addView(Kit.text(a, "在车机上打开座舱工坊，点“设置 → 连接手机”。", 16, Kit.INK, false), Kit.wide(6));
+        p.addView(Kit.text(a, "手机和车机要在同一个网络里：连同一个 Wi-Fi，或者车机连手机的热点。", 14, Kit.SUB, false), Kit.wide(6));
         search = Kit.button(a, "搜索车机", Kit.MAIN, v -> search());
         p.addView(search, Kit.wide(18));
         note = Kit.text(a, "", 14, Kit.SUB, false);
@@ -63,8 +66,7 @@ final class ConnectPage extends Page {
         r.addView(host, Kit.at(0, 50, 1, 0, 0, 10, 0));
         r.addView(Kit.button(a, "连接", Kit.PLAIN, v -> typed()));
         p.addView(r, Kit.wide(10));
-        p.addView(Kit.text(a, "地址写在车机“调试”页上。", 13, Kit.SUB, false), Kit.wide(8));
-        p.addView(a.board.line(App.of(a).updates.me, "座舱助手"), Kit.wide(32));
+        p.addView(Kit.text(a, "地址写在车机的“连接手机”里。", 13, Kit.SUB, false), Kit.wide(8));
         return s;
     }
 
@@ -92,7 +94,8 @@ final class ConnectPage extends Page {
                     .setMessage("以后要重新输入配对码才能连。").setPositiveButton("忘记", (d, w) -> link.forget(c)).setNegativeButton("取消", null).show());
             f.setBackground(null);
             r.addView(f);
-            r.addView(Kit.button(a, link.mode == Link.BUSY && link.car == c ? "连接中…" : "连接", Kit.PLAIN, v -> link.connect(c)));
+            boolean mine = link.car == c, on = mine && (link.mode == Link.ON || link.mode == Link.LOST);
+            r.addView(Kit.button(a, on ? "断开" : mine && link.mode == Link.BUSY ? "正在连" : "连接", Kit.PLAIN, v -> { if (on) link.leave(); else link.connect(c); }));
             known.addView(r);
             known.addView(Kit.line(a));
         }
@@ -120,7 +123,7 @@ final class ConnectPage extends Page {
         Kit.paint(search, Kit.MAIN, true);
         search.setText("再搜一次");
         if (l.isEmpty()) {
-            say("没有搜到。看看手机调试开了没有、两台设备是不是在同一个网络。手机开着 VPN 的话先关掉。也可以在下面输入地址。", Kit.SUB);
+            say("没有搜到。先在车机上打开“连接手机”，再看两边是不是同一个网络。手机开着 VPN 就先关掉。也可以在下面输入地址。", Kit.SUB);
             return;
         }
         for (final Discovery.Found f : l) {
@@ -166,7 +169,7 @@ final class ConnectPage extends Page {
     private void pin(final String h, final int port, String name) {
         LinearLayout b = Kit.col(a);
         b.setPadding(Kit.dp(24), Kit.dp(8), Kit.dp(24), 0);
-        b.addView(Kit.text(a, "在车机“调试”页点“显示配对码”，把 6 位数字输到这里。", 15, Kit.SUB, false));
+        b.addView(Kit.text(a, "把车机“连接手机”里的 6 位配对码输到这里。", 15, Kit.SUB, false));
         final EditText e = new EditText(a);
         e.setTextSize(34);
         e.setTypeface(Kit.digits);
@@ -197,6 +200,7 @@ final class ConnectPage extends Page {
                 });
             }
         });
+        if (a.pin != null) a.pin.dismiss();
         a.pin = d;
         d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         d.show();

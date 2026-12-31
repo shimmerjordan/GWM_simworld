@@ -18,8 +18,8 @@ abstract class Page {
     abstract void update();
     void show() { }
     void hide() { }
-    /** 从“更多”里打开的页，名字写在最上面 */
-    String title() { return ""; }
+    /** 写在最上面 */
+    abstract String title();
     /** 和车机断开以后就没用了 */
     boolean needsCar() { return true; }
     /** 返回 true 表示自己处理了返回键 */
