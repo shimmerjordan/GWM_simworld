@@ -3,13 +3,20 @@
 摄像头是模拟器自带的两路假画面，挡位和转向灯从电脑上假的 QNX 来，和实车走同一条路。
 先构建 python tools/build.py car-test sim，再 python tools/emu.py start。
 
-  python tools/smoke_cam.py
+  python tools/smoke_cam.py            全部
+  python tools/smoke_cam.py around     只看环视四路：手机、设置页的小图、转向小窗、仪表的网页画面里的一块
+
+环视的画面是假 QNX 里的录像程序用 UDP 发的。模拟器里的应用在一层路由后面，adb emu redir 转进去的包到不了它那里，
+所以由应用先从收画面的端口往外发一个包，假 QNX 照着来路送回去（sim 里的 Gate）。不用 adb 帮忙，也不用另开转发程序。
+假 QNX 要占着本机的 UDP 46104 到 46107，别同时跑单元测试。
 
 截图和录下来的一小段放在 out/smoke/ 里。
 """
-import io
+import base64
 import json
+import os
 import re
+import socket
 import struct
 import subprocess
 import sys
@@ -65,17 +72,19 @@ def rich(p):
     return len({(r >> 3, g >> 3, b >> 3) for r, g, b, a in p}) > 12
 
 
-def stream(cam, sec=4, w=640):
-    """收几秒远程画面：[(种类, 时刻, 内容)]"""
-    r = urllib.request.Request(f'http://{AT}/api/cam?id={cam}&w={w}', headers={'Authorization': 'Bearer ' + TOKEN})
-    out, end = [], time.time() + sec
+def stream(cam, sec=4, w=640, raw='', came=None):
+    """收几秒远程画面：[(种类, 时刻, 内容)]。来的时候顺便记下每一张等了几毫秒，放进 came"""
+    r = urllib.request.Request(f'http://{AT}/api/cam?id={cam}&w={w}{raw}', headers={'Authorization': 'Bearer ' + TOKEN})
+    out, from_ = [], time.time()
     with OPEN.open(r, timeout=20) as x:
-        while time.time() < end:
+        while time.time() < from_ + sec:
             h = x.read(13)
             if len(h) < 13:
                 break
             k, n, us = struct.unpack('>cIQ', h)
             out.append((k.decode(), us, x.read(n)))
+            if came is not None and k in b'KPJ':
+                came.append(round((time.time() - from_) * 1000))
     return out
 
 
@@ -121,25 +130,74 @@ class Qnx:
         self.side = {'左': 'turnL', '右': 'turnR', '': ''}[side]
 
 
+class Page:
+    """应用里开着的一个网页，在里面跑一句脚本。走的是安卓自带的网页调试，只有自检用的包开着它"""
+
+    def __init__(self, part):
+        def find():
+            for pid in sorted(set(re.findall(r'webview_devtools_remote_(\d+)', sh('cat /proc/net/unix')))):
+                port = adb('forward', 'tcp:0', f'localabstract:webview_devtools_remote_{pid}', check=False)
+                try:
+                    for p in json.loads(OPEN.open(f'http://127.0.0.1:{port}/json', timeout=5).read()):
+                        if part in p['url']:
+                            return int(port), p['webSocketDebuggerUrl'].split('/', 3)[3]
+                except (OSError, ValueError):
+                    pass
+        at = wait(find, 30)
+        if not at:
+            raise RuntimeError('没有找到页面 ' + part)
+        self.s, self.n = socket.create_connection(('127.0.0.1', at[0]), 30), 0
+        self.s.sendall((f'GET /{at[1]} HTTP/1.1\r\nHost: 127.0.0.1:{at[0]}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+                        f'Sec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
+        self.f = self.s.makefile('rb')
+        while self.f.readline().strip():
+            pass
+
+    def run(self, js):
+        """返回它的值，是个 Promise 就等它"""
+        self.n += 1
+        b = json.dumps({'id': self.n, 'method': 'Runtime.evaluate', 'params': {'expression': js, 'returnByValue': True, 'awaitPromise': True}}).encode()
+        m = os.urandom(4)
+        self.s.sendall(bytes([0x81]) + (bytes([128 | len(b)]) if len(b) < 126 else bytes([128 | 126]) + struct.pack('>H', len(b))) + m + bytes(x ^ m[i % 4] for i, x in enumerate(b)))
+        while True:
+            n = self.f.read(2)[1]
+            n = struct.unpack('>H', self.f.read(2))[0] if n == 126 else struct.unpack('>Q', self.f.read(8))[0] if n == 127 else n
+            r = json.loads(self.f.read(n))
+            if r.get('id') == self.n:
+                if 'exceptionDetails' in r['result']:
+                    raise RuntimeError(json.dumps(r['result'], ensure_ascii=False)[:600])
+                return r['result']['result'].get('value')
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     q = Qnx()
     try:
-        return go(q)
+        if sys.argv[1:] != ['around']:
+            go(q)
+        around(q)
+        smoke.clean()
+        return finish('摄像头自检')
     finally:
         q.p.kill()
 
 
-def go(q):
+def ready(before):
+    """装好、打开，接上手机接口和假的 QNX。before 是启动前要办的"""
     f, me = apk('test-car-*.apk'), sh('am get-current-user') or '0'
     sh(f'pm uninstall {CAR}')
     say('Success' in adb('install', '-r', '-g', f, timeout=180, check=False), '装上车机应用')
-    sh(f'pm revoke --user {me} {CAR} android.permission.CAMERA; appops set --user {me} {CAR} SYSTEM_ALERT_WINDOW ignore; logcat -G 8M; logcat -c')
+    sh(before.format(me=me, car=CAR) + '; logcat -G 8M; logcat -c')
     sh(f"run-as {CAR} --user {me} sh -c 'mkdir -p files/cockpit && echo {b64(paired())} | base64 -d > files/cockpit/settings.json'")
     sh(f'am start -W -n {CAR}/.MainActivity')
     c = link()
     c.do('qnxlink', on=True)
     time.sleep(3)
+    return c, me
+
+
+def go(q):
+    c, me = ready('pm revoke --user {me} {car} android.permission.CAMERA; appops set --user {me} {car} SYSTEM_ALERT_WINDOW ignore')
 
     # ---------------------------------------------------------------- 权限
     s = told(c)
@@ -276,8 +334,171 @@ def go(q):
     c.do('camSet', set={'float': False, 'turn': False})
     say(wait(lambda: not windows()), '关掉悬浮窗')
     say(wait(lambda: 'Active Camera Clients:\n[]' in sh('dumpsys media.camera'), 8), '没人看以后摄像头关掉了')
-    smoke.clean()
-    return finish('摄像头自检')
+
+
+# ---------------------------------------------------------------- 环视
+
+# 假画面里四边的天空各是一种颜色，看颜色就知道是哪一路
+SKY = {'front': lambda r, g, b: b > r + 40 and g > r, 'rear': lambda r, g, b: r > b + 60, 'left': lambda r, g, b: g > r + 25 and g > b, 'right': lambda r, g, b: b > g + 25 and r > g}
+SEATS = {'q4': 'left', 'q5': 'rear', 'q6': 'right', 'q7': 'front'}
+
+
+def clip(seat):
+    """假录像里的一张张画面"""
+    b = (smoke.ROOT / f'sim/cam/{["front", "rear", "left", "right"].index(seat)}.h264').read_bytes()
+    return {x for x in re.split(rb'\x00?\x00\x00\x01', b) if x and x[0] & 31 in (1, 5)}
+
+
+def sky(screen, box):
+    """这一块上边正中间的颜色"""
+    l, t, r, b = box
+    p = pixels(screen, ((l + r) // 2 - 20, t + 2, (l + r) // 2 + 20, t + 30))
+    return tuple(sum(x[i] for x in p) // len(p) for i in range(3))
+
+
+def logs(c):
+    """应用自己记的，一行一行的字"""
+    out, at = [], 0
+    while True:
+        r = c.get('/api/logs', after=at, limit=500)
+        out += [x['msg'] for x in r['items']]
+        if len(r['items']) < 500:
+            return out
+        at = r['seq']
+
+
+def waits(c, what):
+    """应用自己记的：这个小窗每次等了几毫秒才有画面"""
+    return [int(m[1]) for x in logs(c) for m in [re.search(what + r'等了 (\d+) 毫秒有画面', x)] if m]
+
+
+def around(q):
+    c, me = ready('appops set --user {me} {car} SYSTEM_ALERT_WINDOW allow')
+    run = lambda: {x['id']: x['run'] for x in told(c)['list'] if 'run' in x}
+    q.gear('P')
+    say('车机上改' in refused(lambda: c.do('camSet', set={'ring': True})), '手机上打不开“环视摄像头”，只能在车机上')
+    page, t0 = Page('center.html'), time.time()
+    page.run("call({act: 'camSet', set: {ring: true}})")
+    say(wait(lambda: told(c)['ring']['on'], 15, .1), '在车机上打开了', str(told(c)['ring']))
+    note(f'查这台车能不能用，花了 {time.time() - t0:.1f} 秒')
+    say([x['id'] for x in told(c)['list']] == list(SEATS), '换成了四路环视', str(told(c)['list'])[:300])
+    say(wait(lambda: told(c)['hold'] is None, 12), '停着车，可以打开', str(told(c)['hold']))
+
+    # ---------------------------------------------------------------- 手机：一路、四路一起
+    def watch(cam, sec, into):
+        came = []
+        got = stream(cam, sec, raw='&raw=1', came=came)
+        want = clip(SEATS[cam])
+        into[cam] = (came, sum(d[4:] not in want for k, _, d in got if k in 'KP'), ''.join(k for k, _, _ in got), got)
+
+    one, all_ = {}, {}
+    watch('q7', 4, one)
+    came, odd, kinds, got = one['q7']
+    say(re.match('N*LCKP', kinds) and not odd and len(came) > 60, '手机看一路：原样转来，一张不差', f'{len(came)} 张，不对的 {odd}，{kinds[:40]}')
+    note(f'第一个看的：{came[0] if came else "-"} 毫秒后有第一张，一秒 {len(came) / 4:.0f} 张。录像程序自己启动占 700 毫秒')
+    (OUT / '环视-前.h264').write_bytes(b''.join(d for k, _, d in got if k in 'CKP'))
+    ts = [threading.Thread(target=watch, args=(cam, 8, all_)) for cam in SEATS]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    say(len(all_) == 4 and all(len(v[0]) > 100 and not v[1] for v in all_.values()), '四路一起看：都在动，都不花', str({k: (len(v[0]), v[1]) for k, v in all_.items()}))
+    note('四路一起：' + '；'.join(f'{k} {v[0][0]} 毫秒后有，之后一秒 {(len(v[0]) - 1) * 1000 / max(1, v[0][-1] - v[0][0]):.0f} 张' for k, v in sorted(all_.items()) if v[0]))
+    came = []
+    stream('q7', 1, raw='&raw=1', came=came)
+    note(f'后来的：{came[0] if came else "-"} 毫秒')
+
+    # ---------------------------------------------------------------- 设置页的小图
+    r = page.run("""new Promise(ok => { const t = Date.now(); (function go() { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'), w = c.width = i.width, h = c.height = i.height;
+        const g = c.getContext('2d'); g.drawImage(i, 0, 0); ok({ms: Date.now() - t, size: [w, h], sky: Array.from(g.getImageData(w * .3 | 0, h * .15 | 0, 1, 1).data).slice(0, 3), all: c.toDataURL()}); };
+        i.onerror = () => Date.now() - t > 9000 ? ok(null) : setTimeout(go, 100); i.src = '/cam/q5?t=' + Date.now(); })(); })""")
+    if r:
+        (OUT / '环视-设置页小图.png').write_bytes(base64.b64decode(r.pop('all').split(',')[1]))
+    say(r and SKY['rear'](*r['sky']), '设置页的小图是后面那一路', str(r))
+    note(f'设置页的小图：{r and r["ms"]} 毫秒后有，{r and r["size"]}')
+
+    # ---------------------------------------------------------------- 转向小窗：中控、仪表
+    say('标对了位置' in refused(lambda: c.do('camSet', set={'turn': True})), '没看过位置，不能打开转向小窗')
+    c.do('camSure')
+    at = next(o['pick'] for o in c.get('/api/state')['outs'] if o['id'] == 'cluster')
+    c.do('project', out='cluster', display=at, parked=True)
+    c.do('confirm', out='cluster')
+    c.do('camSet', set={'turn': True, 'turnAt': 'both', 'turnKeep': 0})
+    q.gear('D')
+    say(wait(lambda: all(run()[k]['live'] for k in ('q4', 'q6')), 15), '开着车，左右两路先热着', str(run()))
+    for i in range(4):
+        for name, seat in (('左', 'left'), ('右', 'right')):
+            q.turn(name)
+            w = wait(lambda: len(windows()) == 2 and windows(), 6, .1)
+            say(w, f'打{name}转，中控和仪表都弹出小窗', str(w))
+            # 截图很费模拟器，前三轮只量时间
+            if w and i == 3:
+                for t, *box in w:
+                    s = 'center' if t == SIDE else 'cluster'
+                    ok = wait(lambda: SKY[seat](*sky(s, box)) and rich(pixels(s, box)), 6, .1)
+                    say(ok, f'{"中控" if s == "center" else "仪表"}的小窗里是{name}边', str(sky(s, box)))
+                (OUT / f'环视-仪表{name}转.png').write_bytes(emu.ask('shot cluster'))
+                shot(f'环视-{name}转')
+            else:
+                time.sleep(1.2)
+            q.turn('')
+            say(wait(lambda: not windows(), 6, .1), '回正就收', str(windows()))
+    for what in ('中控的转向小窗', '仪表的转向小窗'):
+        l = waits(c, what)
+        note(f'{what}，从灯亮到有画面：{l[:6]} 毫秒')
+        say(len(l) >= 8, f'{what}每次都有画面', str(l))
+
+    # ---------------------------------------------------------------- 仪表的网页画面里的一块
+    out = Page('out.html?s=cluster')
+    out.run("""document.body.style.opacity = 0; window.C = {}; window.L = []; window.camState = (s, t) => { L.push(t); C[s] = [t, Math.round(performance.now() - window.T)]; };
+        window.cam = l => { C = {}; T = performance.now(); Bridge.cam(JSON.stringify(l)); }; 1""")
+    slot = lambda **k: json.dumps([dict({'slot': 'a', 'seat': 'left', 'x': 200, 'y': 100, 'w': 480, 'h': 270}, **k), {'slot': 1, 'seat': 'right', 'x': 1240, 'y': 100, 'w': 480, 'h': 360, 'feather': 20, 'opacity': 80}])
+    a, b, off = (200, 100, 680, 370), (1240, 100, 1720, 460), (700, 0, 1220, 720)
+    out.run(f'cam({slot()})')
+    state = lambda: out.run('C')
+    lit = lambda: all(state().get(k, ['?'])[0] == '' for k in 'a1')
+    say(wait(lit, 10, .1), '网页要的两块都有画面，也告诉了网页', str(state()))
+    note(f'网页开口到有画面：{state()} 毫秒')
+    say(set(out.run('L')) <= {'正在打开', ''}, '有画面之前只说“正在打开”', str(out.run('L')))
+    say(wait(lambda: SKY['left'](*sky('cluster', a)) and rich(pixels('cluster', a)), 5), '第一块是左边', str(sky('cluster', a)))
+    mid, edge = pixels('cluster', (1460, 260, 1500, 300))[0], pixels('cluster', b)[0]
+    say(rich(pixels('cluster', b)) and mid[3] in range(195, 213) and edge[3] < 60, '第二块是八成的透明度，边上羽化', str((mid, edge)))
+    say(not any(x[3] for x in pixels('cluster', off)), '两块以外什么都没有', str(pixels('cluster', off)[:3]))
+    (OUT / '环视-仪表里的一块.png').write_bytes(emu.ask('shot cluster'))
+    out.run(f'cam({slot(x=300, opacity=50)})')
+    say(wait(lambda: not any(x[3] for x in pixels('cluster', (200, 100, 290, 370))) and pixels('cluster', (500, 200, 540, 240))[0][3] in range(119, 137), 5), '挪地方、改透明度马上生效')
+    say(wait(lit, 3, .1), '网页每说一次，每一块都再答一次', str(state()))
+    out.run(f'cam({slot()})')
+    q.say('camMute', 1 << 4)
+    t0 = time.time()
+    say(wait(lambda: not any(x[3] for x in pixels('cluster', a)), 6, .1), '画面停了，那一块就变透明，不留停住的画面')
+    note(f'停了 {time.time() - t0:.1f} 秒后变透明')
+    say(wait(lambda: state()['a'][0] not in ('', '正在打开'), 10), '也告诉网页为什么', str(state()))
+    note('网页上写的：' + state()['a'][0])
+    say(any(x[3] for x in pixels('cluster', b)), '另一块不受影响')
+    q.say('camMute', 0)
+    say(wait(lambda: any(x[3] for x in pixels('cluster', a)), 15), '好了自己回来', str(state()))
+    out.run("Bridge.cam('')")
+    say(wait(lambda: not any(x[3] for x in pixels('cluster')), 5), '不要了就收掉')
+    out.run('cam([0, 1, 2, 3, 4].map(slot => ({slot, seat: "left", w: 0, h: 0})))')
+    say(wait(lambda: '最多' in state().get('4', [''])[0], 5), '要多了说得明白', str(state()))
+    out.run('cam([])')
+
+    # ---------------------------------------------------------------- 丢包；应用突然没了
+    q.say('camLoss', 1.5)
+    q.say('camSwap', 40)
+    bad = {}
+    watch('q4', 5, bad)
+    say(bad['q4'][1] == 0 and len(bad['q4'][0]) > 25, '丢包、乱序时不花', str((len(bad['q4'][0]), bad['q4'][1])))
+    note(f'丢 1.5%：5 秒收到 {len(bad["q4"][0])} 张，都是完整的。{run()["q4"]}')
+    q.say('camLoss', 0)
+    q.say('camSwap', 0)
+    c.do('camSet', set={'turn': False})
+    c.do('stop', out='cluster')
+    q.gear('P')
+    sh(f'run-as {CAR} --user {sh("am get-current-user") or 0} kill -9 $(pidof {CAR})')
+    time.sleep(2)
+    sh(f'am start -W -n {CAR}/.MainActivity')
+    c = link()
+    say(wait(lambda: any('已停掉第 4、5、6、7 路' in x for x in logs(c)), 40), '应用突然没了，下次启动把上次留下的录像程序停掉')
 
 
 if __name__ == '__main__':

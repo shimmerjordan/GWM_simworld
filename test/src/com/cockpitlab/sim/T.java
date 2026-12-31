@@ -87,6 +87,8 @@ final class T {
         UpTests.add();
         CamTests.add();
         PocketTests.add();
+        AroundTests.add();
+        AroundLive.add();
         List<Group> gs = new ArrayList<>();
         List<Thread> ts = new ArrayList<>();
         for (Map.Entry<String, Suite> e : SUITES.entrySet()) {

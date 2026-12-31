@@ -15,24 +15,28 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** 给手机看的一路：压成 H.264 送出去。车机的编码器开不起来就退成一张张的 JPEG，慢一些但能看。 */
+/** 给手机看的一路：压成 H.264 送出去。车机的编码器开不起来、半路坏了，就退成一张张的 JPEG，慢一些但能看。 */
 final class Coder extends Optics.Out implements Eyes.Watch {
-    interface Shut { void shut(Optics.Out o); }
+    /** 送进去这么多张还一点东西不出来，算坏了 */
+    private static final int STUCK = 75;
 
     private final Eyes.Sink to;
     private final Handler work;
-    private final Shut shut;
+    private final Optics optics;
     private MediaCodec mc;
+    /** 上一次出东西以后又送进去几张 */
+    private final AtomicInteger owed = new AtomicInteger();
     private long asked;
     private volatile boolean over;
     private final AtomicInteger waiting = new AtomicInteger();
 
     /** work 是压 JPEG、收编码结果的线程 */
-    Coder(Eyes.Look look, int w, int h, Eyes.Sink to, Handler work, Shut shut, boolean plain) {
+    Coder(Eyes.Look look, int w, int h, Eyes.Sink to, Handler work, Optics optics, boolean plain) {
         super(look, w, h);
         this.to = to;
         this.work = work;
-        this.shut = shut;
+        this.optics = optics;
+        slow = plain;
         if (!plain) try { make(); } catch (IOException | RuntimeException e) { free(); }
         gap = mc == null ? 125 : w > 800 ? 40 : 55;
     }
@@ -49,6 +53,7 @@ final class Coder extends Optics.Out implements Eyes.Watch {
             @Override public void onInputBufferAvailable(MediaCodec c, int i) { }
             @Override public void onOutputBufferAvailable(MediaCodec c, int i, MediaCodec.BufferInfo b) {
                 if (over) return;
+                owed.set(0);
                 try {
                     // 解码参数在 onOutputFormatChanged 里已经送过
                     if (b.size > 0 && (b.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
@@ -61,7 +66,7 @@ final class Coder extends Optics.Out implements Eyes.Watch {
                     c.releaseOutputBuffer(i, false);
                 } catch (IllegalStateException e) { /* 正在收 */ }
             }
-            @Override public void onError(MediaCodec c, MediaCodec.CodecException e) { if (!over) to.end("车机的视频编码出错了"); }
+            @Override public void onError(MediaCodec c, MediaCodec.CodecException e) { fall(); }
             @Override public void onOutputFormatChanged(MediaCodec c, MediaFormat m) {
                 ByteArrayOutputStream o = new ByteArrayOutputStream();
                 for (String k : new String[]{"csd-0", "csd-1"}) {
@@ -79,6 +84,9 @@ final class Coder extends Optics.Out implements Eyes.Watch {
         mc.start();
     }
 
+    /** 编码器半路坏了：换成一张张的 JPEG，手机那头不用重连 */
+    private void fall() { if (!over) optics.swap(this, () -> { if (mc != null) { free(); gap = 125; } }); }
+
     private void free() {
         if (mc != null) { try { mc.stop(); } catch (RuntimeException e) { /* 还没起来 */ } mc.release(); }
         if (surface != null) surface.release();
@@ -88,7 +96,8 @@ final class Coder extends Optics.Out implements Eyes.Watch {
 
     @Override boolean drawn(final long ns) {
         if (over) return false;
-        if (mc != null || waiting.get() > 1) return true;
+        if (mc != null) { if (owed.incrementAndGet() == STUCK) fall(); return true; }
+        if (waiting.get() > 1) return true;
         final Bitmap b = Optics.read(w, h);
         waiting.incrementAndGet();
         work.post(() -> {
@@ -115,5 +124,5 @@ final class Coder extends Optics.Out implements Eyes.Watch {
         try { c.setParameters(b); } catch (IllegalStateException e) { /* 正在收 */ }
     }
 
-    @Override public void close() { if (over && dead) return; over = true; shut.shut(this); }
+    @Override public void close() { if (over && dead) return; over = true; optics.remove(this, null); }
 }

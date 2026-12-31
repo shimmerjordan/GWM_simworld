@@ -24,6 +24,15 @@ public final class TurnCam {
         }
     }
 
+    /** 正打着的这一次转向是什么时候开始的，没打是 0 */
+    public synchronized long since() { return lit && now != NONE ? since : 0; }
+
+    /** 刚打转向的话，还要多久才知道是不是双闪；别的时候和超过 most 的，都算 most */
+    synchronized long left(long t, long most) {
+        long l = SETTLE - (t - since);
+        return lit && now != NONE && l > 0 ? Math.min(l, most) : most;
+    }
+
     /** 车上的人把小窗点掉了，这一次不再弹 */
     public synchronized void dismiss() { mute = true; }
 

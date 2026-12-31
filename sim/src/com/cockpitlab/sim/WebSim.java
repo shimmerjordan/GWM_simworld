@@ -38,6 +38,8 @@ public final class WebSim implements HttpServer.Handler {
     private volatile Cockpit known;
     private volatile PageApi api;
     private volatile Replay replay;
+    /** 网页画面里正要着的摄像头，在界面线程上用 */
+    private final List<String> slots = new ArrayList<>();
     private int port;
     /** 现在开着几个页面，最近一次有人用是什么时候 */
     private final java.util.concurrent.atomic.AtomicInteger open = new java.util.concurrent.atomic.AtomicInteger();
@@ -128,7 +130,9 @@ public final class WebSim implements HttpServer.Handler {
                     file(r, app().files.picture(q.path.substring(6, Math.max(6, i)), q.path.substring(i + 1)));
                 }
                 else if (q.path.startsWith("/cam/")) {
-                    byte[] b = app().cams.peek(q.path.substring(5), 480);
+                    String id = q.path.substring(5), where = q.q("where", "");
+                    // 环视的小窗、网页画面里的一块各有各的摆法，照它自己的来
+                    byte[] b = where.startsWith("slot:") || id.startsWith("q") && !where.isEmpty() ? sim.platform().eyes.shot(where, 480) : app().cams.peek(id, 480);
                     if (b == null) throw new Halt(404, "还没有画面");
                     r.bytes(200, "image/jpeg", b);
                 }
@@ -264,6 +268,7 @@ public final class WebSim implements HttpServer.Handler {
             List<Object> panes = new ArrayList<>();
             if (p != null && c != null) p.eyes.panes().forEach((w, x) -> panes.add(Json.map("where", w, "what", x.what, "cam", x.cam, "title", x.title, "x", x.x, "y", x.y, "w", x.w, "h", x.h)));
             m.put("panes", panes);
+            m.put("said", p == null ? Map.of() : new TreeMap<String, Object>(p.eyes.said));
             Replay x = replay;
             if (x != null) m.put("replay", x.state());
             say(out, "data: " + Json.write(m) + "\n\n");
@@ -286,6 +291,7 @@ public final class WebSim implements HttpServer.Handler {
             // 手指在小窗上拖、点
             case "paneMove" -> { if (sim.platform() != null) sim.platform().eyes.moved(Json.str(m, "where", ""), (int) Json.num(m, "x", 0), (int) Json.num(m, "y", 0)); }
             case "paneClose" -> { if (sim.platform() != null) sim.platform().eyes.closed(Json.str(m, "where", "")); }
+            case "cam" -> place(Json.str(m, "out", ""), Json.arr(m.get("list")));
             case "cams" -> {
                 sim.machine.cams = Json.bool(m, "none", false) ? List.of() : SimEyes.FOUR;
                 sim.machine.camAllowed = Json.bool(m, "allow", true);
@@ -312,6 +318,23 @@ public final class WebSim implements HttpServer.Handler {
             default -> { }
         }
         return Json.map("ok", true);
+    }
+
+    /** 副屏的网页画面里现在一共要哪几块摄像头。车上是 CamSlots 和 CarEyes 做的 */
+    private void place(String out, List<Object> list) throws Exception {
+        Cockpit c = app();
+        String at = "slot:" + out + "/";
+        c.onUi(() -> {
+            List<String> old = new ArrayList<>(slots);
+            for (Object o : list) {
+                Map<String, Object> p = Json.obj(o);
+                String s = at + Json.str(p, "slot", "");
+                c.cams.spot(s, out.equals("hud") ? 3 : 2, Json.str(p, "seat", ""), Json.str(p, "view", ""), (int) Json.num(p, "w", 0), (int) Json.num(p, "h", 0));
+                if (!old.remove(s)) slots.add(s);
+            }
+            for (String s : old) if (s.startsWith(at)) { c.cams.unspot(s); slots.remove(s); }
+            return null;
+        });
     }
 
     private void stopReplay() { Replay r = replay; replay = null; if (r != null) r.stop = true; }

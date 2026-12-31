@@ -65,6 +65,15 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
     }
 
     private String name() { return Theme.screenName(out); }
+    private CarEyes eyes() { return app.platform().eyes(); }
+    /** 这块屏的网页画面里要的摄像头，名字都这样开头 */
+    private String slots() { return "slot:" + out + "/"; }
+
+    /** 画面进程给的画布都不能再用了 */
+    private void cut() {
+        cast.surface(out, null, 0, 0);
+        eyes().leave(slots());
+    }
 
     // ------------------------------------------------------------ 开、关、重开，都在主线程
 
@@ -96,7 +105,7 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
         remote = null;
         pid = 0;
         unbind();
-        cast.surface(out, null, 0, 0);
+        cut();
         if (closed) { end(); return; }
         clear();
         long now = SystemClock.uptimeMillis();
@@ -130,14 +139,14 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
     @Override public void close() {
         if (closed) return;
         closed = true;
-        cast.surface(out, null, 0, 0);
+        cut();
         if (remote == null) { unbind(); end(); } else leave();
     }
 
     @Override public void closeImmediate() {
         boolean was = closed;
         closed = true;
-        cast.surface(out, null, 0, 0);
+        cut();
         if (!was || !ended) kill();
     }
 
@@ -193,7 +202,7 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
     // ------------------------------------------------------------ 画面进程说的话，在 Binder 线程上
 
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int flags) throws RemoteException {
-        if (code < Wire.PULL || code > Wire.GONE) return super.onTransact(code, d, r, flags);
+        if (code < Wire.PULL || code > Wire.CAM) return super.onTransact(code, d, r, flags);
         d.enforceInterface(Wire.TAG);
         if (getCallingUid() != Process.myUid()) throw new SecurityException("只认自己");
         switch (code) {
@@ -222,6 +231,18 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
                 final Surface s = on ? Surface.CREATOR.createFromParcel(d) : null;
                 final int w = on ? d.readInt() : 0, h = on ? d.readInt() : 0;
                 ui.post(() -> { if (closed) { if (s != null) s.release(); } else cast.surface(out, s, w, h); });
+                return true;
+            }
+            case Wire.CAM: {
+                final String slot = d.readString();
+                if (d.readInt() == 0) { ui.post(() -> eyes().lose(slots() + slot)); return true; }
+                final String seat = d.readString(), view = d.readString();
+                final int w = d.readInt(), h = d.readInt();
+                final Surface s = w > 0 ? Surface.CREATOR.createFromParcel(d) : null;
+                ui.post(() -> {
+                    if (closed) { if (s != null) s.release(); return; }
+                    eyes().place(slots() + slot, display.getDisplayId(), seat, view, s, w, h, t -> Wire.tell(remote, Wire.CAMSAY, p -> { p.writeString(slot); p.writeString(t); }));
+                });
                 return true;
             }
             default: {

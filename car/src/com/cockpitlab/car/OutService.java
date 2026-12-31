@@ -36,7 +36,7 @@ import com.cockpitlab.core.json.Json;
 import java.util.List;
 
 /**
- * 一块副屏的画面，单独一个进程。窗口里从下往上：地图（可有可无）、网页。网页要给地图让位时会在自己身上开个透明的洞。
+ * 一块副屏的画面，单独一个进程。窗口里从下往上：短视频、地图、摄像头（都可有可无）、网页。网页要给它们让位时会在自己身上开个透明的洞。
  *
  * 退出时先连着送几帧全透明的再走：坦克400 上窗口直接消失的话，最后一帧会一直留在屏上。
  */
@@ -57,13 +57,14 @@ public abstract class OutService extends Service {
     private ZoneLayer mapLayer;
     private String mapKey = "";
     private VideoSlot video;
+    private CamSlots cams;
     private boolean leaving;
 
     // ------------------------------------------------------------ 主进程说的话
 
     private final Binder door = new Binder() {
         @Override protected boolean onTransact(int code, Parcel d, Parcel r, int flags) throws RemoteException {
-            if (code != Wire.OPEN && code != Wire.CLOSE && code != Wire.SHOT) return super.onTransact(code, d, r, flags);
+            if (code < Wire.OPEN || code > Wire.CAMSAY) return super.onTransact(code, d, r, flags);
             d.enforceInterface(Wire.TAG);
             if (getCallingUid() != Process.myUid()) throw new SecurityException("只认自己");
             if (code == Wire.OPEN) {
@@ -76,7 +77,10 @@ public abstract class OutService extends Service {
                 r.writeNoException();
                 r.writeInt(Process.myPid());
             } else if (code == Wire.CLOSE) leave("");
-            else {
+            else if (code == Wire.CAMSAY) {
+                final String slot = d.readString(), text = d.readString();
+                ui.post(() -> { if (!leaving && cams != null) cams.said(slot, text); });
+            } else {
                 byte[] b = shot();
                 r.writeNoException();
                 r.writeByteArray(b);
@@ -130,6 +134,21 @@ public abstract class OutService extends Service {
             web.evaluateJavascript("window.mediaEnded && window.mediaEnded(" + seq + "," + Json.write(why) + ")", null);
         });
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        cams = new CamSlots(root, out.equals("hud") ? 480 : 1920, new CamSlots.Door() {
+            @Override public void put(String slot, String seat, String view, Surface s, int w, int h) {
+                Wire.tell(hub, Wire.CAM, p -> {
+                    p.writeString(slot);
+                    p.writeInt(1);
+                    p.writeString(seat);
+                    p.writeString(view);
+                    p.writeInt(w);
+                    p.writeInt(h);
+                    if (s != null) s.writeToParcel(p, 0);
+                });
+            }
+            @Override public void drop(String slot) { Wire.tell(hub, Wire.CAM, p -> { p.writeString(slot); p.writeInt(0); }); }
+            @Override public void say(String slot, String text) { if (!leaving && web != null) web.evaluateJavascript("window.camState && window.camState(" + Json.write(slot) + "," + Json.write(text) + ")", null); }
+        });
         web.loadUrl(Pages.AT + "web/out.html?s=" + out + (soft ? "&soft=23" : ""));
     }
 
@@ -150,6 +169,9 @@ public abstract class OutService extends Service {
             });
         }
         @JavascriptInterface public void hole(String s) { ui.post(() -> dig(s)); }
+        @JavascriptInterface public void cam(String json) {
+            if (json == null || json.length() <= 2048) ui.post(() -> { if (!leaving && cams != null) cams.show(json); });
+        }
         @JavascriptInterface public void probe() {
             ui.post(() -> { if (!leaving) Probe.run(pres.getWindow(), web, (two, three, seen) -> { if (!leaving) web.evaluateJavascript("probed(" + two + "," + three + ",'" + seen + "')", null); }); });
         }
@@ -273,6 +295,7 @@ public abstract class OutService extends Service {
             if (leaving) return;
             leaving = true;
             if (video != null) video.close();
+            if (cams != null) cams.close();
             if (root == null || !root.isAttachedToWindow()) { Process.killProcess(Process.myPid()); return; }
             root.removeAllViews();
             final View clean = new View(pres.getContext()) {

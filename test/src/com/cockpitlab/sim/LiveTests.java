@@ -562,6 +562,23 @@ final class LiveTests {
                     eq("", r.state().get("error"));
                 } finally { r.stop = true; }
             });
+            g.test("网页要几块摄像头：照它的大小给，只热着的没有画面，不要了就收掉", () -> {
+                doit(at, "{\"do\":\"scene\",\"id\":\"park\"}");
+                T.await("停好了", 9000, () -> Boolean.TRUE.equals(s.app().truth.parked(s.app().pf.up())));
+                eq("true", String.valueOf(Json.parseObj(post(at + "/call", "{\"act\":\"camSet\",\"set\":{\"ring\":true}}")).get("ok")));
+                T.await("打开环视", 9000, () -> Json.bool(Json.obj(cams(at).get("ring")), "on", false));
+                String one = "/cam/slot?where=slot%3Acluster%2F", me = "127.0.0.1:" + port;
+                doit(at, "{\"do\":\"cam\",\"out\":\"cluster\",\"list\":[{\"slot\":\"a\",\"seat\":\"left\",\"w\":480,\"h\":270},{\"slot\":\"b\",\"seat\":\"rear\",\"w\":0,\"h\":0}]}");
+                T.await("有画面", 15000, () -> code(port, one + "a", null, me) == 200);
+                var img = javax.imageio.ImageIO.read(open(at + one + "a").getInputStream());
+                eq("480x270", img.getWidth() + "x" + img.getHeight());
+                eq("", s.platform().eyes.said.get("slot:cluster/a"));
+                eq(404, code(port, one + "b", null, me));
+                doit(at, "{\"do\":\"cam\",\"out\":\"cluster\",\"list\":[]}");
+                eq(404, code(port, one + "a", null, me));
+                eq(0, s.platform().eyes.panes().size());
+                post(at + "/call", "{\"act\":\"camSet\",\"set\":{\"ring\":false}}");
+            });
             g.test("应用崩溃：画面留着最后一帧，自己重启", () -> {
                 doit(at, "{\"do\":\"crash\"}");
                 yes(!s.running(), "没停");
@@ -644,6 +661,8 @@ final class LiveTests {
     private static String post(String url, String body) throws IOException { return new String(send(url, body).getInputStream().readAllBytes(), StandardCharsets.UTF_8); }
 
     private static void doit(String at, String body) throws Exception { eq(true, Json.parseObj(post(at + "/sim/do", body)).get("ok")); }
+
+    private static Map<String, Object> cams(String at) throws IOException { return Json.obj(Json.parseObj(post(at + "/call", "{\"act\":\"state\"}")).get("cams")); }
 
     /** 页面收到的某个数，没有返回 NaN */
     private static double num(Map<String, Object> v, String k) { return v.get(k) instanceof List<?> l && l.get(0) instanceof Number n ? n.doubleValue() : Double.NaN; }

@@ -1,6 +1,7 @@
 package com.cockpitlab.phone;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -20,6 +21,7 @@ final class CamPage extends Page {
     private final List<Tile> tiles = new ArrayList<>();
     private final List<Group> groups = new ArrayList<>();
     private LinearLayout grid, set;
+    private Group around;
     private TextView why, tip, go, need;
     private String drawn = "";
     /** 点了开关、车机还没回话的这一会儿先按点的显示 */
@@ -41,27 +43,18 @@ final class CamPage extends Page {
         return out;
     }
 
-    static TextView label(MainActivity a, String s) {
-        TextView t = Kit.text(a, s, 14, Kit.INK, true);
-        t.setBackground(Kit.box(0x99000000, 4));
-        t.setPadding(Kit.dp(8), Kit.dp(2), Kit.dp(8), Kit.dp(3));
-        return t;
-    }
+    /** 是不是环视的那四路 */
+    static boolean ring(Link link) { return Json.bool(Json.obj(Json.obj(link.state.get("cams")).get("ring")), "on", false); }
 
     private final class Tile {
         final CamView view = new CamView(a, link, 480);
-        final TextView name = label(a, "");
         final FrameLayout box = new FrameLayout(a) {
             @Override protected void onMeasure(int w, int h) { super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(Math.round(View.MeasureSpec.getSize(w) * .75f), View.MeasureSpec.EXACTLY)); }
         };
-        String id = "";
 
         Tile() {
             box.addView(view, new FrameLayout.LayoutParams(Kit.FULL, Kit.FULL));
-            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Kit.WRAP, Kit.WRAP, Gravity.TOP | Gravity.START);
-            p.setMargins(Kit.dp(6), Kit.dp(6), 0, 0);
-            box.addView(name, p);
-            box.setOnClickListener(v -> a.startActivity(new Intent(a, CamActivity.class).putExtra("cam", id)));
+            view.setOnClickListener(v -> a.startActivity(new Intent(a, CamActivity.class).putExtra("cam", view.cam())));
         }
     }
 
@@ -70,10 +63,11 @@ final class CamPage extends Page {
         final String key;
         final Object[] values;
         final TextView[] chips;
+        final LinearLayout row;
 
         Group(String key, String name, Object... kv) {
             this.key = key;
-            LinearLayout r = Kit.row(a);
+            LinearLayout r = row = Kit.row(a);
             TextView t = Kit.text(a, name, 15, Kit.SUB, false);
             r.addView(t, Kit.at(92, Kit.WRAP, 0, 0, 0, 0, 0));
             values = new Object[kv.length / 2];
@@ -129,6 +123,7 @@ final class CamPage extends Page {
         new Group("turn", "开关", false, "关", true, "开");
         new Group("turnAt", "弹在哪里", "center", "中控", "cluster", "仪表", "both", "都弹");
         new Group("turnPos", "位置", "side", "打哪边在哪边", "mid", "中间");
+        around = new Group("turnView", "看哪里", "back", "后视", "flat", "平视", "raw", "原样");
         new Group("turnSize", "大小", 0, "小", 1, "中", 2, "大");
         new Group("turnKeep", "回正以后", 0, "马上收", 2, "留 2 秒", 5, "留 5 秒");
         set.addView(Kit.title(a, "中控上的悬浮窗"), Kit.wide(26));
@@ -144,15 +139,17 @@ final class CamPage extends Page {
         Map<String, Object> c = Json.obj(link.state.get("cams")), now = Json.obj(c.get("set"));
         List<Map<String, Object>> l = cams(link);
         String trouble = Json.str(c, "trouble", ""), hold = Json.str(c, "hold", ""), say, act = "", word = "";
-        boolean remote = Json.bool(now, "remote", true), see = false;
+        Map<String, Object> ring = Json.obj(c.get("ring"));
+        boolean remote = Json.bool(now, "remote", true), see = false, four = Json.bool(ring, "on", false);
         if (link.state.isEmpty()) say = "正在问车机…";
         else if (c.isEmpty()) say = "车机上的座舱工坊还是旧版，更新以后才能看摄像头。";
         else if (Json.bool(c, "locked", false)) { say = trouble; act = "camAgain"; word = "再试"; }
         else if (trouble.contains("允许")) { say = "车机上还没有允许座舱工坊用摄像头。要有人在车里点一下允许。"; act = "camAsk"; word = "在车机上弹出授权"; }
         else if (!trouble.isEmpty()) say = trouble + "。";
         else if (!hold.isEmpty()) say = hold + "。";
-        else if (!remote) say = "车机上关掉了远程看。要到车机的“摄像头”页打开。";
-        else { say = ""; see = true; }
+        else if (!remote) say = "车机上关掉了远程看。要到车机的“影像”页打开。";
+        else if (four && !Json.bool(ring, "sure", false)) { say = "看一遍四路标的位置对不对。不对的点开大图，在“位置”里改。"; act = "camSure"; word = "都对"; see = true; }
+        else { say = !ring.isEmpty() && !four ? "要看车身四周的四个镜头，先在车机的“影像”页打开“环视摄像头”。" : ""; see = true; }
         Kit.set(why, say);
         Kit.show(why, !say.isEmpty());
         go.setTag(act.isEmpty() ? null : act);
@@ -169,11 +166,14 @@ final class CamPage extends Page {
         for (Map.Entry<String, Object> e : Json.obj(c.get("bad")).entrySet()) n += (n.isEmpty() ? "" : "\n") + e.getValue();
         Kit.set(need, n);
         Kit.show(need, !n.isEmpty());
+        Kit.show(around.row, four);
         for (Group g : groups) g.update(now);
     }
 
     private void tiles(List<Map<String, Object>> l) {
-        StringBuilder k = new StringBuilder();
+        // 横着拿时四路排成一排，不用上下翻
+        int cols = a.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE ? Math.max(2, Math.min(4, l.size())) : 2;
+        StringBuilder k = new StringBuilder(cols + " ");
         for (Map<String, Object> m : l) k.append(Json.str(m, "id", "")).append(' ');
         if (!k.toString().equals(drawn)) {
             drawn = k.toString();
@@ -184,19 +184,15 @@ final class CamPage extends Page {
             for (int i = 0; i < l.size(); i++) {
                 Tile t = new Tile();
                 tiles.add(t);
-                if (i % 2 == 0) grid.addView(row = Kit.row(a), Kit.wide(8));
-                row.addView(t.box, Kit.share(i % 2 == 0 ? 0 : 8));
+                if (i % cols == 0) grid.addView(row = Kit.row(a), Kit.wide(8));
+                row.addView(t.box, Kit.share(i % cols == 0 ? 0 : 8));
             }
-            // 单数时占住右边那一半，画面大小才一样
-            if (l.size() % 2 != 0) row.addView(new View(a), Kit.at(0, 1, 1, 8, 0, 0, 0));
+            // 最后一排没排满时占住空位，画面大小才一样
+            for (int i = l.size(); i % cols != 0; i++) row.addView(new View(a), Kit.at(0, 1, 1, 8, 0, 0, 0));
         }
         for (int i = 0; i < tiles.size(); i++) {
             Tile t = tiles.get(i);
-            Map<String, Object> m = l.get(i);
-            t.id = Json.str(m, "id", "");
-            Kit.set(t.name, Json.str(m, "name", ""));
-            t.box.setContentDescription("摄像头 " + Json.str(m, "name", ""));
-            t.view.of(m);
+            t.view.of(l.get(i));
             if (shown) t.view.start();
         }
     }

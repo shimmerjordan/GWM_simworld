@@ -19,8 +19,10 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Size;
 import android.view.Display;
+import android.view.Surface;
 
 import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.cam.Cams;
 import com.cockpitlab.core.cam.Eyes;
 
 import java.io.IOException;
@@ -29,7 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 车机上的摄像头和小窗。只问安卓标准的摄像头接口，它列出几路就是几路。 */
+/** 车机上的摄像头和小窗。平常只问安卓标准的摄像头接口，它列出几路就是几路；环视的几路由核心把压好的画面送来。 */
 final class CarEyes implements Eyes {
     /** 权限弹窗的编号 */
     static final int ASK = 7;
@@ -40,6 +42,8 @@ final class CarEyes implements Eyes {
     private final CameraManager cm;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Map<String, CamPane> panes = new HashMap<String, CamPane>();
+    /** 副屏的网页画面给的画布，见 place */
+    private final Map<String, CamPane.Place> places = new HashMap<String, CamPane.Place>();
     private Back back;
     private Optics optics;
     private Handler work;
@@ -61,12 +65,13 @@ final class CarEyes implements Eyes {
             HandlerThread t = new HandlerThread("cam-out");
             t.start();
             work = new Handler(t.getLooper());
-            optics = new Optics(cm, (id, why) -> back.cam(id, why));
+            optics = new Optics(cm, back);
         }
         return optics;
     }
 
     void quit() {
+        leave("");
         for (String k : new ArrayList<String>(panes.keySet())) shut(k);
         Optics o;
         synchronized (this) { o = optics; optics = null; }
@@ -136,12 +141,16 @@ final class CarEyes implements Eyes {
 
     // ------------------------------------------------------------ 看
 
+    /** 环视四路都是这么大 */
+    private static final Cam AROUND = new Cam("", "", 1280, 960);
+
     private Size size(String cam) {
-        Size s = sizes.get(cam);
+        Size s = Cams.ring(cam) ? new Size(AROUND.w, AROUND.h) : sizes.get(cam);
         return s == null ? new Size(1280, 720) : s;
     }
 
     private Cam find(String id) throws IOException {
+        if (Cams.ring(id)) return AROUND;
         for (Cam c : list()) if (c.id.equals(id)) return c;
         throw new IOException("没有这一路摄像头");
     }
@@ -156,10 +165,12 @@ final class CarEyes implements Eyes {
     @Override public Watch watch(String cam, Look look, int w, boolean plain, Sink to) throws IOException {
         int[] z = shape(find(cam), look, w);
         final Optics o = optics();
-        Coder c = new Coder(look, z[0], z[1], to, work, x -> o.remove(x, null), plain);
+        Coder c = new Coder(look, z[0], z[1], to, work, o, plain);
         o.add(cam, size(cam), c);
         return c;
     }
+
+    @Override public void soon(String cam) { optics().soon(cam, size(cam)); }
 
     // ------------------------------------------------------------ 小窗
 
@@ -186,11 +197,51 @@ final class CarEyes implements Eyes {
         if (old != null && p.same(old.p)) { old.move(p); return; }
         if (old != null) { panes.remove(p.where); old.close(); }
         Cockpit c = app.cockpit();
-        panes.put(p.where, p.where.equals(CLUSTER) ? new CamPane.Dash(app, p, optics(), size(p.cam), back) : new CamPane.Float(app, c, p, p.what.equals(CAM) ? optics() : null, size(p.cam), back));
+        CamPane.Place at = places.get(p.where);
+        if (at != null) panes.put(p.where, new CamPane.Slot(p, at, optics(), size(p.cam), wider(p), back));
+        else panes.put(p.where, p.where.equals(CLUSTER) ? new CamPane.Dash(app, p, optics(), size(p.cam), back) : new CamPane.Float(app, c, p, p.what.equals(CAM) ? optics() : null, size(p.cam), back));
     }
 
     @Override public void shut(String where) {
         CamPane w = panes.remove(where);
         if (w != null) w.close();
     }
+
+    @Override public void told(String where, String text) {
+        CamPane w = panes.get(where);
+        CamPane.Place at = places.get(where);
+        if (at != null) at.why(text); else if (w != null) w.told(text);
+    }
+
+    /** 框比摆好的画面宽多少倍 */
+    private float wider(Pane p) {
+        try {
+            Cam c = find(p.cam);
+            return p.w / (float) p.h * (p.look.lies() ? c.w / (float) c.h : c.h / (float) c.w);
+        } catch (IOException e) { return 1; }
+    }
+
+    // ------------------------------------------------------------ 网页画面里的一块，都在主线程上
+
+    /**
+     * 副屏的网页画面要在 where 这一块放 seat 那一边的摄像头。s 是它给的画布，w×h 大；s 是 null 就只先热着。
+     * 有没有画面、为什么没有，从 say 说回去。
+     */
+    void place(String where, int display, String seat, String view, Surface s, int w, int h, CamPane.Say say) {
+        lose(where);
+        places.put(where, new CamPane.Place(s, say));
+        app.cockpit().cams.spot(where, display, seat, view, s == null ? 0 : w, s == null ? 0 : h);
+    }
+
+    /** 这一块不要了 */
+    void lose(String where) {
+        CamPane.Place p = places.remove(where);
+        if (p == null) return;
+        app.cockpit().cams.unspot(where);
+        // 画布等那边用完了再放
+        if (p.s != null) optics().h.post(p.s::release);
+    }
+
+    /** 一块屏关掉了，名字这样开头的都不要了 */
+    void leave(String screen) { for (String k : new ArrayList<String>(places.keySet())) if (k.startsWith(screen)) lose(k); }
 }

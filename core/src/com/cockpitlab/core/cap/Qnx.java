@@ -16,7 +16,8 @@ import java.util.regex.Pattern;
  * 登录车外的 QNX（telnet），只读。仪表和 HUD 都跑在那边。
  *
  * 能发的命令全在 refuse() 里，不在表上的一个字也发不出去：没有写文件、没有改设置、没有管道和重定向。
- * QNX 最多让 8 个人同时登录，车外喊话自己要用 5 个，所以整个采集只占 1 个，用完就退。
+ * 唯一的例外是环视摄像头，它的几句话写死在 CamCmd 里，从 run(CamCmd…) 走，别的东西进不来。
+ * QNX 最多让 8 个人同时登录，车外喊话自己要用 5 个，所以读日志和采集只占 1 个，环视另占 1 个，办完就退。
  *
  * 收到的每一行按 ISO-8859-1 读成文字，一个字节对一个字，写回文件时原样不变。要给人看的时候用 human()。
  */
@@ -86,7 +87,7 @@ public final class Qnx implements Closeable {
         out = s.getOutputStream();
     }
 
-    /** 那边一共只有八个名额，我们最多占一个：上一个放掉了，下一个才登 */
+    /** 那边一共只有八个名额，我们每样事最多占一个：上一个放掉了，下一个才登 */
     private static final class Slot {
         /** 断开以后，那边过一小会儿才真的放出名额 */
         static final long FREE = 300, WAIT = 8000;
@@ -116,10 +117,12 @@ public final class Qnx implements Closeable {
         }
     }
 
-    /** 连上并登录。车机刚醒时头一两次常常连不上，所以试三次 */
-    public static Qnx open(String host, int port, Keep keep) throws IOException {
+    public static Qnx open(String host, int port, Keep keep) throws IOException { return open(host, port, "", keep); }
+
+    /** 连上并登录。车机刚醒时头一两次常常连不上，所以试三次。use 是拿来做什么：读日志和采集是空的，摄像头是 cam，两样各排各的队 */
+    public static Qnx open(String host, int port, String use, Keep keep) throws IOException {
         IOException last = null;
-        Slot slot = slot(host + ":" + port);
+        Slot slot = slot(host + ":" + port + use);
         for (int i = 0; i < 3 && keep.on(); i++) {
             slot.take(keep);
             Socket s = new Socket();
@@ -273,7 +276,20 @@ public final class Qnx implements Closeable {
     public synchronized Done run(String cmd, long ms, long maxBytes, Sink sink, Keep keep) throws IOException {
         String why = refuse(cmd);
         if (why != null) throw new Refused("“" + cmd + "”" + why);
-        String begin = send(cmd), stop = "CKEND_" + n + "_";
+        return read(send(cmd), ms, maxBytes, sink, keep);
+    }
+
+    /** 环视摄像头用的那几句。样子都写死在 CamCmd 里，造不出别的来 */
+    public synchronized Done run(CamCmd c, long ms, Keep keep) throws IOException {
+        // 末尾是 & 的已经断开了，再加分号就是语法错误
+        return read(put(c.text + (c.text.endsWith("&") ? " " : ";")), ms, 1 << 16, null, keep);
+    }
+
+    /** 我们这一头的地址，请那边把画面发到这里 */
+    public String local() { return s.getLocalAddress().getHostAddress(); }
+
+    private Done read(String begin, long ms, long maxBytes, Sink sink, Keep keep) throws IOException {
+        String stop = "CKEND_" + n + "_";
         long to = System.nanoTime() + ms * 1000000, bytes = 0;
         int lines = 0;
         boolean on = false;
@@ -321,9 +337,13 @@ public final class Qnx implements Closeable {
 
     /** 命令前后各打一个记号。引号是为了让回显的那一行和真的输出长得不一样。返回开头的记号 */
     private String send(String cmd) throws IOException {
-        n++;
         // 跟着读日志不降优先级：读慢了，环形缓冲会把没读到的盖掉
-        String t = "echo CK\"\"BEG_" + n + ";" + (cmd.endsWith(" -W") ? "" : nice) + cmd + " 2>&1;echo CK\"\"END_" + n + "_$?\n";
+        return put((cmd.endsWith(" -W") ? "" : nice) + cmd + " 2>&1;");
+    }
+
+    private String put(String body) throws IOException {
+        n++;
+        String t = "echo CK\"\"BEG_" + n + ";" + body + "echo CK\"\"END_" + n + "_$?\n";
         if (t.length() > LINE_MAX) throw new Refused("命令太长");
         write(t);
         return "CKBEG_" + n;

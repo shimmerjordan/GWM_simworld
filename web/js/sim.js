@@ -19,7 +19,7 @@ const SCR = {
 };
 let truth = null, view = localStorage.view || 'all'; const show = Object.assign({under: 1, ours: 1, over: 1, mask: 1}, JSON.parse(localStorage.show || '{}')), stats = {}, holes = {};
 /* 页面里的 Bridge：车机里由安卓提供，这里由仿真器顶上 */
-window.bridge = q => { const s = /s=hud/.test(q) ? 'hud' : /s=cluster/.test(q) ? 'cluster' : 'center'; return {ready() {}, stat(j) { stats[s] = JSON.parse(j); }, log(t) { console.warn(s, t); say(SCR[s].name + '：' + t, 9000); }, hole(j) { holes[s] = j ? JSON.parse(j) : null; }}; };
+window.bridge = q => { const s = /s=hud/.test(q) ? 'hud' : /s=cluster/.test(q) ? 'cluster' : 'center'; return {ready() {}, stat(j) { stats[s] = JSON.parse(j); }, log(t) { console.warn(s, t); say(SCR[s].name + '：' + t, 9000); }, hole(j) { holes[s] = j ? JSON.parse(j) : null; }, cam(j) { ask(s, j ? JSON.parse(j) : []); }}; };
 for (const k in SCR) {
   const s = SCR[k], d = s.el = document.createElement('div'), n = s.in = document.createElement('div'), c = s.cap = document.createElement('div'); d.className = 'scr'; n.className = 'in'; n.style.width = s.w + 'px'; n.style.height = s.h + 'px'; c.className = 'cap'; d.appendChild(n); $('#m').appendChild(d); $('#m').appendChild(c); s.ctx = {};
   for (const l of s.layers) { if (l === 'ours') { const f = s.frame = document.createElement('iframe'); f.width = k === 'center' ? 2736 : s.w; f.height = s.h; if (k === 'center') f.style.left = '144px'; f.src = s.src; n.appendChild(f); if (k === 'hud') f.style.mixBlendMode = 'screen'; continue; } const e = document.createElement('canvas'); e.width = s.w; e.height = s.h; e.dataset.l = l; n.appendChild(e); s.ctx[l] = e.getContext('2d'); if (k === 'hud' && l === 'over') e.style.mixBlendMode = 'screen'; }
@@ -42,13 +42,14 @@ new ResizeObserver(place).observe($('#m')); pick(view);
 /* 小窗：车机上是单独的窗口，这里摆在同样的位置上。数据和点、拖都走应用那边 */
 const PANES = {}; function windows(l) {
   const have = {}; for (const p of l) {
+    if (p.where.startsWith('slot:')) continue;
     const id = p.where + p.what + p.cam + p.title + p.w + 'x' + p.h, s = SCR[p.where === 'cluster' ? 'cluster' : 'center']; have[p.where] = 1; let e = PANES[p.where];
     if (e && e.id !== id) { e.el.remove(); e = null; }
     if (!e) {
       const d = document.createElement('div'); e = PANES[p.where] = {id, el: d, p}; d.className = 'pane ' + p.where; Object.assign(d.style, {width: p.w + 'px', height: p.h + 'px', borderRadius: (p.what === 'text' ? p.h / 2 : p.h * .05) + 'px'});
       if (p.what === 'text') { d.textContent = p.title; d.style.font = '600 ' + p.h * .46 + 'px/' + p.h + 'px sans-serif'; }
       else if (p.what === 'gauge') { d.innerHTML = '<iframe src=float.html width=640 height=320 style="transform:scale(' + p.w / 640 + ')"></iframe>'; }
-      else { d.innerHTML = '<img alt=""><b></b>'; const b = d.lastChild, z = p.h * .062; b.textContent = p.title; Object.assign(b.style, {left: p.h * .03 + 'px', top: p.h * .03 + 'px', font: '600 ' + z + 'px/' + p.h * .1 + 'px sans-serif', padding: '0 ' + z * .7 + 'px', borderRadius: p.h * .02 + 'px'}); const im = d.firstChild, next = () => { if (d.parentNode) im.src = '/cam/' + p.cam + '?t=' + Date.now(); }; im.onload = () => setTimeout(next, 60); im.onerror = () => setTimeout(next, 500); setTimeout(next, 0); }
+      else { d.innerHTML = '<img alt=""><b></b>'; const b = d.lastChild, z = p.h * .062; b.textContent = p.title; Object.assign(b.style, {left: p.h * .03 + 'px', top: p.h * .03 + 'px', font: '600 ' + z + 'px/' + p.h * .1 + 'px sans-serif', padding: '0 ' + z * .7 + 'px', borderRadius: p.h * .02 + 'px'}); const im = d.firstChild, next = () => { if (d.parentNode) im.src = '/cam/' + p.cam + '?where=' + p.where + '&t=' + Date.now(); }; im.onload = () => setTimeout(next, 60); im.onerror = () => setTimeout(next, 500); setTimeout(next, 0); }
       if (p.where === 'float') { const u = document.createElement('u'), z = Math.max(56, p.h * .17); u.textContent = '×'; Object.assign(u.style, {width: z + 'px', font: z * .7 + 'px/' + z + 'px sans-serif'}); d.appendChild(u); }
       if (p.where !== 'note') { let g = null; d.onpointerdown = v => { d.setPointerCapture(v.pointerId); g = {x: v.clientX, y: v.clientY, px: e.p.x, py: e.p.y, go: false}; }; d.onpointermove = v => { if (!g || p.where !== 'float') return; const k = s.w / s.el.getBoundingClientRect().width, dx = (v.clientX - g.x) * k, dy = (v.clientY - g.y) * k; if (!g.go && Math.hypot(dx, dy) < 24) return; g.go = true; e.hold = performance.now() + 400; g.nx = Math.max(0, Math.min(2736 - p.w, Math.round(g.px + dx))); g.ny = Math.max(0, Math.min(1080 - p.h, Math.round(g.py + dy))); put(e, s, g.nx, g.ny); }; d.onpointerup = v => { const q = g; g = null; if (!q) return; if (q.go) act({do: 'paneMove', where: p.where, x: q.nx, y: q.ny}); else if (p.where !== 'float' || v.target.tagName === 'U' || document.elementsFromPoint(v.clientX, v.clientY).some(z => z.tagName === 'U' && z.parentNode === d && z.style.display === 'block')) act({do: 'paneClose', where: p.where}); else { const u = d.querySelector('u'); u.style.display = u.style.display === 'block' ? '' : 'block'; } }; }
       if (s === SCR.cluster) s.in.insertBefore(d, s.ctx.over.canvas); else s.in.appendChild(d);
@@ -58,6 +59,23 @@ const PANES = {}; function windows(l) {
   for (const k in PANES) if (!have[k]) { PANES[k].el.remove(); delete PANES[k]; }
 }
 const put = (e, s, x, y) => { e.el.style.left = x + (s === SCR.center ? 144 : 0) + 'px'; e.el.style.top = y + 'px'; };
+
+/* 网页画面里要的摄像头（Bridge.cam）：车机上铺在网页底下，这里也是。应用重开以后要再说一遍 */
+const SLOTS = {cluster: {}, hud: {}}, asked = {}; let up = false; function ask(o, l) {
+  const S = SCR[o], old = SLOTS[o], now = SLOTS[o] = {}, w = S.frame.contentWindow; for (const p of l.splice(4)) if (w.camState) w.camState(p.slot, '一次最多放 4 块摄像头'); asked[o] = l; act({do: 'cam', out: o, list: l});
+  for (const p of l) {
+    const e = now[p.slot] = old[p.slot] || {at: 'slot:' + o + '/' + p.slot, seen: 0}, on = p.w > 0 && p.h > 0; delete old[p.slot]; e.said = null;
+    if (e.im && !on) { e.im.remove(); e.im = null; e.seen = 0; } if (!on) continue;
+    if (!e.im) { const im = e.im = new Image(), next = () => { if (im.parentNode) im.src = '/cam/slot?where=' + encodeURIComponent(e.at) + '&t=' + Date.now(); }; im.onload = () => { e.seen = performance.now(); setTimeout(next, 60); }; im.onerror = () => setTimeout(next, 200); S.in.insertBefore(im, S.frame); next(); }
+    const f = Math.min(p.w, p.h) * (p.feather || 0) / 100, m = a => `linear-gradient(${a},transparent,#000 ${f}px,#000 calc(100% - ${f}px),transparent)`;
+    Object.assign(e.im.style, {position: 'absolute', left: p.x + 'px', top: p.y + 'px', width: p.w + 'px', height: p.h + 'px', opacity: (p.opacity == null ? 100 : p.opacity) / 100, webkitMaskImage: !f ? '' : p.sides === 'lr' ? m('90deg') : p.sides === 'tb' ? m('180deg') : m('90deg') + ',' + m('180deg'), webkitMaskComposite: 'source-in'});
+  }
+  for (const k in old) if (old[k].im) old[k].im.remove();
+}
+function slots(s) {
+  const app = !!(s && s.app); if (app && !up) for (const o in asked) ask(o, asked[o]); up = app;
+  for (const o in SLOTS) for (const k in SLOTS[o]) { const e = SLOTS[o][k], f = SCR[o].frame, w = f.contentWindow, ok = !e.im || performance.now() - e.seen < 1500, t = s && s.said && s.said[e.at] || (ok ? '' : e.seen ? '画面停了' : '正在打开'); if (e.im) e.im.style.visibility = ok && f.style.visibility !== 'hidden' ? '' : 'hidden'; if (t !== e.said) { e.said = t; if (w && w.camState) w.camState(k, t); } }
+}
 
 /* 重放采集时虚拟车是停着的，原厂那几层改按录像里的值画 */
 const LEVER = {P: 0, D: 5, N: 6, R: 7, M: 8}, MODES = ['std', '4h', 'snow', 'mud', 'sand', 'low'], tape = {run: 0, x: 0, y: 0};
@@ -77,7 +95,7 @@ let last = 0; function frame(t) {
     for (const l in x.ctx) if (l !== 'mask') { const g = x.ctx[l]; g.clearRect(0, 0, x.w, x.h); if (!x.on) continue; g.save(); if (l === 'under' && show.under) Factory.clusterUnder(g, s); else if (l === 'over' && show.over) (k === 'hud' ? Factory.hudOver : Factory.clusterOver)(g, s); else if (l === 'road') { Factory.road(g, x.w, x.h, s, t); if (holes.hud && show.ours) { const h = holes.hud; Factory.map(g, h[0], h[1], h[2], h[3], s); } } else if (l === 'hole' && holes.cluster && show.ours && open) { const h = holes.cluster; Factory.map(g, h[0], h[1], h[2], h[3], s); } g.restore(); }
     const q = stats[k] || {}; x.cap.innerHTML = '<b>' + x.name + '</b><span>' + (ice ? '<i>画面冻住了</i>' : low ? '<i>投到了原厂画面下面的那块屏，看不见</i>' : !open ? '没有投屏' : (q.fps || 0) + ' 帧/秒　每帧 ' + (q.ms || 0) + ' 毫秒') + '</span>' + (q.err ? '<i>' + q.err + '</i>' : '');
   }
-  SCR.cluster.ctx.mask.canvas.style.display = show.mask ? '' : 'none'; windows(s && show.ours && s.panes || []); SCR.center.cap.innerHTML = '<b>中控</b>'; SCR.center.frame.style.visibility = s && !s.app ? 'hidden' : '';
+  SCR.cluster.ctx.mask.canvas.style.display = show.mask ? '' : 'none'; windows(s && show.ours && s.panes || []); slots(s); SCR.center.cap.innerHTML = '<b>中控</b>'; SCR.center.frame.style.visibility = s && !s.app ? 'hidden' : '';
 }
 requestAnimationFrame(frame);
 

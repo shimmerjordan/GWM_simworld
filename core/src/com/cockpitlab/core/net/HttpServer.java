@@ -102,9 +102,10 @@ public final class HttpServer {
 
         public OutputStream raw() { return out; }
 
-        /** 一直开着、有东西就往外写的回复。写完这个连接就不再用了 */
+        /** 一直开着、有东西就往外写的回复。写完这个连接就不再用了。系统里只存一点点：网慢的时候，旧画面不能在这里越积越多 */
         public OutputStream stream(String type) throws IOException {
             sent = close = true;
+            socket.setSendBufferSize(1 << 17);
             out.write(("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes("ISO-8859-1"));
             out.flush();
             return out;

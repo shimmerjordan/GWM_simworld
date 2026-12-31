@@ -2,6 +2,7 @@ package com.cockpitlab.car;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.view.View;
@@ -45,6 +46,8 @@ final class Pages {
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     static WebView make(Context ctx, Object bridge, final Host host) {
         final Context app = ctx.getApplicationContext();
+        // 自检用的包才是能调试的，自检脚本靠它在页面里点东西、问东西
+        if ((app.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
         WebView w = new WebView(ctx);
         w.setBackgroundColor(Color.TRANSPARENT);
         w.setOverScrollMode(View.OVER_SCROLL_NEVER);

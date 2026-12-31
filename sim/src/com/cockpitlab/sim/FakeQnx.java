@@ -65,6 +65,17 @@ public final class FakeQnx implements Closeable {
     volatile String dropOn;
     /** 这条命令一直不结束，按 Ctrl+C 才停 */
     volatile String hangOn;
+    /** 登录要多久，毫秒。真车上要一秒上下 */
+    volatile int slow;
+    /** 没有录像程序的车 */
+    volatile boolean noCam;
+
+    /** 环视：在跑的录像程序，和它们会出的毛病 */
+    final FakeCamcorder.Trouble cam = new FakeCamcorder.Trouble();
+    private final Map<Integer, FakeCamcorder> recorders = new java.util.concurrent.ConcurrentSkipListMap<>();
+    private final AtomicInteger pids = new AtomicInteger(5300000);
+    /** 一共启动过几次录像程序 */
+    final AtomicInteger recorded = new AtomicInteger();
 
     /** 只听本机。安卓模拟器里的 10.0.2.2 就是电脑的本机地址，也连得上 */
     public FakeQnx(int port, boolean spam) throws IOException {
@@ -86,8 +97,39 @@ public final class FakeQnx implements Closeable {
         t.start();
     }
 
+    /** 现在有几个录像程序在跑 */
+    int recording() { return (int) recorders.values().stream().filter(x -> !x.dead).count(); }
+
+    /** 正在录这一路的，没有是 null */
+    FakeCamcorder recorder(int cam) {
+        for (FakeCamcorder x : recorders.values()) if (x.cam == cam && !x.dead) return x;
+        return null;
+    }
+
+    /** 别的应用自己开的，不归我们管 */
+    FakeCamcorder stranger(String file, String cfg) throws IOException {
+        synchronized (files) { files.put(file, cfg); }
+        return record("camcorder -n VCAP_ENCODE -s 1 -c " + file, true);
+    }
+
+    private FakeCamcorder record(String args, boolean immune) throws IOException {
+        String cfg;
+        synchronized (files) { cfg = files.get(args.substring(args.indexOf(" -c ") + 4)); }
+        if (cfg == null) throw new IOException("没有设置文件：" + args);
+        FakeCamcorder x = new FakeCamcorder(pids.addAndGet(4096), args, cfg, immune, cam);
+        recorders.put(x.pid, x);
+        recorded.incrementAndGet();
+        x.start();
+        return x;
+    }
+
+    /** 有这个文件吗，内容是什么 */
+    String file(String path) { synchronized (files) { return files.get(path); } }
+    void file(String path, String body) { synchronized (files) { files.put(path, body); } }
+
     @Override public void close() {
         closed = true;
+        for (FakeCamcorder x : recorders.values()) x.kill();
         try { server.close(); } catch (IOException e) { /* 退出时关不掉也没关系 */ }
         dropAll();
     }
@@ -275,6 +317,9 @@ public final class FakeQnx implements Closeable {
         final BlockingQueue<Integer> keys = new LinkedBlockingQueue<>();
         volatile boolean intr, gone;
         int code;
+        /** 忽略了挂断信号，后面启动的程序也跟着忽略 */
+        boolean trapped;
+        final List<FakeCamcorder> mine = new ArrayList<>();
 
         Session(Socket s) throws IOException { this.s = s; in = s.getInputStream(); out = s.getOutputStream(); }
 
@@ -299,6 +344,7 @@ public final class FakeQnx implements Closeable {
                 say("\nQNX Neutrino (sim) (ttyp0)\n\nlogin: ");
                 String who = line();
                 if (who == null) return;
+                Thread.sleep(slow);
                 if (askPassword) { say("Password:"); line(); say("\nLogin incorrect\n"); return; }
                 say("\n# ");
                 for (String l; (l = line()) != null; ) {
@@ -306,7 +352,14 @@ public final class FakeQnx implements Closeable {
                     if (!exec(l)) return;
                     say("# ");
                 }
-            } finally { gone = true; logins.decrementAndGet(); open.remove(s); s.close(); }
+            } finally {
+                gone = true;
+                // 退出登录时，终端会给它启动的程序发挂断信号
+                for (FakeCamcorder x : mine) if (!x.immune || cam.clingy) x.kill();
+                logins.decrementAndGet();
+                open.remove(s);
+                s.close();
+            }
         }
 
         /** 收字节、去掉协商、回显、认 Ctrl+C */
@@ -338,12 +391,22 @@ public final class FakeQnx implements Closeable {
 
         /** 跑一行。分号隔开，按了 Ctrl+C 后面的都不跑。返回 false 表示退出登录 */
         boolean exec(String l) throws IOException, InterruptedException {
-            for (String part : l.split(";")) {
+            // 单独的 & 也断句，前面那句放到后台
+            for (String part : l.split(";|(?<= &)(?= )")) {
                 if (intr) { code = 130; return true; }
                 String c = part.trim();
                 if (c.isEmpty()) continue;
                 if (c.equals("exit")) return false;
+                if (c.equals("trap '' 1")) { trapped = true; code = 0; continue; }
+                java.util.regex.Matcher to = WRITE.matcher(c);
+                if (to.matches()) {
+                    ran.add(c);
+                    synchronized (files) { files.merge(to.group(3), to.group(1) + "\n", (a, b) -> to.group(2).equals(">") ? b : a + b); }
+                    code = 0;
+                    continue;
+                }
                 if (c.startsWith("echo ")) { say(c.substring(5).replace("\"", "").replace("$?", String.valueOf(code)) + "\n"); continue; }
+                if (c.endsWith(" 2>&1 &")) { ran.add(c); behind(c.substring(0, c.length() - 7)); code = 0; continue; }
                 if (c.endsWith(" 2>&1")) c = c.substring(0, c.length() - 5);
                 if (c.startsWith("nice -n 5 ")) {
                     if (noNice) { say("sh: nice: cannot execute - No such file or directory\n"); code = 1; continue; }
@@ -355,6 +418,15 @@ public final class FakeQnx implements Closeable {
                 code = cmd(c);
             }
             return true;
+        }
+
+        /** 放到后台去跑的，只认录像程序。说的话写进 > 后面的文件 */
+        void behind(String c) throws IOException {
+            int k = c.lastIndexOf(" >");
+            String log = c.substring(k + 2), what = c.substring(0, k);
+            if (noCam || !what.startsWith("camcorder ")) { file(log, "sh: " + what + ": cannot execute - No such file or directory\n"); return; }
+            try { mine.add(record(what, trapped)); file(log, "SIM_ONLY VCAP_ENCODE start\n"); }
+            catch (IOException e) { file(log, "SIM_ONLY " + e.getMessage() + "\n"); }
         }
 
         void dump(List<String> l) throws IOException {
@@ -387,7 +459,17 @@ public final class FakeQnx implements Closeable {
             else if (c.equals("date")) o.add(new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy", Locale.US).format(new Date()));
             else if (c.equals("slog2info")) o.addAll(history());
             else if (c.equals("slog2info -l")) { o.add("HMI.467015"); o.add("slog"); }
-            else if (c.equals("pidin ar")) { o.add("     pid Arguments"); o.addAll(List.of(PROCS)); }
+            else if (c.equals("pidin ar")) {
+                o.add("     pid Arguments");
+                o.addAll(List.of(PROCS));
+                // 实车上一行就是编号和整句命令，后面多一个空格
+                for (FakeCamcorder x : recorders.values()) if (!x.dead) o.add(String.format("%8d %s ", x.pid, x.args));
+            } else if (c.equals("command -v camcorder")) { if (noCam) rc = 1; else o.add("/bin/camcorder"); }
+            else if (c.startsWith("kill ")) {
+                FakeCamcorder x = recorders.get(Integer.parseInt(c.substring(c.lastIndexOf(' ') + 1)));
+                if (x == null || x.dead) { o.add("sh: kill: No such process"); rc = 1; }
+                else if (c.startsWith("kill -9 ") || !cam.deaf) x.kill();
+            } else if (c.startsWith("rm -f ")) { synchronized (files) { for (String f : c.substring(6).split(" ")) files.remove(f); } }
             else if (c.startsWith("pidin") || c.startsWith("mount") || c.startsWith("df") || c.startsWith("ifconfig") || c.startsWith("netstat")) o.add("SIM_ONLY " + c);
             else if (c.startsWith("ls -l")) {
                 String p = c.substring(c.indexOf('/'));
@@ -414,11 +496,33 @@ public final class FakeQnx implements Closeable {
         }
     }
 
+    private static final java.util.regex.Pattern WRITE = java.util.regex.Pattern.compile("echo (\\S+) (>>?)(/\\S+)");
+
+    /** 从外面让环视出毛病：名字后面跟一个数 */
+    private boolean spoil(String k, double v) {
+        switch (k) {
+            case "camLoss" -> cam.loss = v;
+            case "camSwap" -> cam.swap = (int) v;
+            case "camMute" -> cam.mute = (int) v;
+            case "camWarm" -> cam.warm = (int) v;
+            case "camFussy" -> cam.fussy = v > 0;
+            case "camClingy" -> cam.clingy = v > 0;
+            case "camNone" -> noCam = v > 0;
+            // 这一路的程序自己没了
+            case "camDie" -> { FakeCamcorder x = recorder((int) v); if (x != null) x.kill(); }
+            case "slow" -> slow = (int) v;
+            default -> { return false; }
+        }
+        return true;
+    }
+
     /** 单独跑一个，给安卓模拟器和 GitHub 上的测试用：java -cp 仿真器.jar com.cockpitlab.sim.FakeQnx 端口 [采集包里的 timeline.txt [从第几秒]] */
     public static void main(String[] a) throws Exception {
         FakeQnx q = new FakeQnx(a.length > 0 ? Integer.parseInt(a[0]) : 18323, true);
         q.screens(List.of(new com.cockpitlab.core.Platform.Screen(0, "cluster", 1920, 720, 160, false, true), new com.cockpitlab.core.Platform.Screen(1, "hud", 480, 240, 160, false, true)));
         q.put("soc", 71);
+        Gate.open(46104);
+        Gate.open(46001);
         System.out.println("假的 QNX 在 " + q.port() + " 端口" + (a.length > 1 ? "，重放 " + a[1] : ""));
         if (a.length > 1) {
             q.driven = true;
@@ -431,6 +535,7 @@ public final class FakeQnx implements Closeable {
                 for (String l; (l = r.readLine()) != null; ) {
                     String[] p = l.trim().split(" ");
                     if (p.length != 2) continue;
+                    if (q.spoil(p[0], Double.parseDouble(p[1]))) continue;
                     hand.set(true);
                     q.put(p[0], Double.parseDouble(p[1]));
                 }
@@ -440,8 +545,13 @@ public final class FakeQnx implements Closeable {
         in.start();
         int gear = 0;
         Set<String> told = new TreeSet<>();
-        while (true) {
-            Thread.sleep(5000);
+        String was = "";
+        for (int i = 1; ; i++) {
+            Thread.sleep(500);
+            StringBuilder b = new StringBuilder();
+            for (FakeCamcorder x : q.recorders.values()) if (!x.dead) b.append(' ').append(x.cam);
+            if (!b.toString().equals(was)) { was = b.toString(); System.out.println("正在录：" + (was.isEmpty() ? "没有" : was.trim())); }
+            if (i % 10 != 0) continue;
             if (!hand.get()) q.put("gear", ++gear % 4);
             for (String c : q.ran) if (told.add(c)) System.out.println("收到 " + c);
         }

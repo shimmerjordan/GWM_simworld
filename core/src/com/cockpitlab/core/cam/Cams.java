@@ -19,25 +19,45 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 车上的摄像头：手机远程看、打转向时弹出那一侧、悬浮窗。
+ * 车上的摄像头：手机远程看、打转向时弹出那一侧、悬浮窗、网页画面里要的一块。
  *
- * 只用安卓给普通应用的摄像头接口，车机没有开放出来的，这里就列不出来。小窗都是系统的悬浮窗，离开本应用也在。
+ * 画面从两个地方来，同时只用一个：平常是安卓开放给应用的那几路（Eyes）；“环视摄像头”打开以后换成车身四周那四个（Around），编号 q4 到 q7。
+ * 小窗都是系统的悬浮窗，离开本应用也在。
  * 头几次打开摄像头和第一次投屏一样小心：先记下“正要打开”，之后车机重启或者应用没了，下次就先停用，等人点了再试。
+ *
+ * 界面能办的事（act）：
+ *   camSet {set}       改设置，有哪些见 SET。ring 是“环视摄像头”，只能在车机上打开；打开时先去查这台车能不能用（state 里 ring.busy），查完才算开
+ *   camSeat {id, seat} 这一路是哪边：front、rear、left、right，空的是不用
+ *   camSure            环视四路的位置看过了，是对的。没点过这个、也没自己认过位置，不能打开转向小窗
+ *   camLook {id, look} 怎么摆：view（只有环视有：raw 原样、flat 平视、back 后视）、turn、flip、zoom、x、y，只写要改的
+ *   camTry {side}      不打转向也看一下：left、right，空的是收掉
+ *   camAsk、camWindow  去要摄像头权限、悬浮窗权限
+ *   camAgain           停用以后重新启用
+ *
+ * state() 里每一路（list）除了位置和摆法，环视的还有 run：on 已请它录、live 有画面、users 几处在看、fps、kbps、first 等第一张用了几毫秒、
+ * lost 丢了几个包、dropped 扔了几张、tries 连着几次没成；bad 是为什么没有画面。
  */
-public final class Cams implements Eyes.Back {
+public final class Cams implements Eyes.Back, Around.Host {
     public static final String[] SEATS = {"front", "rear", "left", "right"}, NAMES = {"前", "后", "左", "右"};
-    private static final Map<String, Object> SET = Json.map("remote", true, "turn", false, "turnAt", "center", "turnPos", "side", "turnSize", 1, "turnKeep", 0,
+    private static final Map<String, Object> SET = Json.map("ring", false, "remote", true, "turn", false, "turnAt", "center", "turnPos", "side", "turnView", Eyes.Look.BACK, "turnSize", 1, "turnKeep", 0,
             "float", false, "floatWhat", "gauge", "floatSize", 1, "floatX", 0.98, "floatY", 0.06);
     /** 选项只收这几种 */
-    private static final Map<String, String> ONLY = only("turnAt", "center|cluster|both", "turnPos", "side|mid", "floatWhat", "gauge|front|rear|left|right");
+    private static final Map<String, String> ONLY = only("turnAt", "center|cluster|both", "turnPos", "side|mid", "turnView", "raw|flat|back", "floatWhat", "gauge|front|rear|left|right");
     private static final long TRY_MS = 8000, CALM_MS = 10000, STUCK_MS = 8000, PEEK_MS = 3000, LOST_MS = 4000;
     /** 顺利打开过这么多次，就不再每次先记一笔 */
     private static final int PROVEN = 3, MOST_SEATS = 8;
+    private static final String ABOUT = "打开后，有人看时会启动仪表系统里车自带的录像程序，只取画面，没人看就停";
+    /** 环视四路各是哪边。照车上别的程序的配置推出来的，不敢肯定，所以要人看过一眼才能用来打转向 */
+    private static final Map<String, Object> GUESS = Json.map("front", "q7", "rear", "q5", "left", "q4", "right", "q6");
 
     private final Cockpit c;
     private final Eyes eyes;
+    private final Around around;
+    /** 环视查完了不能用的原因 */
+    private volatile String ringWhy;
     private final TurnCam turn = new TurnCam();
     private final Map<String, Eyes.Pane> open = new LinkedHashMap<String, Eyes.Pane>();
     /** 哪一种小窗开不出来，为什么。改了设置再试 */
@@ -49,7 +69,15 @@ public final class Cams implements Eyes.Back {
     private volatile long tryEnd;
     /** 0 没有在留意，-1 已经记下、等第一张画面，其余是第一张画面的时刻 */
     private long marked;
-    private volatile boolean cover, dirty = true, stopped;
+    /** 网页画面里要的几块，见 spot */
+    private final Map<String, Spot> spots = new LinkedHashMap<String, Spot>();
+    /** 每个小窗、每一块最后一次告诉它的话 */
+    private final Map<String, String> said = new LinkedHashMap<String, String>();
+    /** 每个小窗、每一块从什么时候起在等第一张画面。打转向弹的从灯亮起来算 */
+    private final Map<String, Long> since = new ConcurrentHashMap<String, Long>();
+    /** 几块的清单，给别的线程看的一份 */
+    private volatile Spot[] ready = {};
+    private volatile boolean cover, dirty = true, stopped, tried;
     /** 上次看到有几路。刚开机时列不全 */
     private int known = -1;
     private volatile String lock;
@@ -61,6 +89,13 @@ public final class Cams implements Eyes.Back {
         Line line;
         /** 从什么时候起一直没写出去，0 是没有卡着 */
         volatile long stuck;
+    }
+
+    /** 网页画面里的一块：在哪块屏上，要哪一边，怎么摆（空的照平常的来），多大 */
+    private static final class Spot {
+        final int display, w, h;
+        final String seat, view;
+        Spot(int display, String seat, String view, int w, int h) { this.display = display; this.seat = seat; this.view = view; this.w = w; this.h = h; }
     }
 
     /** 设置页上的一格小图：只留最新一张，没人来取就停 */
@@ -89,6 +124,7 @@ public final class Cams implements Eyes.Back {
             c.prefs.set("camMark", null, "camLock", lock);
             c.box.warn("摄像头", lock);
         }
+        around = new Around(c, this);
         if (eyes != null) eyes.back(this);
     }
 
@@ -108,8 +144,16 @@ public final class Cams implements Eyes.Back {
 
     private boolean on(String k) { return Json.bool(set(), k, false); }
 
-    /** 哪个位置用哪一路 */
-    private String at(String seat) { return Json.str(Json.obj(c.prefs.raw("camSeats")), seat, ""); }
+    /** 现在用的是不是环视 */
+    private boolean ring() { return eyes != null && on("ring"); }
+
+    /** 哪个位置用哪一路。两种来源各记各的 */
+    private Map<String, Object> seats() {
+        Object o = c.prefs.raw(ring() ? "ringSeats" : "camSeats");
+        return new LinkedHashMap<String, Object>(o == null && ring() ? GUESS : Json.obj(o));
+    }
+
+    private String at(String seat) { return Json.str(seats(), seat, ""); }
 
     private Eyes.Look look(String id) { return Eyes.Look.of(Json.obj(Json.obj(c.prefs.raw("camLooks")).get(id))); }
 
@@ -118,7 +162,7 @@ public final class Cams implements Eyes.Back {
         return null;
     }
 
-    private List<Eyes.Cam> list() { return eyes == null ? new ArrayList<Eyes.Cam>() : eyes.list(); }
+    private List<Eyes.Cam> list() { return eyes == null ? new ArrayList<Eyes.Cam>() : ring() ? Around.LIST : eyes.list(); }
 
     public static String name(String seat) {
         for (int i = 0; i < SEATS.length; i++) if (SEATS[i].equals(seat)) return NAMES[i];
@@ -133,7 +177,7 @@ public final class Cams implements Eyes.Back {
     }
 
     private String trouble() {
-        return eyes == null ? "这里没有摄像头" : c.guard.safeMode() ? "安全模式下不开摄像头" : !lock.isEmpty() ? lock : eyes.trouble();
+        return eyes == null ? "这里没有摄像头" : c.guard.safeMode() ? "安全模式下不开摄像头" : !lock.isEmpty() ? lock : ring() ? null : eyes.trouble();
     }
 
     /** 界面要显示的全部状况，手机和中控共用 */
@@ -142,11 +186,15 @@ public final class Cams implements Eyes.Back {
         for (Eyes.Cam x : list()) {
             String seat = "";
             for (String s : SEATS) if (at(s).equals(x.id)) seat = s;
-            l.add(Json.map("id", x.id, "name", title(x.id), "about", x.name, "w", x.w, "h", x.h, "seat", seat, "look", look(x.id).map(), "bad", fault(x.id)));
+            Map<String, Object> m = Json.map("id", x.id, "name", title(x.id), "about", x.name, "w", x.w, "h", x.h, "seat", seat, "look", look(x.id).map(), "bad", fault(x.id));
+            int i = Around.index(x.id);
+            if (i >= 0) m.put("run", around.state(i));
+            l.add(m);
         }
         synchronized (seats) { for (Seat s : seats) if (!w.contains(s.who)) w.add(s.who); }
-        return Json.map("list", l, "trouble", trouble(), "hold", hold(), "good", c.prefs.num("camGood", 0), "locked", !lock.isEmpty(), "set", set(), "who", w, "bad", new LinkedHashMap<String, Object>(bad),
-                "need", eyes == null ? null : eyes.missing(false));
+        return Json.map("list", l, "trouble", trouble(), "hold", hold(), "good", c.prefs.num(tally(), 0), "locked", !lock.isEmpty(), "set", set(), "who", w, "bad", new LinkedHashMap<String, Object>(bad),
+                "need", eyes == null ? null : eyes.missing(false), "ring", eyes == null || c.pf.qnx() == null ? null
+                        : Json.map("on", ring(), "busy", around.checking(), "why", ringWhy, "about", ABOUT, "sure", c.prefs.bool("ringSure", false)));
     }
 
     private String fault(String id) { synchronized (fault) { return fault.get(id); } }
@@ -157,12 +205,19 @@ public final class Cams implements Eyes.Back {
         if (act.equals("camSeat")) {
             String id = Json.str(m, "id", ""), seat = Json.str(m, "seat", "");
             if (cam(id) == null) throw new Halt(404, "没有这一路摄像头");
-            Map<String, Object> s = new LinkedHashMap<String, Object>(Json.obj(c.prefs.raw("camSeats")));
+            Map<String, Object> s = seats();
             for (String k : SEATS) if (id.equals(s.get(k))) s.remove(k);
             if (!name(seat).isEmpty()) s.put(seat, id);
-            c.prefs.set("camSeats", s);
+            if (ring()) {
+                c.prefs.set("ringSeats", s, "ringSure", true);
+                // 怎么拉直，看它在哪一边
+                again();
+            } else c.prefs.set("camSeats", s);
             // 两边缺了一边，打转向就没得看
             if (on("turn") && (at("left").isEmpty() || at("right").isEmpty())) put("turn", false);
+        } else if (act.equals("camSure")) {
+            if (!ring()) throw new Halt(409, "先打开“环视摄像头”");
+            c.prefs.set("ringSure", true);
         } else if (act.equals("camLook")) {
             String id = Json.str(m, "id", "");
             if (cam(id) == null) throw new Halt(404, "没有这一路摄像头");
@@ -185,7 +240,7 @@ public final class Cams implements Eyes.Back {
             return Json.map("ok", true, "msg", s == null ? "" : s, "cams", state());
         } else if (act.equals("camAgain")) {
             lock = "";
-            c.prefs.set("camLock", null, "camGood", null);
+            c.prefs.set("camLock", null, "camGood", null, "ringGood", null);
             synchronized (fault) { fault.clear(); }
             c.box.step("摄像头", "重新启用");
         } else return null;
@@ -207,6 +262,8 @@ public final class Cams implements Eyes.Back {
 
     private void sides() throws Halt {
         if (cam(at("left")) == null || cam(at("right")) == null) throw new Halt(409, "先给“左”和“右”各选一路摄像头");
+        // 弹错了边比不弹更危险
+        if (ring() && !c.prefs.bool("ringSure", false)) throw new Halt(409, "先看一遍四路画面是不是标对了位置，再打开");
     }
 
     private Map<String, Object> change(Map<String, Object> want, boolean inCar) throws Halt {
@@ -215,8 +272,9 @@ public final class Cams implements Eyes.Back {
             String k = e.getKey();
             Object def = SET.get(k), v = e.getValue();
             if (def == null) continue;
-            if (k.equals("remote") && !inCar) throw new Halt(403, "这个开关只能在车机上改");
+            if ((k.equals("remote") || k.equals("ring")) && !inCar) throw new Halt(403, "这个开关只能在车机上改");
             if (def instanceof Boolean ? !(v instanceof Boolean) : def instanceof Number ? !(v instanceof Number) : !(v instanceof String) || !((String) v).matches(ONLY.get(k))) continue;
+            if (k.equals("ring") && v.equals(true)) { if (!ring()) ask(); continue; }
             if (k.equals("floatWhat") && !v.equals(Eyes.GAUGE) && cam(at((String) v)) == null) throw new Halt(409, "先给“" + name((String) v) + "”选一路摄像头");
             s.put(k, k.equals("turnKeep") ? Math.max(0, Math.min(10, ((Number) v).intValue())) : v);
         }
@@ -224,11 +282,52 @@ public final class Cams implements Eyes.Back {
         if (Boolean.TRUE.equals(want.get("turn"))) { sides(); allow(); }
         if (Json.bool(s, "turn", false) && (want.containsKey("turn") || want.containsKey("turnAt"))) window(Json.str(s, "turnAt", Eyes.CENTER));
         if (Boolean.TRUE.equals(want.get("float"))) window(Eyes.CENTER);
+        boolean off = Boolean.FALSE.equals(want.get("ring")) && ring();
         c.prefs.set("cams", s);
         bad.clear();
         if (Boolean.FALSE.equals(want.get("remote"))) kick("车机上关掉了远程看");
+        if (off) swap("车机上关掉了环视摄像头");
         refresh();
         return Json.map("ok", true, "cams", state());
+    }
+
+    /** 打开环视之前先查这台车能不能用。登录要几秒，在后台查 */
+    private void ask() throws Halt {
+        if (eyes == null || c.pf.qnx() == null) throw new Halt(409, "这里没有环视摄像头");
+        if (c.guard.safeMode()) throw new Halt(409, "安全模式下不开摄像头");
+        ringWhy = null;
+        around.check();
+    }
+
+    @Override public void checked(final String why) {
+        c.pf.runUi(new Runnable() {
+            @Override public void run() {
+                ringWhy = why;
+                if (why != null) { c.box.warn("环视", "没有打开：" + why); return; }
+                if (stopped) return;
+                put("ring", true);
+                c.box.step("环视", "已打开");
+                swap("换成环视摄像头了");
+                refresh();
+            }
+        });
+    }
+
+    /** 来源换了：小图重新开，正在看的手机断开重连 */
+    private void swap(String why) {
+        kick(why);
+        again();
+        synchronized (fault) { fault.clear(); }
+        // 另一种来源的左右没认好，转向小窗就先关着
+        try { if (on("turn")) sides(); } catch (Halt e) { put("turn", false); }
+        dirty = true;
+    }
+
+    /** 设置页的小图都重新开 */
+    private void again() {
+        List<Peek> old;
+        synchronized (peeks) { old = new ArrayList<Peek>(peeks.values()); peeks.clear(); }
+        for (Peek p : old) p.close();
     }
 
     /** 要用的小窗现在开得出来吗，开不出来就说缺什么 */
@@ -251,8 +350,14 @@ public final class Cams implements Eyes.Back {
     /** 现在为什么不能打开摄像头，能就返回 null */
     private String hold() {
         String s = trouble();
-        return s != null ? s : c.prefs.num("camGood", 0) < 1 && Boolean.FALSE.equals(c.truth.parked(c.pf.up())) ? "第一次打开摄像头，先停好车、挂 P 挡" : null;
+        if (s != null || c.prefs.num(tally(), 0) >= 1) return s;
+        Boolean p = c.truth.parked(c.pf.up());
+        // 环视要在仪表系统里启动程序，头一次必须确实知道车停着
+        return Boolean.FALSE.equals(p) ? "第一次打开摄像头，先停好车、挂 P 挡" : p == null && ring() ? "第一次打开环视，要先知道车停着。到“设置”页连上实车数据，挂 P 挡再打开" : null;
     }
+
+    /** 顺利打开过几次，记在哪。两种来源各记各的 */
+    private String tally() { return ring() ? "ringGood" : "camGood"; }
 
     private void allow() throws Halt {
         String s = hold();
@@ -263,7 +368,7 @@ public final class Cams implements Eyes.Back {
     private void mark(String id) throws Halt {
         synchronized (fault) {
             fault.remove(id);
-            if (c.prefs.num("camGood", 0) >= PROVEN || marked != 0) return;
+            if (c.prefs.num(tally(), 0) >= PROVEN || marked != 0) return;
             if (!c.prefs.set("camMark", Json.map("boot", c.pf.bootId(), "cam", id))) throw new Halt(507, "保护标记存不进去，先不打开。" + c.prefs.error());
             marked = -1;
         }
@@ -274,7 +379,7 @@ public final class Cams implements Eyes.Back {
         synchronized (fault) {
             if (marked <= 0 || up - marked < CALM_MS) return;
             marked = 0;
-            c.prefs.set("camMark", null, "camGood", c.prefs.num("camGood", 0) + 1);
+            c.prefs.set("camMark", null, tally(), c.prefs.num(tally(), 0) + 1);
         }
     }
 
@@ -288,19 +393,34 @@ public final class Cams implements Eyes.Back {
             }
         }
         if (why != null) c.box.warn("摄像头", title(id) + "：" + why);
+        else if (!tried && ring(id) && on("turn") && !stopped) {
+            // 显卡和解码器头一次用要多花零点几秒，先空跑一次，别等到打转向的时候
+            tried = true;
+            eyes.soon(id);
+        }
         dirty = true;
     }
 
     // ------------------------------------------------------------ 小窗
 
     /** 转向灯变了。任何线程 */
-    public void turned(int v, long at) { turn.feed(v, at); }
+    public void turned(int v, long at) {
+        turn.feed(v, at);
+        // 要等一下看是不是双闪，趁这时候先把那一路的解码开起来
+        if (v != TurnCam.LEFT && v != TurnCam.RIGHT || stopped || !ring() || !on("turn")) return;
+        String id = at(v == TurnCam.LEFT ? "left" : "right");
+        int i = Around.index(id);
+        if (i >= 0 && around.alive(i)) eyes.soon(id);
+    }
+
+    /** 是不是环视的那几路 */
+    public static boolean ring(String id) { return Around.index(id) >= 0; }
 
     /** 有小窗要开，或者手机正在看，后台服务就不能退 */
     public boolean busy() {
         if (eyes == null || c.guard.safeMode()) return false;
         synchronized (seats) { if (!seats.isEmpty()) return true; }
-        return on("turn") || on("float");
+        return on("turn") || on("float") || around.busy();
     }
 
     /** 开机后要不要起来：小窗开着的话，没人打开应用也得在 */
@@ -308,6 +428,9 @@ public final class Cams implements Eyes.Back {
         Map<String, Object> m = Json.obj(p.raw("cams"));
         return Json.bool(m, "turn", false) || Json.bool(m, "float", false);
     }
+
+    /** 隔多久再来一次 step：平时 0.1 秒，刚打转向时掐着能判断的那一刻来 */
+    public long pace(long up) { return turn.left(up, 100); }
 
     /** 每 0.1 秒一次，在计时线程上，不能碰磁盘也不能久等 */
     public void step(long up) {
@@ -338,6 +461,8 @@ public final class Cams implements Eyes.Back {
     public void tick(long up) {
         if (eyes == null || stopped) return;
         calm(up);
+        around.tick(up);
+        warm(up);
         if (on("turn") || on("float")) {
             int n = list().size();
             if (n != known) { known = n; dirty = true; }
@@ -347,6 +472,15 @@ public final class Cams implements Eyes.Back {
             for (String k : new ArrayList<String>(peeks.keySet())) if (up - peeks.get(k).asked > PEEK_MS) old.add(peeks.remove(k));
         }
         for (Peek p : old) p.close();
+    }
+
+    /** 开着车、转向小窗也开着的时候，左右两路先热着，打了转向马上有画面 */
+    private void warm(long up) {
+        boolean go = ring() && c.prefs.num(tally(), 0) >= 1 && Boolean.FALSE.equals(c.truth.parked(up)) && trouble() == null;
+        List<String> l = new ArrayList<String>();
+        if (go && on("turn")) { l.add(at("left")); l.add(at("right")); }
+        if (go) for (Spot s : ready) l.add(at(s.seat));
+        for (Eyes.Cam x : Around.LIST) around.warm(Around.index(x.id), l.contains(x.id));
     }
 
     /** 中控上正显示着原厂的倒车影像或者环视，不去盖它 */
@@ -362,16 +496,73 @@ public final class Cams implements Eyes.Back {
     public void refresh() {
         if (eyes == null || stopped) return;
         Map<String, Eyes.Pane> want = c.guard.safeMode() ? new LinkedHashMap<String, Eyes.Pane>() : want();
-        for (String k : new ArrayList<String>(open.keySet())) if (!want.containsKey(k)) { open.remove(k); eyes.shut(k); }
+        for (String k : new ArrayList<String>(open.keySet())) if (!want.containsKey(k)) { open.remove(k); said.remove(k); eyes.shut(k); }
         for (Map.Entry<String, Eyes.Pane> e : want.entrySet()) {
             Eyes.Pane p = e.getValue(), o = open.get(e.getKey());
             if (bad.containsKey(e.getKey()) || p.same(o) && p.x == o.x && p.y == o.y) continue;
             try {
-                if (p.what.equals(Eyes.CAM) && !p.same(o)) mark(p.cam);
+                // 环视的这一路已经有画面，就不是“正要打开”，省下写盘的时间
+                if (p.what.equals(Eyes.CAM) && !p.same(o) && !(ring(p.cam) && around.alive(Around.index(p.cam)))) mark(p.cam);
+                if (!p.same(o)) { said.remove(e.getKey()); since.put(e.getKey(), asked(e.getKey())); }
                 open.put(e.getKey(), p);
                 eyes.pane(p);
             } catch (Exception x) { drop(e.getKey(), x.getMessage() == null ? x.getClass().getSimpleName() : x.getMessage()); }
         }
+        for (Eyes.Pane p : open.values()) if (ring(p.cam) && !spots.containsKey(p.where)) tell(p.where, fault(p.cam));
+        for (Map.Entry<String, Spot> e : spots.entrySet()) tell(e.getKey(), say(e.getKey(), e.getValue()));
+    }
+
+    private long asked(String where) {
+        long up = c.pf.up(), t = where.equals(Eyes.CENTER) || where.equals(Eyes.CLUSTER) ? turn.since() : 0;
+        return up - t < 1000 ? t : up;
+    }
+
+    /** 等了多久记下来，在车上就知道快不快 */
+    @Override public void shown(String where) {
+        Long t = since.remove(where);
+        String s = where.equals(Eyes.CENTER) ? "中控的转向小窗" : where.equals(Eyes.CLUSTER) ? "仪表的转向小窗" : where.equals(Eyes.FLOAT) ? "悬浮窗" : "画面里的 " + where.substring(where.indexOf(':') + 1);
+        if (t != null) c.box.info("小窗", s + "等了 " + (c.pf.up() - t) + " 毫秒有画面");
+    }
+
+    private void tell(String where, String why) {
+        String now = why == null ? "" : why;
+        if (!now.equals(said.put(where, now))) eyes.told(where, now);
+    }
+
+    // ------------------------------------------------------------ 网页画面里的一块
+
+    /**
+     * 网页画面要在 where 这一块里放一路摄像头。画到哪里平台自己记着，这里只管能不能开、开哪一路。
+     * seat 是哪一边；view 空的时候左右两路和转向小窗一样，前后照各自的摆法。宽高是 0 就只先热着，不显示。在界面线程上。
+     */
+    public void spot(String where, int display, String seat, String view, int w, int h) {
+        if (stopped) return;
+        spots.put(where, new Spot(display, seat, view == null ? "" : view, w, h));
+        ready = spots.values().toArray(new Spot[0]);
+        bad.remove(where);
+        refresh();
+    }
+
+    public void unspot(String where) {
+        said.remove(where);
+        if (spots.remove(where) == null) return;
+        ready = spots.values().toArray(new Spot[0]);
+        refresh();
+    }
+
+    /** 这一块没有画面的原因，有画面是空的 */
+    private String say(String where, Spot s) {
+        String why = hold();
+        if (why != null) return why;
+        Eyes.Cam x = cam(at(s.seat));
+        if (x == null) return "先给“" + name(s.seat) + "”选一路摄像头";
+        why = bad.get(where);
+        return why != null ? why : fault(x.id);
+    }
+
+    private Eyes.Look look(Spot s, String id) {
+        boolean side = s.seat.equals("left") || s.seat.equals("right");
+        return !ring() ? look(id) : !s.view.isEmpty() ? look(id).with(s.view) : side ? look(id).with(Json.str(set(), "turnView", "")) : look(id);
     }
 
     private void drop(String where, String why) {
@@ -392,10 +583,11 @@ public final class Cams implements Eyes.Back {
             Eyes.Cam x = cam(at(seat));
             if (x != null) {
                 int z = (int) Json.num(s, "turnSize", 1);
+                Eyes.Look k = ring() ? look(x.id).with(Json.str(s, "turnView", "")) : look(x.id);
                 if (!at.equals(Eyes.CLUSTER) && !cover && room != null && eyes.missing(false) == null)
-                    w.put(Eyes.CENTER, pane(Eyes.CENTER, x, name(seat), -1, onCenter(pos, z, aspect(x), room[0], room[1])));
+                    w.put(Eyes.CENTER, pane(Eyes.CENTER, x, name(seat), k, -1, onCenter(pos, z, aspect(x), room[0], room[1])));
                 Platform.Screen q = at.equals(Eyes.CENTER) ? null : cluster();
-                if (q != null) w.put(Eyes.CLUSTER, pane(Eyes.CLUSTER, x, name(seat), q.id, onCluster(pos, z, aspect(x), q.w, q.h)));
+                if (q != null) w.put(Eyes.CLUSTER, pane(Eyes.CLUSTER, x, name(seat), k, q.id, onCluster(pos, z, aspect(x), q.w, q.h)));
             }
         }
         if (Json.bool(s, "float", false) && !cover && room != null && eyes.missing(false) == null) {
@@ -403,7 +595,12 @@ public final class Cams implements Eyes.Back {
             Eyes.Cam x = what.equals(Eyes.GAUGE) ? null : cam(at(what));
             int[] r = afloat((int) Json.num(s, "floatSize", 1), x == null ? 2 : aspect(x), Json.num(s, "floatX", 1), Json.num(s, "floatY", 0), room[0], room[1]);
             if (x == null) w.put(Eyes.FLOAT, new Eyes.Pane(Eyes.FLOAT, Eyes.GAUGE, "", "", Eyes.Look.PLAIN, -1, r[0], r[1], r[2], r[3]));
-            else if (ok) w.put(Eyes.FLOAT, pane(Eyes.FLOAT, x, name(what), -1, r));
+            else if (ok) w.put(Eyes.FLOAT, pane(Eyes.FLOAT, x, name(what), look(x.id), -1, r));
+        }
+        if (ok) for (Map.Entry<String, Spot> e : spots.entrySet()) {
+            Spot p = e.getValue();
+            Eyes.Cam x = cam(at(p.seat));
+            if (x != null && p.w > 0 && p.h > 0) w.put(e.getKey(), pane(e.getKey(), x, "", look(p, x.id), p.display, new int[]{0, 0, p.w, p.h}));
         }
         String who = watching();
         // 有人远程看的时候，车上的人要看得见
@@ -414,8 +611,8 @@ public final class Cams implements Eyes.Back {
         return w;
     }
 
-    private Eyes.Pane pane(String where, Eyes.Cam x, String title, int display, int[] r) {
-        return new Eyes.Pane(where, Eyes.CAM, x.id, title, look(x.id), display, r[0], r[1], r[2], r[3]);
+    private static Eyes.Pane pane(String where, Eyes.Cam x, String title, Eyes.Look k, int display, int[] r) {
+        return new Eyes.Pane(where, Eyes.CAM, x.id, title, k, display, r[0], r[1], r[2], r[3]);
     }
 
     private double aspect(Eyes.Cam x) {
@@ -482,6 +679,27 @@ public final class Cams implements Eyes.Back {
         for (String k : new ArrayList<String>(open.keySet())) eyes.shut(k);
         open.clear();
         synchronized (fault) { if (marked != 0) { marked = 0; c.prefs.set("camMark", null); } }
+        around.stop();
+    }
+
+    /** 仿真器用它模拟断电和崩溃 */
+    public void halt() {
+        if (stopped) return;
+        stopped = true;
+        around.halt();
+    }
+
+    @Override public Eyes.Watch raw(String id, Eyes.Sink to) {
+        int i = Around.index(id);
+        return i < 0 || !ring() ? null : around.watch(i, to);
+    }
+
+    @Override public float[] mesh(String id, Eyes.Look look, float wider, int n, int m) {
+        if (Around.index(id) < 0 || look.view.equals(Eyes.Look.RAW)) return null;
+        // 哪边都没认的，当成朝前的那个
+        int seat = 0;
+        for (int i = 0; i < SEATS.length; i++) if (at(SEATS[i]).equals(id)) seat = i;
+        return around.lens().mesh(seat, look.view.equals(Eyes.Look.BACK), look.corners(wider), n, m);
     }
 
     // ------------------------------------------------------------ 给手机和中控页看
@@ -524,6 +742,12 @@ public final class Cams implements Eyes.Back {
         synchronized (seats) { for (Seat s : seats) s.line.end(why); }
     }
 
+    /** 手机那边一直没等到画面，告诉它为什么 */
+    private String whyNot(String id) {
+        String s = Around.index(id) < 0 ? null : fault(id);
+        return s == null ? "" : s + "，还在试";
+    }
+
     /** 一直往外送一路画面，直到手机不看了。在网络线程上 */
     public void live(Req q, Res r, String who) throws Exception {
         String id = q.q("id", "");
@@ -538,7 +762,10 @@ public final class Cams implements Eyes.Back {
         me.who = who;
         me.res = r;
         me.line = line;
-        Eyes.Watch w = eyes.watch(id, look(id), (int) Math.max(160, Math.min(1920, q.qn("w", 640))), false, line);
+        boolean mine = q.q("raw", "").equals("1");
+        Eyes.Watch w = through(id, mine, line);
+        CamWire.Frame lie = w == null || !mine ? null : CamWire.text('L', Json.write(look(id).map()));
+        if (w == null) w = eyes.watch(id, look(id), (int) Math.max(160, Math.min(1920, q.qn("w", 640))), false, line);
         line.from = w;
         boolean first;
         synchronized (seats) { first = watching().isEmpty(); seats.add(me); }
@@ -548,10 +775,11 @@ public final class Cams implements Eyes.Back {
         if (stopped || !on("remote")) line.end("车机上关掉了远程看");
         try {
             DataOutputStream o = new DataOutputStream(new BufferedOutputStream(r.stream("application/octet-stream"), 65536));
+            if (lie != null) CamWire.write(o, lie);
             while (true) {
                 CamWire.Frame f = line.take(1500);
                 me.stuck = c.pf.up();
-                CamWire.write(o, f == null ? CamWire.text('N', "") : f);
+                CamWire.write(o, f == null ? CamWire.text('N', whyNot(id)) : f);
                 o.flush();
                 me.stuck = 0;
                 if (f != null && f.kind == 'E') break;
@@ -565,9 +793,16 @@ public final class Cams implements Eyes.Back {
         }
     }
 
+    /** 环视的画面本来就是压好的，原样转给手机，不再编一次。mine 是手机自己会转、会翻、会放大。拉直的和手机不会摆的，还得在车机上重做 */
+    private Eyes.Watch through(String id, boolean mine, Eyes.Sink to) {
+        Eyes.Look k = look(id);
+        return k.plain() || mine && k.view.equals(Eyes.Look.RAW) ? raw(id, to) : null;
+    }
+
     /** 等着送出去的画面。手机收得慢就丢掉旧的，从下一张完整的接着送，不越积越多 */
     static final class Line implements Eyes.Sink {
-        private static final int MOST = 45, HEAVY = 3 << 20;
+        /** 最多积这么多。来了一张完整的，前面还积着 LATE 张以上，就直接从它接着送 */
+        private static final int MOST = 45, HEAVY = 3 << 20, LATE = 8;
         private final ArrayDeque<CamWire.Frame> q = new ArrayDeque<CamWire.Frame>();
         private CamWire.Frame head;
         private int bytes;
@@ -582,7 +817,7 @@ public final class Cams implements Eyes.Back {
                 CamWire.Frame f = new CamWire.Frame(kind, us, data);
                 if (kind == 'C') head = f;
                 if (kind == 'J') { q.clear(); bytes = 0; }
-                if (q.size() >= MOST || bytes > HEAVY) {
+                if (q.size() >= MOST || bytes > HEAVY || kind == 'K' && q.size() > LATE) {
                     q.clear();
                     bytes = 0;
                     broken = true;

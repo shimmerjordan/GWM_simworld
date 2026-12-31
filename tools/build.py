@@ -242,7 +242,7 @@ def sim():
             for p in base.rglob('*.class'):
                 z.write(p, p.relative_to(base).as_posix())
         # 只拿到这一个文件也能跑
-        for d in ('web', 'profiles', 'assets'):
+        for d in ('web', 'profiles', 'assets', 'sim/cam'):
             for p in sorted((ROOT / d).rglob('*')):
                 if p.is_file():
                     z.write(p, p.relative_to(ROOT).as_posix())

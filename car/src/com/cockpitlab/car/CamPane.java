@@ -42,12 +42,66 @@ abstract class CamPane {
 
     abstract void move(Eyes.Pane to);
     abstract void close();
+    /** 环视的这一路为什么没有画面，好了是空的 */
+    void told(String text) { }
 
     /** 摄像头画面往一个窗口里送 */
     static class Shown extends Optics.Out {
-        Shown(Eyes.Pane p, Surface s, float round, float line) { super(p.look, p.w, p.h); surface = s; this.round = round; this.line = line; }
-        @Override boolean drawn(long ns) { return true; }
+        private final Eyes.Back back;
+        private String where;
+        Shown(Eyes.Pane p, Surface s, float round, float line, Eyes.Back back) { super(p.look, p.w, p.h); surface = s; this.round = round; this.line = line; where = p.where; this.back = back; }
+        @Override boolean drawn(long ns) { if (where != null) back.shown(where); where = null; return true; }
         @Override boolean failed(String why) { return true; }
+    }
+
+    // ------------------------------------------------------------ 网页画面里的一块
+
+    /** text 是空的就是有画面 */
+    interface Say { void say(String text); }
+
+    /** 画面进程给的一块画布，和要告诉它的话。只在主线程上用 */
+    static final class Place {
+        final Surface s;
+        private final Say to;
+        private String why = "", said;
+        private boolean on;
+
+        Place(Surface s, Say to) { this.s = s; this.to = to; }
+
+        void why(String t) { why = t; say(); }
+        void on(boolean v) { on = v; say(); }
+
+        private void say() {
+            String t = on ? "" : !why.isEmpty() ? why : s == null ? "" : "正在打开";
+            if (t.equals(said)) return;
+            said = t;
+            to.say(t);
+        }
+    }
+
+    /** 没有画面、画面停了，就变回全透明：停住的画面会骗人 */
+    static final class Slot extends CamPane {
+        private final Optics optics;
+        private final Optics.Out out;
+
+        Slot(Eyes.Pane p, final Place at, final Optics optics, Size size, float wider, Eyes.Back back) {
+            super(p);
+            this.optics = optics;
+            at.on(false);
+            out = new Shown(p, at.s, 0, 0, back) {
+                private boolean lit;
+                private void lit(boolean v) { if (v != lit) { lit = v; ui.post(() -> at.on(v)); } }
+                @Override boolean drawn(long ns) { lit(true); return super.drawn(ns); }
+                @Override void quiet(boolean on) { if (!on) { optics.blank(this); lit(false); } }
+                @Override boolean failed(String why) { optics.blank(this); lit(false); return true; }
+                @Override void gone() { lit(false); }
+            };
+            out.wider = wider;
+            optics.add(p.cam, size, out);
+        }
+
+        @Override void move(Eyes.Pane to) { p = to; }
+        @Override void close() { optics.wipe(out, 2, () -> { }); }
     }
 
     // ------------------------------------------------------------ 仪表上的
@@ -61,6 +115,7 @@ abstract class CamPane {
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
         private final Optics optics;
         private final Size size;
+        private final Eyes.Back back;
         private final Presentation pres;
         private Optics.Out out;
         private boolean closed;
@@ -69,6 +124,7 @@ abstract class CamPane {
             super(p);
             this.optics = optics;
             this.size = size;
+            this.back = back;
             Display d = ((DisplayManager) app.getSystemService(Context.DISPLAY_SERVICE)).getDisplay(p.display);
             if (d == null) throw new IllegalStateException("仪表那块屏不在了");
             pres = new Presentation(app, d, R.style.OutTheme);
@@ -122,7 +178,7 @@ abstract class CamPane {
         @Override public void surfaceChanged(SurfaceHolder s, int format, int w, int h) {
             if (closed || w != p.w || h != p.h) return;
             if (out != null) optics.remove(out, null);
-            out = new Shown(p, s.getSurface(), 14, 2) {
+            out = new Shown(p, s.getSurface(), 14, 2, back) {
                 @Override void quiet(boolean on) { if (!on) optics.blank(this); }
                 @Override boolean failed(String why) { optics.blank(this); return true; }
             };
@@ -206,9 +262,9 @@ abstract class CamPane {
             v.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
                 @Override public void onSurfaceTextureAvailable(final SurfaceTexture x, int w, int h) {
                     x.setDefaultBufferSize(p.w, p.h);
-                    out = new Shown(p, new Surface(x), 0, 0) {
+                    out = new Shown(p, new Surface(x), 0, 0, back) {
                         private boolean first = true;
-                        @Override boolean drawn(long ns) { if (first) { first = false; tell(""); } return true; }
+                        @Override boolean drawn(long ns) { if (first) { first = false; tell(""); } return super.drawn(ns); }
                         @Override void quiet(boolean on) { tell(on ? "" : "画面停了"); }
                         @Override boolean failed(String why) { first = true; tell(why); return true; }
                         @Override void gone() { surface.release(); x.release(); }
@@ -243,6 +299,8 @@ abstract class CamPane {
                 note.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
             });
         }
+
+        @Override void told(String text) { if (!text.isEmpty()) tell(text); }
 
         // -------------------------------------------------------- 小仪表
 

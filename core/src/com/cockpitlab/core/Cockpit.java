@@ -222,6 +222,7 @@ public final class Cockpit {
     public void halt() {
         running = false;
         qnxFeed.stop();
+        cams.halt();
         cap.kill();
         http.stop();
         discovery.stop();
@@ -249,7 +250,7 @@ public final class Cockpit {
                     }
                 });
             }
-            try { Thread.sleep(100); } catch (InterruptedException e) { return; }
+            try { Thread.sleep(cams.pace(pf.up())); } catch (InterruptedException e) { return; }
         }
     }
 

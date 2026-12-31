@@ -16,7 +16,7 @@
     ["Animagine XL 4.0", "出击、红夜、夜骑三套背景用它画，CreativeML Open RAIL++-M", "https://huggingface.co/cagliostrolab/animagine-xl-4.0"],
     ["画面用的字体", "Rajdhani、Orbitron、Barlow 等，SIL OFL 1.1", ""],
     ["鸣野 car-megaphone", "应用自己更新、上报日志的办法，弹窗的样子", "https://github.com/shimmerjordan/car-megaphone"],
-    ["tank400-surround-dashcam", "作者 yonah0704，环视摄像头接在哪里", "https://github.com/yonah0704/tank400-surround-dashcam"],
+    ["tank400-surround-dashcam", "作者 yonah0704，看到环视摄像头画面的办法", "https://github.com/yonah0704/tank400-surround-dashcam"],
     ["H9-cluster", "作者 Arkasha18，长城车机内部怎么连", "https://github.com/Arkasha18/H9-cluster"],
     ["haval-app-tool-multimidia", "作者 bobaoapae，长城车机的结构", "https://github.com/bobaoapae/haval-app-tool-multimidia"],
     ["amap-dim-bridge", "作者 monkey-wenjun，高德转向广播的格式", "https://github.com/monkey-wenjun/amap-dim-bridge"]
@@ -50,7 +50,7 @@
     {"t": "歌词不出来", "pic": "allow", "go": "set", "p": ["在“设置 → 导航和音乐”点“去允许”。", "在“读取通知”里打开“座舱工坊”。", "有的歌不带歌词，打开“联网找歌词”。", "歌名、歌手和时长会发给 lrclib.net。"]},
     {"t": "红绿灯的秒数从哪来？", "go": "set", "p": ["用高德地图车机版 9.5（公版），开始导航就有。", "车上自带的高德不发这些数据。", "有的路口没有秒数。"]},
     {"t": "三维车怎样换样子？", "go": "car", "p": ["在“车辆”页换车型、颜色和车衣。", "手指拖动能转，两指能放大。", "坡度不对：停在平地，点“设为水平”。"]},
-    {"t": "怎样看环视摄像头？", "pic": "turn", "go": "eyes", "p": ["停好车，在“影像”页打开。", "点一路画面，选它是前、后、左还是右。", "选好左和右，就能用“打转向时弹出那一侧”。", "一路都没有，是车机没有开放，看不了。"]},
+    {"t": "怎样看环视摄像头？", "pic": "turn", "go": "eyes", "p": ["停好车、挂 P 挡，在“影像”页打开“环视摄像头”。", "看一遍四路标的位置对不对。", "不对的点一下画面，选它是哪边；都对就点“都对”。", "然后就能用“打转向时弹出那一侧”。"]},
     {"t": "悬浮窗怎样移开、关掉？", "go": "eyes", "p": ["按住能拖，点一下露出 ×。", "放小仪表还是摄像头，在“影像”页选。"]},
     {"t": "手机怎样连车机？", "pic": "code", "go": "set", "p": ["两边连同一个 Wi-Fi，或者车机连手机的热点。", "车机在“设置 → 连接手机”显示配对码。", "输到手机上，以后不用再输。"]},
     {"t": "怎样管理车机里的文件？", "go": "set", "p": ["在“设置 → 文件”里删除、改名、复制和移动。", "手机连上车机也能做。", "删掉就没了，车机没有回收站。", "系统自带的文件夹动不了。"]},
