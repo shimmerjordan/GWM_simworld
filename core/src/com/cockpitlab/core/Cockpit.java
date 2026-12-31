@@ -17,6 +17,7 @@ import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.net.Pairing;
 import com.cockpitlab.core.net.Reports;
 import com.cockpitlab.core.sig.Amap;
+import com.cockpitlab.core.sig.BusFeed;
 import com.cockpitlab.core.sig.Live;
 import com.cockpitlab.core.sig.QnxFeed;
 import com.cockpitlab.core.sig.Sig;
@@ -72,6 +73,8 @@ public final class Cockpit {
     public final Reports reports = new Reports(this);
     public final Capture cap;
     public final QnxFeed qnxFeed;
+    /** 转速和油门 */
+    public final BusFeed bus;
     public final SteerHeat steerHeat;
     /** 高德发来的导航 */
     public final Amap amap;
@@ -132,6 +135,7 @@ public final class Cockpit {
         desk = new FileDesk(this);
         cap = new Capture(this);
         qnxFeed = new QnxFeed(this);
+        bus = new BusFeed(this);
         steerHeat = new SteerHeat(prefs);
         amap = new Amap(guide);
         song = new Song(this, pf.dir());
@@ -160,6 +164,7 @@ public final class Cockpit {
         if (prefs.bool("debug", false)) debug(true);
         if (prefs.bool("carlink", false)) carLink(true); else linkSource();
         if (prefs.bool("qnxlink", false)) qnxLink(true); else qnxSource();
+        if (Boolean.TRUE.equals(busOn())) bus.start();
         pf.runUi(new Runnable() { @Override public void run() { uiThread = Thread.currentThread(); } });
         takeOver();
         spawn("cockpit-tick", new Runnable() { @Override public void run() { loop(); } });
@@ -178,6 +183,7 @@ public final class Cockpit {
         if (!running) return;
         for (Guard.Out o : guard.all()) if (live(o)) stopOut(o.name, "应用退出");
         cams.stop();
+        bus.stop();
         if (qnxFeed.enabled()) qnxFeed.stop();
         if (carOn()) { pf.carLink(false); guard.end(Guard.LINK); }
         guard.quit();
@@ -221,6 +227,7 @@ public final class Cockpit {
     /** 只停线程和端口，不碰投屏标记。仿真器用它模拟断电和崩溃 */
     public void halt() {
         running = false;
+        bus.kill();
         qnxFeed.stop();
         cams.halt();
         cap.kill();
@@ -494,6 +501,19 @@ public final class Cockpit {
         if (qnxFeed.enabled()) source(QnxFeed.LABEL, "已连接", "断 QNX", qnxOffRun);
         else source(QnxFeed.LABEL, "未连接。连接后只读读取油量、电量、车速、功率和挡位", "连 QNX", qnxOnRun);
     }
+
+    /** 读不读车内总线。这里没有总线就是 null */
+    public Boolean busOn() { return pf.bus().isEmpty() ? null : (Boolean) prefs.bool("bus", true); }
+
+    public void bus(boolean on) {
+        prefs.set("bus", on);
+        if (on) { bus.start(); return; }
+        bus.stop();
+        source(BusFeed.LABEL, "已关掉");
+    }
+
+    /** 有没有画面要用数据：应用开着，或者投着屏 */
+    public boolean watched() { return !away || anyLive(); }
 
     private volatile boolean away;
     /** 离开应用时收回的屏，回到应用再投上 */
@@ -1250,7 +1270,7 @@ public final class Cockpit {
     public Map<String, Object> report() {
         Map<String, Object> m = state(), env = new LinkedHashMap<String, Object>();
         for (String k : new String[]{"pick.cluster", "pick.hud", "trust.cluster", "trust.hud", "lock.cluster", "lock.hud", "safe.cluster",
-                "safe.hud", "carlink", "qnxlink", "lock.carlink", "overlay", "auto", "fgOnly", "clear.cluster", "clear.hud", "starts"}) if (prefs.raw(k) != null) env.put(k, prefs.raw(k));
+                "safe.hud", "carlink", "qnxlink", "bus", "busGood", "busLock", "lock.carlink", "overlay", "auto", "fgOnly", "clear.cluster", "clear.hud", "starts"}) if (prefs.raw(k) != null) env.put(k, prefs.raw(k));
         List<Object> vals = new ArrayList<Object>();
         for (Object o : Json.arr(m.get("signals"))) {
             Map<String, Object> v = Json.obj(o);
@@ -1262,6 +1282,7 @@ public final class Cockpit {
         m.put("signals", vals);
         Reports.hide(m);
         m.put("settings", env);
+        m.put("bus", bus.facts());
         m.put("slowestSaveMs", prefs.slowest());
         m.put("environment", pf.facts());
         m.put("time", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(new Date(pf.wall())));

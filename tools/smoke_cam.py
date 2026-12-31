@@ -4,7 +4,9 @@
 先构建 python tools/build.py car-test sim，再 python tools/emu.py start。
 
   python tools/smoke_cam.py            全部
+  python tools/smoke_cam.py old        只看安卓开放给应用的那几路
   python tools/smoke_cam.py around     只看环视四路：手机、设置页的小图、转向小窗、仪表的网页画面里的一块
+  python tools/smoke_cam.py page       只看画面页自己放的摄像头：仪表和 HUD 换布局，谁盖着谁，不要了收不收
 
 环视的画面是假 QNX 里的录像程序用 UDP 发的。模拟器里的应用在一层路由后面，adb emu redir 转进去的包到不了它那里，
 所以由应用先从收画面的端口往外发一个包，假 QNX 照着来路送回去（sim 里的 Gate）。不用 adb 帮忙，也不用另开转发程序。
@@ -173,9 +175,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     q = Qnx()
     try:
-        if sys.argv[1:] != ['around']:
-            go(q)
-        around(q)
+        for k in sys.argv[1:] or PARTS:
+            PARTS[k](q)
         smoke.clean()
         return finish('摄像头自检')
     finally:
@@ -467,12 +468,14 @@ def around(q):
     say(wait(lambda: not any(x[3] for x in pixels('cluster', (200, 100, 290, 370))) and pixels('cluster', (500, 200, 540, 240))[0][3] in range(119, 137), 5), '挪地方、改透明度马上生效')
     say(wait(lit, 3, .1), '网页每说一次，每一块都再答一次', str(state()))
     out.run(f'cam({slot()})')
+    out.run('L = []')
     q.say('camMute', 1 << 4)
     t0 = time.time()
     say(wait(lambda: not any(x[3] for x in pixels('cluster', a)), 6, .1), '画面停了，那一块就变透明，不留停住的画面')
     note(f'停了 {time.time() - t0:.1f} 秒后变透明')
     say(wait(lambda: state()['a'][0] not in ('', '正在打开'), 10), '也告诉网页为什么', str(state()))
-    note('网页上写的：' + state()['a'][0])
+    note('网页上写的：' + '，'.join(x for x in out.run('L') if x))
+    say('正在打开' not in out.run('L'), '停了不会写成“正在打开”', str(out.run('L')))
     say(any(x[3] for x in pixels('cluster', b)), '另一块不受影响')
     q.say('camMute', 0)
     say(wait(lambda: any(x[3] for x in pixels('cluster', a)), 15), '好了自己回来', str(state()))
@@ -500,6 +503,62 @@ def around(q):
     c = link()
     say(wait(lambda: any('已停掉第 4、5、6、7 路' in x for x in logs(c)), 40), '应用突然没了，下次启动把上次留下的录像程序停掉')
 
+
+# ---------------------------------------------------------------- 画面页自己放的
+
+def page(q):
+    """不替网页说话，只换布局，看它自己怎么要、要到了没有、不要了收不收"""
+    c, me = ready('appops set --user {me} {car} SYSTEM_ALERT_WINDOW allow')
+    own = lambda *items, bg='none': {'name': '自检', 'bg': bg, 'items': list(items)}
+    cam = lambda seat, x, y, w, h, **k: dict({'k': 'cam', 'x': x, 'y': y, 'w': w, 'h': h, 'a': 100, 'f': 0, 'p': {'seat': seat}}, **k)
+    q.gear('P')
+    Page('center.html').run("call({act: 'camSet', set: {ring: true}})")
+    say(wait(lambda: told(c)['ring']['on'] and told(c)['hold'] is None, 20), '打开了环视', str(told(c)['ring']))
+    for o in ('cluster', 'hud'):
+        c.do('project', out=o, display=next(x['pick'] for x in c.get('/api/state')['outs'] if x['id'] == o), parked=True)
+        c.do('confirm', out=o)
+    out, hud = Page('out.html?s=cluster'), Page('out.html?s=hud')
+    # 页上的每一块：[哪边, 有没有画面, 写着什么]
+    items = lambda p: p.run("(window.stage && stage.board ? stage.board.all('cam') : []).map(o => [o.q.p.seat, !!o.on, o.say || ''])")
+    lit = lambda p, n: (lambda l: len(l) == n and all(x[1] for x in l))(items(p))
+    lay = lambda *a, **k: c.do('web', set={'cluster': 'own', 'clusterLayout': own(*a, **k)})
+
+    t0 = time.time()
+    c.do('web', set={'cluster': 'cams'})
+    say(wait(lambda: lit(out, 2), 15, .1), '模板“两侧影像”：网页知道两块都有画面', str(items(out)))
+    note(f'换上模板 {time.time() - t0:.1f} 秒后有画面')
+    say(wait(lambda: SKY['left'](*sky('cluster', (612, 130, 952, 356))) and SKY['right'](*sky('cluster', (1200, 130, 1302, 356))), 6), '左边是左，右边是右')
+    (OUT / '画面页-两侧影像.png').write_bytes(emu.ask('shot cluster'))
+    both = [cam('left', 612, 130, 340, 226), cam('right', 780, 130, 340, 226)]
+    for name, l in (('right', both), ('left', both[::-1])):
+        lay(*l)
+        say(wait(lambda: SKY[name](*sky('cluster', (800, 130, 940, 356))) and lit(out, 2), 8), '叠在一起，后面的在上面', f'该是 {name}：{sky("cluster", (800, 130, 940, 356))}，{items(out)}')
+    lay(cam('left', 700, 200, 400, 300, a=70, f=30, fs='lr'))
+    solid = lambda x, y: pixels('cluster', (x - 8, y - 8, x + 8, y + 8))[0][3]
+    say(wait(lambda: solid(900, 350) in range(170, 188) and solid(900, 212) in range(170, 188) and solid(712, 350) < 60 and lit(out, 1), 8), '七成的透明度，只淡左右两边', str([solid(900, 350), solid(900, 212), solid(712, 350)]))
+    lay(cam('left', 700, 200, 400, 300, f=20), bg='theme')
+    say(wait(lambda: SKY['left'](*sky('cluster', (700, 260, 1100, 500))) and lit(out, 1), 10), '有主题打底也露得出来', str(sky('cluster', (700, 260, 1100, 500))))
+    (OUT / '画面页-主题里.png').write_bytes(emu.ask('shot cluster'))
+    c.do('web', set={'hud': 'own', 'hudLayout': own(cam('right', 300, 20, 150, 94), {'k': 'speed', 'x': 100, 'y': 80, 'w': 120, 'h': 80})})
+    say(wait(lambda: lit(hud, 1), 10, .1), 'HUD 上的一小块有画面', str(items(hud)))
+    (OUT / '画面页-HUD.png').write_bytes(emu.ask('shot hud'))
+
+    q.say('camMute', 1 << 4)
+    seen = []
+    def cut():
+        for x in items(out):
+            if x[2] not in seen:
+                seen.append(x[2])
+        return '画面断了' in seen
+    say(wait(cut, 9, .1) and '正在打开' not in seen, '画面停了，网页写上原因', str(seen))
+    q.say('camMute', 0)
+    say(wait(lambda: lit(out, 1), 20, .2), '好了自己回来', str(items(out)))
+    c.do('web', set={'cluster': 'theme', 'hud': 'clean'})
+    users = lambda: {x['id']: x['run']['users'] for x in told(c)['list']}
+    say(wait(lambda: not any(users().values()), 8), '两块屏都换成没有摄像头的，就没人在看了', str(users()))
+
+
+PARTS = {'old': go, 'around': around, 'page': page}
 
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'):

@@ -17,7 +17,8 @@ function Stage(host, which, opt) {
   me.canvas = {base: baseEl, slow: slowEl, fast: fastEl, gl: glEl};
   const img = (src, f) => { if (imgs[src]) { if (imgs[src].ok) f(imgs[src]); else imgs[src].wait.push(f); return; } const i = new Image(); i.wait = [f]; imgs[src] = i; i.onload = () => { i.ok = true; i.wait.forEach(g => g(i)); }; i.onerror = () => { log('图片打不开 ' + src); i.wait.forEach(g => g(null)); }; i.src = base + src; };
   /* dials：主题自己的表也画；scenic：主题的背景要画 */
-  const dials = () => !hud && bg === 'theme', scenic = () => dials() || !hud && bg === 'scene', pick = v => typeof v === 'function' ? v(D, me) : v, reel = () => scenic() && !!th && !!th.photo && me.set.photoSrc === 'list' && (me.set.mediaList || []).length > 0;
+  /* 底图上写着的名字和单位，变了要重画底图 */
+  const face = () => D.pw.id + D.rpmReal + (D.pedal != null), dials = () => !hud && bg === 'theme', scenic = () => dials() || !hud && bg === 'scene', pick = v => typeof v === 'function' ? v(D, me) : v, reel = () => scenic() && !!th && !!th.photo && me.set.photoSrc === 'list' && (me.set.mediaList || []).length > 0;
 
   /* ---- 图片、视频、地图、摄像头。车机上它们在网页底下，网页让出位置；编辑时画个样子代替 */
   const place = r => { const k = hud ? me.set.hudZoom || 1 : 1, dx = hud ? me.set.hudX || 0 : 0, dy = hud ? me.set.hudY || 0 : 0; return [Math.round((r.x - W / 2) * k + W / 2 + dx), Math.round((r.y - H / 2) * k + H / 2 + dy), Math.round(r.w * k), Math.round(r.h * k)]; }, solid = () => !hud && bg !== 'none';
@@ -88,7 +89,7 @@ function Stage(host, which, opt) {
     wipe(); me.window = pick(th.window); under(); wallSet(); dig(); const wd = wallDef();
     if (scenic()) { if (th.scene || wd && !th.photo) img(ART + th.id + '/' + (wd ? wd.pic : th.scene.src || 'scene.webp'), i => { if (th === t0) { me.scene = i; under(); } }); if (th.photo) img(me.set.photo ? 'photo?v=' + me.set.photo : ART + 'photo/scene.webp', i => { if (th === t0) { me.scene = i; under(); } }); }
     if (!d) { ok = true; me.repaint = () => 0; return; }
-    const dim = th.wall ? me.set.wallDim || 0 : 0, paint = f => { gb.clearRect(0, 0, W, H); if (dim) { gb.fillStyle = 'rgba(0,0,0,' + dim + ')'; gb.fillRect(0, 0, W, H); const w = me.mapped && me.window; if (w) gb.clearRect(w.x, w.y, w.w, w.h); } if (f) gb.drawImage(f, 0, 0, W, H); if (th.base) { gb.save(); th.base(gb, D, me); gb.restore(); } cuts.forEach(n => { if (!n.win) Fade.cut(gb, n, 0, 0); }); put(baseV); ok = true; unit = D.pw.id; me.repaint = () => paint(f); };
+    const dim = th.wall ? me.set.wallDim || 0 : 0, paint = f => { gb.clearRect(0, 0, W, H); if (dim) { gb.fillStyle = 'rgba(0,0,0,' + dim + ')'; gb.fillRect(0, 0, W, H); const w = me.mapped && me.window; if (w) gb.clearRect(w.x, w.y, w.w, w.h); } if (f) gb.drawImage(f, 0, 0, W, H); if (th.base) { gb.save(); th.base(gb, D, me); gb.restore(); } cuts.forEach(n => { if (!n.win) Fade.cut(gb, n, 0, 0); }); put(baseV); ok = true; unit = face(); me.repaint = () => paint(f); };
     if (th.frame) img(ART + th.id + '/' + th.frame, i => { if (th === t0) paint(i); }); else paint(null);
   }
   /* 字体用到了才装。装好以前写的字是系统字体，装好后重画一遍 */
@@ -96,7 +97,7 @@ function Stage(host, which, opt) {
   const LOOK0 = {style: 'real', sky: '#8fa6bd', hor: '#d9e2ea', gnd: '#4a4d50', key: '#ffffff', keyDir: [-.45, .75, .35], box: 1.5, exposure: 1, ground: 1, g: [0, 0, 1, 0], c0: '#22262b', c1: '#ffffff', c2: '#33383e', fade: [6, 16, 1, 1], shadow: 1, reflect: 0, line: '#58e0ff', fill: 1, stripe: null, paint: null, outline: 0, glow: 1, beam: '#fff1da', bg: null, other: null};
   let given = null, text = ''; me.config = function (s) {
     if (s === given && th) return; given = s; const n = JSON.stringify(s); if (n === text && th) return; text = n; if (me.set.motion === false) tired = false; me.set = s; if (dress) dress(s);
-    if (hud) { host.style.transformOrigin = '50% 50%'; host.style.transform = 'translate(' + (s.hudX || 0) + 'px,' + (s.hudY || 0) + 'px) scale(' + (s.hudZoom || 1) + ')'; light(); holeKey = camKey = ''; } me.use();
+    if (hud) { host.style.transformOrigin = '50% 50%'; host.style.transform = 'translate(' + (s.hudX || 0) + 'px,' + (s.hudY || 0) + 'px) scale(' + (s.hudZoom || 1) + ')'; light(); holeKey = camKey = null; } me.use();
   };
 
   /* ---- 镜头：行驶时跟在车后，停下来绕着看，开了哪扇门就转到哪边 */
@@ -130,7 +131,7 @@ function Stage(host, which, opt) {
     const t0 = performance.now(); ticks++; pace(t0); dtc += D.dt; if (!th || !ok) return;
     /* HUD、编辑时和停着的时候，一秒画 30 次就够 */
     if (!opt.now && !veil && me.boot >= 1 && (hud || me.edit || D.park && !D.anyOpen) && t0 - drawn < 28) return; drawn = t0; const dt = Math.min(.1, dtc); dtc = 0;
-    if (unit !== D.pw.id && dials()) me.repaint(); const mapped = !!me.map(); if (mapped !== me.mapped) { me.mapped = mapped; glV.style.visibility = mapped && !board.find('car3d') ? 'hidden' : ''; cutKey = null; }
+    if (unit !== face() && dials()) me.repaint(); const mapped = !!me.map(); if (mapped !== me.mapped) { me.mapped = mapped; glV.style.visibility = mapped && !board.find('car3d') ? 'hidden' : ''; cutKey = null; }
     const l = natives(), k = JSON.stringify(l.map(n => [n.i, n.x, n.y, n.w, n.h, n.a, n.f, n.fs])); if (k !== cutKey) { cutKey = k; cuts = l; if (!hud) under(); dig(); wallAt = 0; if (dials()) me.repaint(); slowKey = ''; } hole();
     n3++; if (car && car.ready && me.box && (!me.mapped || board.find('car3d')) && !(half && n3 & 1)) { drive3d(half ? dt * 2 : dt); put(glV); }
     if (wallOn && t0 - wallAt >= (Soft.three ? 62 : me.edit ? 60 : q < .9 ? 46 : 30)) { const s = Live.step || Math.min(.1, wallAt ? (t0 - wallAt) / 1000 : .033); wallAt = t0; if (Live.at != null) wall.clock(Live.at); wall.draw(D, s, {holes: cuts.slice(0, 4), intro: me.boot, car: !board.find('car3d')}); put(wallV); }

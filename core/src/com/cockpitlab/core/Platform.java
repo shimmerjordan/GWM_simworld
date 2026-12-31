@@ -129,6 +129,8 @@ public interface Platform extends Guard.Clock {
 
     /** 车外 QNX 的地址，“主机:端口” */
     String qnx();
+    /** 车内总线的名字服务可能在哪，“主机:端口”。没有就是空的 */
+    default List<String> bus() { return java.util.Collections.<String>emptyList(); }
     /** 本机 ADB 的端口 */
     int adbPort();
     /** 把平台这边能读的参数一项一项交给 shelf。在后台线程上调用，可以慢 */

@@ -354,7 +354,9 @@ public final class Cams implements Eyes.Back, Around.Host {
         String s = trouble();
         if (s != null || c.prefs.num(tally(), 0) >= 1) return s;
         Boolean p = c.truth.parked(c.pf.up());
-        // 环视要在仪表系统里启动程序，头一次必须确实知道车停着
+        SignalStore.Val g = c.truth.last(Sig.GEAR);
+        // 环视要在仪表系统里启动程序，头一次必须确实知道车停着。挡位断了几秒，parked 就只看车速，等红灯也算停着，这里不算
+        if (ring() && Boolean.TRUE.equals(p) && g != null && !"P".equals(g.text)) p = Boolean.FALSE;
         return Boolean.FALSE.equals(p) ? "第一次打开摄像头，先停好车、挂 P 挡" : p == null && ring() ? "第一次打开环视，要先知道车停着。到“设置”页连上实车数据，挂 P 挡再打开" : null;
     }
 

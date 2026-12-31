@@ -28,6 +28,7 @@ public final class VirtualCar {
     /** 人能动的东西，名字就是页面上控件的名字 */
     private final Map<String, Double> in = new TreeMap<>();
     private String scene = "city";
+    private double rpm, foot;
     private double t, v, a, steer, yaw, x, y, heading = 90, odo = 12680.7, trip, kw, push, amps, volt = 368, fuelUse, used, temp = 14.5, blinkAt = -1;
     private int gear = 1, eng, blink, edges;
     private boolean on = true, logOff;
@@ -65,6 +66,20 @@ public final class VirtualCar {
                 "tp0", 238, "tp1", 236, "tp2", 241, "tp3", 240, "acc", 0, "accSet", 80, "pitch", 0, "roll", 0, "traffic", 1, "lanes", 1, "nav", 1, "music", 1, "power", 1,
                 "steerHeat", 0, "acOn", 0, "acFan", 2};
         for (int i = 0; i < d.length; i += 2) in.put((String) d[i], ((Number) d[i + 1]).doubleValue());
+    }
+
+    private static final double[] AT = {0, 5.288, 3.243, 2.252, 1.636, 1.211, 1, 0.867, 0.717, 0.598};
+
+    /** 总线上的几个数，给 FakeBus 用 */
+    synchronized double bus(String k) {
+        switch (k) {
+            case "rpm": return on ? rpm : 0;
+            case "pedal": return foot;
+            case "throttle": return eng == 2 ? 6 + foot * 0.8 : 0;
+            case "torque": return eng == 2 ? 12 + foot * 0.7 : 0;
+            case "steer": return steer;
+            default: return k.length() == 2 && k.charAt(0) == 'w' ? Math.abs(v + yaw * 0.8 * (k.charAt(1) % 2 == 0 ? 1 : -1)) * 3.6 : 0;
+        }
     }
 
     private double in(String k) { return in.getOrDefault(k, 0.0); }
@@ -147,6 +162,10 @@ public final class VirtualCar {
         trip += Math.abs(way) / 1000;
         shift(thr);
         energy(dt, pull, brk);
+        foot += (thr * 100 - foot) * Math.min(1, dt / 0.08);
+        // 起步时变矩器在滑，转速不低于一千多
+        rpm += ((eng == 0 ? 0 : Math.max(v < 1 ? 980 : 1150, v / 2.5186 * 60 * 4.1 * (gear > 0 ? AT[gear] : 0)) + thr * 260) - rpm) * Math.min(1, dt / 0.18);
+        if (rpm < 1) rpm = 0;
         blinker();
         around(dt);
         if (!logOff) { if (on) write(); else if (every("off", 30)) avasOther(); }

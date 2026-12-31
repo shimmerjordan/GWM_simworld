@@ -237,6 +237,7 @@ final class CarEyes implements Eyes {
     void lose(String where) {
         CamPane.Place p = places.remove(where);
         if (p == null) return;
+        p.over = true;
         app.cockpit().cams.unspot(where);
         // 画布等那边用完了再放
         if (p.s != null) optics().h.post(p.s::release);

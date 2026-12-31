@@ -213,8 +213,9 @@ public final class FakeQnx implements Closeable {
             if (spam) for (int k = 0; k < 3; k++) log("avasSvr.1753217", "slog", "[onBroadcast][507]onBroadcast msg_code:" + new int[]{38084352, 36779904, 10555376}[k] + ".");
             if (i % 50 == 0) log("GAUGE.614475", "GAUGE", "ProcessNewEnergy energyPre.PowerPointer 100 energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent "
                     + Math.round(get("soc")) + " energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254");
+            // 这里的 gear 是挡杆的位置
             if (i % 300 == 0) log("avasSvr.1753217", "slog", String.format(Locale.US, "[writeData][358][AVAS-OTHER]receive mode:2, gear:%d, speed:%.3f, speedValid:1, engineRuning:%d, power mode:2, powermodValid:1",
-                    (int) get("gear"), get("speed"), get("rpm") > 0 ? 1 : 0));
+                    (int) get(car.containsKey("lever") ? "lever" : "gear"), get("speed"), get("rpm") > 0 ? 1 : 0));
         }
     }
 
@@ -521,6 +522,8 @@ public final class FakeQnx implements Closeable {
         FakeQnx q = new FakeQnx(a.length > 0 ? Integer.parseInt(a[0]) : 18323, true);
         q.screens(List.of(new com.cockpitlab.core.Platform.Screen(0, "cluster", 1920, 720, 160, false, true), new com.cockpitlab.core.Platform.Screen(1, "hud", 480, 240, 160, false, true)));
         q.put("soc", 71);
+        FakeBus bus = new FakeBus(18401);
+        bus.car = k -> k.equals("steer") ? 5.3 : q.get(k);
         Gate.open(46104);
         Gate.open(46001);
         System.out.println("假的 QNX 在 " + q.port() + " 端口" + (a.length > 1 ? "，重放 " + a[1] : ""));

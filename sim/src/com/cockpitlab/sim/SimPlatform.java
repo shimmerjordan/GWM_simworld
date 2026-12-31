@@ -46,6 +46,8 @@ public final class SimPlatform implements Platform {
         /** 假 QNX 和假 ADB 在哪里。默认是没人听的端口，等于没开 */
         public volatile String qnx = "127.0.0.1:1";
         public volatile int adb = 1;
+        /** 假的车内总线在哪，空的就是没有 */
+        public volatile List<String> bus = List.of();
         /** 读到叫这个名字的参数时一直不回来 */
         volatile String stuck = "";
         /** 应用自己的更新，只有测试里有 */
@@ -209,6 +211,7 @@ public final class SimPlatform implements Platform {
     }
 
     @Override public String qnx() { return m.qnx; }
+    @Override public List<String> bus() { return m.bus; }
     @Override public int adbPort() { return m.adb; }
 
     @Override public void collect(Capture.Shelf shelf) {

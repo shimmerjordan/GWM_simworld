@@ -83,6 +83,7 @@ final class T {
         CapTests.add();
         TellTests.add();
         LiveTests.add();
+        BusTests.add();
         BoardTests.add();
         UpTests.add();
         CamTests.add();

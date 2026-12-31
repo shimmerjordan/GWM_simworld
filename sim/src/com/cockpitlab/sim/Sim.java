@@ -68,6 +68,11 @@ public final class Sim {
         return q;
     }
 
+    FakeBus bus;
+
+    /** 给这台虚拟车接上假的车内总线 */
+    void bus(FakeBus b) { bus = b; machine.bus = List.of(b.address()); }
+
     /** 给这台虚拟车打开“USB 调试” */
     public FakeAdbd adb(FakeAdbd a) { machine.adb = a.port(); return a; }
 

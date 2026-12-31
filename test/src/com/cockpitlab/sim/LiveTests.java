@@ -499,9 +499,10 @@ final class LiveTests {
             FakeQnx q = new FakeQnx(0, false);
             Sim s = new Sim(tmp(), UiTests.SCREENS);
             s.qnx(q);
+            s.bus(new FakeBus());
             WebSim w = new WebSim(s, q, new File("web"), caps);
             int port = w.start(0);
-            s.onStart = c -> { c.foregroundOnly(false); c.qnxLink(true); };
+            s.onStart = c -> { c.foregroundOnly(false); c.prefs.set("busGood", 3); c.qnxLink(true); };
             s.start();
             String at = "http://127.0.0.1:" + port;
             g.test("只给本机的仿真页面用，读不到别的文件", () -> {
@@ -523,6 +524,7 @@ final class LiveTests {
                 yes(String.valueOf(((List<?>) v.get("gear")).get(0)).startsWith("D"), "挡位 " + v.get("gear"));
                 for (String k : new String[]{"power", "output", "steer", "soc", "fuel", "odo", "volt", "eng", "hyb", "mode", "four", "tgt", "dFL"}) yes(v.containsKey(k), "没有 " + k);
                 until(at, "动力表动了", 15000, x -> num(x, "output") > 3);
+                until(at, "发动机转起来，转速和油门从总线上来", 25000, x -> num(x, "eng") == 2 && num(x, "rpm") > 1000 && num(x, "pedal") > 1 && num(x, "torque") > 5);
             });
             g.test("虚拟车自己开一个小时：红灯会停，不会停着不走", () -> {
                 try (FakeQnx f = new FakeQnx(0, false)) {

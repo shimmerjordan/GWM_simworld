@@ -229,6 +229,11 @@ final class AroundLive {
                     c.s.machine.advance(9000);
                     yes(String.valueOf(c.cams().get("hold")).contains("实车数据"), "不知道停没停也没拦：" + c.cams().get("hold"));
                     eq(409, NetTests.code(() -> c.phone(4)));
+                    // 等红灯时挡位断了几秒：别处当它停着，这里不算
+                    c.s.app().feed(Sig.SPEED, 0, "自检", 10);
+                    eq(true, c.s.app().truth.parked(c.s.app().pf.up()));
+                    yes(String.valueOf(c.cams().get("hold")).contains("挂 P 挡"), "挂着 D 挡等红灯也放行了：" + c.cams().get("hold"));
+                    eq(409, NetTests.code(() -> c.phone(4)));
                     eq(0, c.q.recorded.get());
                 }
             });

@@ -47,6 +47,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -433,6 +434,8 @@ final class AndroidPlatform implements Platform {
     private static final boolean EMULATOR = Build.HARDWARE.contains("ranchu") || Build.HARDWARE.contains("goldfish");
 
     @Override public String qnx() { return EMULATOR ? "10.0.2.2:18323" : "193.18.1.200:23"; }
+    // 车机自己连的是前一个地址；后一个是同一台机器，日志走的就是它
+    @Override public List<String> bus() { return Arrays.asList(EMULATOR ? new String[]{"10.0.2.2:18401"} : new String[]{"193.18.2.100:60001", "193.18.1.200:60001"}); }
     @Override public int adbPort() { return 5555; }
     @Override public void collect(Capture.Shelf s) { new Collect(app, this).all(s); }
     @Override public Closeable watch(Tape t) { return new Watch(app, t); }

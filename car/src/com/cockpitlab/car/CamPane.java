@@ -64,16 +64,21 @@ abstract class CamPane {
         final Surface s;
         private final Say to;
         private String why = "", said;
-        private boolean on;
+        /** 现在有画面；这一次开起来以后有过画面 */
+        private boolean on, was;
+        /** 不要了，别再说话：同一个名字可能已经给了新的一块 */
+        boolean over;
 
         Place(Surface s, Say to) { this.s = s; this.to = to; }
 
         void why(String t) { why = t; say(); }
-        void on(boolean v) { on = v; say(); }
+        void on(boolean v) { on = v; was |= v; say(); }
+        /** 从头开一次 */
+        void open() { was = false; on(false); }
 
         private void say() {
-            String t = on ? "" : !why.isEmpty() ? why : s == null ? "" : "正在打开";
-            if (t.equals(said)) return;
+            String t = on ? "" : !why.isEmpty() ? why : s == null ? "" : was ? "画面停了" : "正在打开";
+            if (over || t.equals(said)) return;
             said = t;
             to.say(t);
         }
@@ -87,7 +92,7 @@ abstract class CamPane {
         Slot(Eyes.Pane p, final Place at, final Optics optics, Size size, float wider, Eyes.Back back) {
             super(p);
             this.optics = optics;
-            at.on(false);
+            at.open();
             out = new Shown(p, at.s, 0, 0, back) {
                 private boolean lit;
                 private void lit(boolean v) { if (v != lit) { lit = v; ui.post(() -> at.on(v)); } }

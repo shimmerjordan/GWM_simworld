@@ -67,6 +67,7 @@ public final class SimMain {
         FakeQnx q = qnx();
         if (q == null) return;
         s.qnx(q);
+        try { s.bus(new FakeBus()); } catch (java.io.IOException e) { System.err.println("假的总线没起来：" + e.getMessage()); }
         WebSim w = new WebSim(s, q, new File(home, "web"), caps);
         int got;
         try { got = w.start(port); }
@@ -83,6 +84,8 @@ public final class SimMain {
             if (first[0]) { c.guard.leaveSafeMode(); c.unlock("cluster"); c.unlock("hud"); }
             first[0] = false;
             c.foregroundOnly(false);
+            // 头一次读总线要停稳，仿真器里不用等
+            c.prefs.set("busGood", 3);
             c.qnxLink(true);
             for (String out : new String[]{"cluster", "hud"}) {
                 Platform.Screen x = c.target(out);

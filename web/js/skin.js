@@ -16,6 +16,11 @@ const K2 = {
   /* 开机时表走一个来回，数字不跟着走 */
   sweep: (k, S) => S.sweep > 0 ? Math.max(k, S.sweep) : k,
   rpm: D => D.rpmEst == null ? '--' : '' + D.rpmEst,
+  /* 小格子里放转速。大表已经是转速时放油门，没有油门就放电功率 */
+  side(D) {
+    if (D.pw.id !== 'rpm') return {name: D.rpmReal ? '转速' : '估算转速', u: 'rpm', text: K2.rpm(D), k: Math.min(1, (D.rpmEst || 0) / 6000)};
+    return D.pedal != null ? {name: '油门', u: '%', text: P2.n(D.pedalF), k: D.pedalF / 100} : {name: '电功率', u: 'kW', text: D.pwr == null ? '--' : P2.n(D.pwrF), k: Math.min(1, Math.abs(D.pwrF) / 150)};
+  },
   /* 最下面一排：电、油、挡位、总里程。f 是字体 */
   foot(g, D, c, f) {
     const o = {f, a: 'l', line: ['rgba(0,0,0,.55)', 4]}, one = (x, ic, v, km, col) => { const hot = v != null && v <= 10; P2.icon(g, ic, x, 612, 27, hot ? c.rd : c.tx, {lw: 2}); const w = P2.t(g, P2.n(v) + '%', x + 22, 612, 23, hot ? c.rd : col, o); P2.t(g, P2.n(km) + ' km', x + 32 + w, 612, 21, c.tx, Object.assign({}, o, {max: 104})); P2.rr(g, x + 22, 629, 168, 5, 2.5); g.fillStyle = 'rgba(255,255,255,.22)'; g.fill(); if (v > 0) { P2.rr(g, x + 22, 629, Math.max(5, 168 * Math.min(1, v / 100)), 5, 2.5); g.fillStyle = hot ? c.rd : col; g.fill(); } };
@@ -43,7 +48,7 @@ SKINS.armor = {
     for (const [x, y, w] of [[256, 152, 304], [226, 203, 334], [1360, 152, 304], [1360, 203, 334]]) A.box(g, c, x, y, w, 43, 11); for (const x of [252, 1316]) { K2.cut(g, x, 476, 352, 42, 0, 0, 12, 12); g.fillStyle = 'rgba(4,12,22,.82)'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = P2.rgba(c.ac, .4); g.stroke(); g.fillStyle = P2.rgba(c.ac, .35); g.fillRect(x + 175, 485, 1.5, 24); }
     for (const [b, a, e] of [[A.L, '车速', 'SPEED'], [A.R, D.pw.name, 'POWER']]) { const [x, y, w, h] = b; A.box(g, c, x, y, w, h, 20); P2.t(g, a, x + 34, y + 26, 25, c.tx, {a: 'l'}); P2.t(g, e, x + w - 74, y + 27, 22, c.ok, K2.tech({a: 'r', ls: 1})); K2.slash(g, x + w - 62, y + 13, 7, 22, c.a2, 4); g.fillStyle = P2.rgba(c.ac, .35); g.fillRect(x + 22, y + 46, w - 44, 1.5); K2.hatch(g, x + 24, y + 162, w - 50, 20, 46, 6, 0, 1, 'rgba(150,190,210,.26)'); }
     P2.t(g, 'km/h', A.L[0] + 338, A.L[1] + 116, 30, c.ok, K2.tech()); [0, 60, 120, 180, 240].forEach((v, i) => P2.t(g, v, A.L[0] + 27 + 344 * i / 4, A.L[1] + 194, 17, i > 2 ? c.a2 : c.tx, K2.tech())); D.pw.marks.forEach((v, i) => P2.t(g, v, A.R[0] + 27 + 344 * i / 7, A.R[1] + 194, 17, i < 2 ? c.ok : i > 5 ? c.a2 : c.tx, K2.tech())); P2.t(g, D.pw.u, A.R[0] + 338, A.R[1] + 116, 30, c.ok, K2.tech({max: 60}));
-    if (!S.mapped) for (const x of [674, 1120]) A.box(g, c, x, 149, 132, 42, 10); A.box(g, c, 772, 588, 376, 50, 12); P2.t(g, '推算转速', 806, 607, 21, c.tx, {a: 'l'}); P2.t(g, 'rpm', 1096, 608, 21, c.a2, K2.tech()); K2.hatch(g, 806, 624, 310, 7, 50, 2, 0, 1, 'rgba(150,190,210,.28)');
+    if (!S.mapped) for (const x of [674, 1120]) A.box(g, c, x, 149, 132, 42, 10); A.box(g, c, 772, 588, 376, 50, 12); P2.t(g, K2.side(D).name, 806, 607, 21, c.tx, {a: 'l'}); P2.t(g, K2.side(D).u, 1096, 608, 21, c.a2, K2.tech()); K2.hatch(g, 806, 624, 310, 7, 50, 2, 0, 1, 'rgba(150,190,210,.28)');
     P2.t(g, '电池电压', 280, 175, 21, c.tx, {a: 'l'}); P2.t(g, '驾驶模式', 252, 226, 21, c.tx, {a: 'l'}); P2.t(g, '电池电流', 1384, 175, 21, c.tx, {a: 'l'}); P2.t(g, '混动', 1384, 226, 21, c.tx, {a: 'l'}); for (const x of [384, 1488]) K2.hatch(g, x, 165, 56, 17, 8, 3, 0, 1, P2.rgba(c.ok, .55)); [['左前', 274], ['左后', 448], ['右前', 1338], ['右后', 1512]].forEach(q => P2.t(g, q[0], q[1], 498, 20, c.dm, {a: 'l'}));
   },
   slow(g, D, S, c) {
@@ -55,7 +60,7 @@ SKINS.armor = {
     const A = this, L = A.L, R = A.R, p = D.pw.on ? D.pw.p : 0, z = K2.pos(0), k = K2.pos(p), s = K2.sweep(Math.min(1, D.spdF / 240), S); K2.hatch(g, L[0] + 24, L[1] + 162, 348, 20, 46, 6, 0, s, D.over ? c.rd : c.tx);
     if (S.sweep > 0) K2.hatch(g, R[0] + 24, R[1] + 162, 348, 20, 46, 6, 0, S.sweep, c.tx); else if (p < 0) K2.hatch(g, R[0] + 24, R[1] + 162, 348, 20, 46, 6, k - .005, z, c.ok); else if (p > .5) K2.hatch(g, R[0] + 24, R[1] + 162, 348, 20, 46, 6, z, k, p > 90 ? c.a2 : c.tx);
     P2.big(g, 'arS', D.kmh, L[0] + 172, L[1] + 104, 118, D.over ? c.rd : c.tx, K2.tech({max: 220})); P2.big(g, 'arP', D.pw.text, R[0] + 172, R[1] + 104, 106, p < 0 ? c.ok : c.tx, K2.tech({max: 220}));
-    P2.big(g, 'arR', K2.rpm(D), 1010, 607, 30, c.tx, K2.tech({max: 100})); if (D.rpmEst > 0 || S.sweep > 0) K2.hatch(g, 806, 624, 310, 7, 50, 2, 0, K2.sweep(Math.min(1, (D.rpmEst || 0) / 6000), S), c.a2);
+    P2.big(g, 'arR', K2.side(D).text, 1010, 607, 30, c.tx, K2.tech({max: 100})); if (K2.side(D).k > .01 || S.sweep > 0) K2.hatch(g, 806, 624, 310, 7, 50, 2, 0, K2.sweep(K2.side(D).k, S), c.a2);
   }
 };
 
@@ -71,7 +76,7 @@ SKINS.ring = {
       if (s) { const z = A.A0 + 270 * K2.pos(0); P2.arc(g, x, y, 156, A.A0, z, 12, 'rgba(53,224,160,.30)'); P2.ticks(g, x, y, 138, 148, A.A0, A.A1, 35, 1.6, 'rgba(255,255,255,.7)', 5); P2.ticks(g, x, y, 132, 148, A.A0, A.A1, 7, 3, '#fff'); P2.nums(g, x, y, 112, A.A0, A.A1, D.pw.marks, 20, i => i < 2 ? c.ok : i > 5 ? c.ac : c.tx, K2.tech()); }
       else { P2.ticks(g, x, y, 138, 148, A.A0, A.A1, 48, 1.6, 'rgba(255,255,255,.7)', 6); P2.ticks(g, x, y, 132, 148, A.A0, A.A1, 8, 3, '#fff'); P2.nums(g, x, y, 112, A.A0, A.A1, [0, 30, 60, 90, 120, 150, 180, 210, 240], 20, i => i > 5 ? c.ac : c.tx, K2.tech()); }
       P2.t(g, s ? D.pw.name : '车速', x, y - 56, 20, c.tx); P2.t(g, s ? D.pw.u : 'km/h', x, y + 56, 22, c.tx, K2.tech()); K2.slash(g, x - 27, y + 80, 10, 15, c.ac); P2.t(g, s ? 'POWER' : 'SPEED', x, y + 112, 17, c.tx, K2.tech({ls: 1})); });
-    P2.poly(g, [[790, 588], [1140, 588], [1124, 638], [774, 638]]); g.fillStyle = 'rgba(14,8,16,.86)'; g.fill(); g.fillStyle = c.ac; g.fillRect(790, 587, 120, 3); P2.t(g, '推算转速', 806, 608, 21, c.tx, {a: 'l'}); P2.t(g, 'rpm', 1096, 609, 21, c.ac, K2.tech()); K2.hatch(g, 800, 625, 318, 7, 54, 2, 0, 1, 'rgba(255,255,255,.24)');
+    P2.poly(g, [[790, 588], [1140, 588], [1124, 638], [774, 638]]); g.fillStyle = 'rgba(14,8,16,.86)'; g.fill(); g.fillStyle = c.ac; g.fillRect(790, 587, 120, 3); P2.t(g, K2.side(D).name, 806, 608, 21, c.tx, {a: 'l'}); P2.t(g, K2.side(D).u, 1096, 609, 21, c.ac, K2.tech()); K2.hatch(g, 800, 625, 318, 7, 54, 2, 0, 1, 'rgba(255,255,255,.24)');
   },
   slow(g, D, S, c) {
     const L = {a: 'l'}, v = {a: 'r', f: F.tech}; P2.t(g, '驾驶模式', 324, 167, 20, c.dm, L); P2.t(g, (D.mode || '--') + ' · ' + (D.four || '--'), 552, 167, 22, c.tx, {a: 'r', max: 140}); P2.t(g, '电池', 306, 201, 20, c.dm, L); P2.t(g, P2.n(D.volt) + ' V   ' + P2.n(D.amp) + ' A', 548, 201, 23, c.tx, v);
@@ -82,7 +87,7 @@ SKINS.ring = {
     const A = this, k = K2.sweep(Math.min(1, D.spdF / 240), S), p = D.pw.on ? D.pw.p : 0, z = K2.pos(0), q = S.sweep > 0 ? S.sweep : K2.pos(p), dg = x => A.A0 + 270 * x; if (k > .003) P2.arc(g, A.C[0][0], A.C[0][1], 156, A.A0, dg(k), 12, D.over ? '#ffd0c8' : c.ac); if (Math.abs(q - z) > .004) P2.arc(g, A.C[1][0], A.C[1][1], 156, dg(z), dg(q), 12, q < z ? c.ok : c.ac);
     [[0, k], [1, q]].forEach(n => P2.needle(g, 'rgN', A.C[n[0]][0], A.C[n[0]][1], dg(n[1]), 166, 40, c.ac, x => { x.shadowColor = '#ff3b5c'; x.shadowBlur = 10; x.fillStyle = '#fff'; P2.poly(x, [[0, -128], [-9, -164], [9, -164]]); x.fill(); }));
     P2.big(g, 'rgS', D.kmh, A.C[0][0], A.C[0][1] + 4, 88, D.over ? '#ff8a7a' : c.tx, K2.tech({max: 170})); P2.big(g, 'rgP', D.pw.text, A.C[1][0], A.C[1][1] + 4, 82, p < 0 ? c.ok : c.tx, K2.tech({max: 170}));
-    P2.big(g, 'rgR', K2.rpm(D), 1010, 608, 30, c.tx, K2.tech({max: 100})); if (D.rpmEst > 0 || S.sweep > 0) K2.hatch(g, 800, 625, 318, 7, 54, 2, 0, K2.sweep(Math.min(1, (D.rpmEst || 0) / 6000), S), c.ac);
+    P2.big(g, 'rgR', K2.side(D).text, 1010, 608, 30, c.tx, K2.tech({max: 100})); if (K2.side(D).k > .01 || S.sweep > 0) K2.hatch(g, 800, 625, 318, 7, 54, 2, 0, K2.sweep(K2.side(D).k, S), c.ac);
   }
 };
 
@@ -101,7 +106,7 @@ SKINS.arc = {
     const z = K2.pos(0); A.band(g, 0, z, -22, 16, 'rgba(60,140,255,.42)'); A.band(g, z, K2.pos(90), -22, 16, 'rgba(90,150,230,.28)'); A.band(g, K2.pos(90), 1, -22, 16, 'rgba(255,79,154,.36)'); const q = A.walk(); g.beginPath(); q.forEach((a, i) => { const x = a[0] + a[2] * 21, y = a[1] + a[3] * 21; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.lineWidth = 3; g.strokeStyle = P2.lg(g, 222, 0, 1000, 0, [c.ac, '#8fd8ff', c.a2]); g.stroke();
     D.pw.marks.forEach((v, i) => { const a = A.spot(i / 7), x = a[0] + a[2] * 46, y = a[1] + a[3] * 46; P2.t(g, v, x, y, 28, i < 2 ? c.ac : i > 5 ? c.a2 : c.tx, K2.tech({italic: 1})); });
     P2.poly(g, [[284, 150], [664, 150], [646, 188], [262, 188]]); g.fillStyle = P2.lg(g, 262, 0, 664, 0, [c.tag, [.8, '#c8ff3a'], '#ff4fa8']); g.fill(); g.fillStyle = 'rgba(5,6,24,.9)'; for (const x of [618, 632]) { P2.poly(g, [[x + 16, 150], [x + 20, 150], [x + 2, 188], [x - 2, 188]]); g.fill(); }
-    for (const [x, t, u, k] of [[266, '推算转速', 'rpm', c.a2], [602, '电池', 'V · A', c.ac]]) { P2.poly(g, [[x + 14, 500], [x + 312, 500], [x + 298, 566], [x, 566]]); g.fillStyle = 'rgba(8,12,38,.78)'; g.fill(); g.fillStyle = k; g.fillRect(x + 14, 499, 96, 3); P2.t(g, t, x + 28, 520, 20, c.dm, {a: 'l'}); P2.t(g, u, x + 288, 521, 18, k, K2.tech({a: 'r'})); K2.hatch(g, x + 16, 553, 278, 7, 48, 2, 0, 1, 'rgba(150,180,255,.24)'); }
+    for (const [x, t, u, k] of [[266, K2.side(D).name, K2.side(D).u, c.a2], [602, '电池', 'V · A', c.ac]]) { P2.poly(g, [[x + 14, 500], [x + 312, 500], [x + 298, 566], [x, 566]]); g.fillStyle = 'rgba(8,12,38,.78)'; g.fill(); g.fillStyle = k; g.fillRect(x + 14, 499, 96, 3); P2.t(g, t, x + 28, 520, 20, c.dm, {a: 'l'}); P2.t(g, u, x + 288, 521, 18, k, K2.tech({a: 'r'})); K2.hatch(g, x + 16, 553, 278, 7, 48, 2, 0, 1, 'rgba(150,180,255,.24)'); }
     P2.t(g, 'km/h', 690, 446, 38, c.ac, K2.tech({italic: 1, a: 'l'})); P2.poly(g, [[704, 330], [962, 330], [946, 374], [688, 374]]); g.fillStyle = 'rgba(8,12,38,.78)'; g.fill(); g.lineWidth = 2; g.strokeStyle = P2.rgba(c.ac, .7); g.stroke(); P2.icon(g, 'bolt', 722, 352, 25, c.ac); P2.t(g, D.pw.name, 740, 353, 21, c.tx, {a: 'l'}); P2.t(g, D.pw.u, 932, 354, 20, c.ac, K2.tech({a: 'r'}));
   },
   slow(g, D, S, c) {
@@ -111,8 +116,8 @@ SKINS.arc = {
   },
   fast(g, D, S, c) {
     const A = this, p = D.pw.on ? D.pw.p : 0, z = K2.pos(0), h = K2.pos(90), k = S.sweep > 0 ? S.sweep : K2.pos(p); if (k < z - .004) A.band(g, k, z, -22, 16, c.ok); else if (k > z + .004) { A.band(g, z, Math.min(k, h), -22, 16, c.a3); if (k > h) A.band(g, h, k, -22, 16, c.a2); } const a = A.spot(k); g.beginPath(); g.moveTo(a[0] - a[2] * 28, a[1] - a[3] * 28); g.lineTo(a[0] + a[2] * 24, a[1] + a[3] * 24); g.lineWidth = 5; g.strokeStyle = '#fff'; g.stroke();
-    P2.big(g, 'acS', D.kmh, 530, 408, 196, D.over ? c.rd : c.tx, K2.tech({max: 330, italic: 1})); P2.big(g, 'acP', D.pw.text, 872, 353, 30, p < 0 ? c.ok : c.tx, K2.tech({max: 70, italic: 1})); P2.big(g, 'acR', K2.rpm(D), 484, 535, 32, c.tx, K2.tech({max: 120, italic: 1}));
-    if (D.rpmEst > 0 || S.sweep > 0) K2.hatch(g, 282, 553, 278, 7, 48, 2, 0, K2.sweep(Math.min(1, (D.rpmEst || 0) / 6000), S), c.a2);
+    P2.big(g, 'acS', D.kmh, 530, 408, 196, D.over ? c.rd : c.tx, K2.tech({max: 330, italic: 1})); P2.big(g, 'acP', D.pw.text, 872, 353, 30, p < 0 ? c.ok : c.tx, K2.tech({max: 70, italic: 1})); P2.big(g, 'acR', K2.side(D).text, 484, 535, 32, c.tx, K2.tech({max: 120, italic: 1}));
+    if (K2.side(D).k > .01 || S.sweep > 0) K2.hatch(g, 282, 553, 278, 7, 48, 2, 0, K2.sweep(K2.side(D).k, S), c.a2);
   }
 };
 /* 主题里用：把一套表和颜色拼成主题要的几个函数 */
