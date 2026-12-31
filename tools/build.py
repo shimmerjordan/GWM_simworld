@@ -307,7 +307,7 @@ def ladder():
     start = {m: {f'{m}/src/com/cockpitlab/{m}/App.java': ('super.onCreate();', 'super.onCreate(); if (true) throw new IllegalStateException("自检：一启动就闪退");')} for m in ('car', 'phone')}
     for m, api in (('car', 28), ('phone', 35)):
         for k, kw in {'old': dict(code=1, ver='0.0.1'), 'new': {}, 'crash': dict(code=901, ver='9.0.1', twist=start[m]),
-                      'blank': dict(code=902, ver='9.0.2', twist={'web/center.html': ('<div id=car>', '<!--')}), 'moved': dict(code=903, ver='9.0.3', frame='另一份清单')}.items():
+                      'blank': dict(code=902, ver='9.0.2', twist={'web/center.html': ('<div id=link></div>', '<!--')}), 'moved': dict(code=903, ver='9.0.3', frame='另一份清单')}.items():
             if m == 'car' or k != 'blank':
                 EXTRA[f'{m}-{k}'] = lambda m=m, api=api, k=k, kw=kw: apk(f'{m}-{k}', m, api, '26', f'up-{m}-{k}', debug=True, site=site, **kw)
 

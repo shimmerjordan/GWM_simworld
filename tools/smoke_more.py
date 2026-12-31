@@ -8,7 +8,6 @@
 
 截图放在 out/smoke/ 里。
 """
-import base64
 import json
 import re
 import subprocess
@@ -16,11 +15,10 @@ import sys
 import threading
 import time
 import traceback
-from pathlib import Path
 
 import emu
 import smoke
-from smoke import CAR, OUT, adb, finish, note, nodes, press, say, sh, shot, tap
+from smoke import CAR, OUT, adb, finish, note, nodes, press, say, sh, shot
 from smoke_cam import Page, Qnx, pixels, ready, wait
 
 HVAC, PROPS = 'com.gwm.app.hvac', 'com.cockpitlab.props'
@@ -220,9 +218,8 @@ def map_(c, q, me):
 
 def media(c, q, me):
     """图片视频：H.265 和 H.264 都放得动，透明度、边缘、层次对"""
-    here = Path(sys.argv[0]).resolve().parent.parent / 'out/smoke'
     for n in ('h265.mp4', 'h264.mp4'):
-        c.push((here / n).read_bytes(), 'media', n)
+        c.push((smoke.ROOT / 'test/props/video' / n).read_bytes(), 'media', n)
     page = cluster(c)
     box = (640, 160, 1280, 520)
 
@@ -272,7 +269,7 @@ def music(c, q, me):
 
 def navi(c, q, me):
     """假的高德走一段：转向、红绿灯、车道、限速、路况到仪表，坏数据不出错，结束了就收"""
-    adb('push', Path(__file__).resolve().parent.parent / 'test/props/drive.sh', '/data/local/tmp/drive.sh')
+    adb('push', smoke.ROOT / 'test/props/drive.sh', '/data/local/tmp/drive.sh')
     page = cluster(c)
     own(c, item('nav', 620, 140, 320, 150), item('light', 960, 140, 150, 150), item('lane', 620, 310, 420, 90), item('tmc', 620, 420, 560, 60))
     d = lambda: page.run("(D => ({icon: D.nav.icon, dist: D.nav.dist, road: D.nav.road, light: D.light, lanes: D.nav.lanes, on: D.nav.on}))(Live.D)") or {}

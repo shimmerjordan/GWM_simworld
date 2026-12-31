@@ -159,8 +159,8 @@ class Page:
         """返回它的值，是个 Promise 就等它"""
         self.n += 1
         b = json.dumps({'id': self.n, 'method': 'Runtime.evaluate', 'params': {'expression': js, 'returnByValue': True, 'awaitPromise': True}}).encode()
-        m = os.urandom(4)
-        self.s.sendall(bytes([0x81]) + (bytes([128 | len(b)]) if len(b) < 126 else bytes([128 | 126]) + struct.pack('>H', len(b))) + m + bytes(x ^ m[i % 4] for i, x in enumerate(b)))
+        m, n = os.urandom(4), len(b)
+        self.s.sendall(bytes([0x81]) + (bytes([128 | n]) if n < 126 else bytes([254]) + struct.pack('>H', n) if n < 65536 else bytes([255]) + struct.pack('>Q', n)) + m + bytes(x ^ m[i % 4] for i, x in enumerate(b)))
         while True:
             n = self.f.read(2)[1]
             n = struct.unpack('>H', self.f.read(2))[0] if n == 126 else struct.unpack('>Q', self.f.read(8))[0] if n == 127 else n

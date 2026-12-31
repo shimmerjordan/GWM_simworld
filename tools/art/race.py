@@ -2,7 +2,14 @@
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kit import *
-from gt import carbon
+
+
+def carbon(name='carbon', cell=11):
+    """2×2 斜纹编织，外面一层清漆"""
+    n = 256; k = n // 8; y, x = np.mgrid[0:n, 0:n]; i, j = x // k, y // k; over_ = ((i + j) % 4) < 2; fx, fy = (x % k) / k, (y % k) / k; t = np.where(over_, np.sin(fx * math.pi), np.sin(fy * math.pi)); l = np.where(over_, .030, .010) * (.45 + .75 * t); c = np.stack([l * .95, l, l * 1.08, np.ones_like(l)], -1)
+    im = bpy.data.images.new(name, n, n, float_buffer=True); im.pixels.foreach_set(c.astype(np.float32).ravel()); m = mat(name, '#111111', .3, .36, coat=1); nt = m.node_tree; b = next(q for q in nt.nodes if q.type == 'BSDF_PRINCIPLED'); tx = nt.nodes.new('ShaderNodeTexImage'); tx.image = im; tc = nt.nodes.new('ShaderNodeTexCoord'); mp = nt.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (100 / (cell * 8),) * 3; nt.links.new(tc.outputs['Object'], mp.inputs[0]); nt.links.new(mp.outputs[0], tx.inputs[0]); nt.links.new(tx.outputs[0], b.inputs['Base Color'])
+    bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = .25; bp.inputs['Distance'].default_value = .02; nt.links.new(tx.outputs[0], bp.inputs['Height']); nt.links.new(bp.outputs[0], b.inputs['Normal']); return m
+
 
 ONLY = [a for a in ARGS if a in ('scene', 'frame', 'props')] or ['scene', 'frame', 'props']
 WIN = rounded([(196, 168), (604, 168), (604, 560), (240, 560), (196, 516)], 14)

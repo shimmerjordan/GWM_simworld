@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import struct
 import subprocess
 import sys
 import threading
@@ -321,13 +322,18 @@ def pictures(c):
         say(len(j) > low, f'{name}的画面不是空的', f'{len(j)} 字节')
         if out == 'cluster':
             # 不按 Home：这个镜像没有地图应用，它的桌面第二次打开就崩，又退回我们这里
-            for go, want, what in (('-a android.settings.SETTINGS', 'off', '切到别的应用，仪表变回原厂'), (f'-n {CAR}/.MainActivity', 'on', '回到应用，仪表自动投回去')):
+            away, home = '-a android.settings.SETTINGS', f'-n {CAR}/.MainActivity'
+            for go, want, what in ((away, 'on', '切到别的应用，仪表还开着'), (home, 'on', '回到应用，仪表还开着'), (away, 'off', '打开“离开应用时收回画面”再切走，仪表变回原厂'), (home, 'on', '回到应用，仪表自动投回去')):
+                if want == 'off':
+                    c.do('fgonly', on=True)
                 sh('am start ' + go)
+                time.sleep(2)
                 state, end = '', time.time() + 15
                 while time.time() < end and state != want:
                     time.sleep(1)
                     state = next(o['state'] for o in c.get('/api/state')['outs'] if o['id'] == out)
                 say(state == want, what, state)
+            c.do('fgonly', on=False)
         c.do('stop', out=out)
         time.sleep(4)
         left = sh(f'ps -A -o ARGS | grep {CAR}:{out} | grep -v grep')
@@ -474,16 +480,104 @@ class Post(http.server.BaseHTTPRequestHandler):
         self.wfile.write(r)
 
 
+class Face:
+    """手机主界面那张网页。画面一直在动，系统量不出字在哪，就问网页自己；点还是在屏上真的点，被别的东西盖住就点不到"""
+    FIND = """((w,last)=>{const r=new RegExp('^(?:'+w+')$'),all=[...document.querySelectorAll('body *')];if(last)all.reverse();for(const e of all){
+        const t=[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.nodeValue).join('').trim();if(!r.test(t))continue;
+        let b=e.getBoundingClientRect();if(b.width<1||b.height<1)continue;
+        if(b.top<0||b.bottom>innerHeight||!e.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))){e.scrollIntoView({block:'center'});b=e.getBoundingClientRect()}
+        const x=b.left+b.width/2,y=b.top+b.height/2,a=document.elementFromPoint(x,y);if(a&&(a===e||e.contains(a)||a.contains(e)))return [x,y,t]}return null})"""
+
+    def __init__(self):
+        self.page = self.map = None
+
+    def run(self, js):
+        """应用重开以后，原来那张网页就没了，重新找。刚打开时脚本可能还没跑完，也再试一次"""
+        from smoke_cam import Page
+        for i in range(3):
+            try:
+                self.page = self.page or Page('phone=1')
+                return self.page.run(js)
+            except (OSError, TypeError, IndexError, ValueError, RuntimeError, struct.error) as e:
+                self.page, why = None, e
+                time.sleep(1.5)
+        raise RuntimeError(f'网页连不上，或者脚本出错：{why}')
+
+    def front(self):
+        """上面没有盖着别的页。盖着的时候应用会把网页藏起来"""
+        return not self.run('document.hidden')
+
+    def seek(self, want, limit=30, last=False):
+        """等网页上出现写着这些字的地方，要整个对上。看不见的先翻到中间。last 是有几处时要最后一处"""
+        end = time.time() + limit
+        while True:
+            got = self.run(f'{self.FIND}({json.dumps(want)},{json.dumps(last)})')
+            if got or time.time() > end:
+                return got
+            time.sleep(.3)
+
+    def said(self):
+        return '网页上写着：' + re.sub(r'\s+', ' ', self.run('document.body.innerText') or '')[:900]
+
+    def tap(self, x, y):
+        if not self.map:
+            # 网页里的点在屏上是哪：先点一下，看它收到的是哪，这一下不算数
+            self.run("""window.T0=null;addEventListener('touchstart',window.T1=e=>{T0=[e.touches[0].clientX,e.touches[0].clientY,devicePixelRatio];e.preventDefault();e.stopPropagation()},{capture:true,passive:false});1""")
+            tap(540, 900)
+            end = time.time() + 8
+            while not (at := self.run('T0')) and time.time() < end:
+                time.sleep(.1)
+            self.run("removeEventListener('touchstart',T1,{capture:true});1")
+            if not at:
+                raise RuntimeError('网页没有收到点击，' + screen())
+            self.map = (at[2], 540 - at[0] * at[2], 900 - at[1] * at[2])
+        k, dx, dy = self.map
+        tap(round(x * k + dx), round(y * k + dy))
+
+    def press(self, want, limit=30, must=True, last=False):
+        got = self.seek(want, limit, last)
+        if got:
+            self.tap(*got[:2])
+            time.sleep(.6)
+        elif must:
+            shot('没找到')
+            say(False, f'点“{want}”', self.said)
+        return bool(got)
+
+    def home(self):
+        """退掉盖在上面的页和弹窗，回到网页"""
+        for _ in range(9):
+            if self.front() and not self.run("document.querySelectorAll('.mask').length"):
+                return True
+            sh('input keyevent BACK')
+            time.sleep(.8)
+        return say(False, '回到主界面', screen)
+
+    def welcome(self):
+        """头一次打开、更新以后：使用声明，然后是使用引导"""
+        if say(bool(self.seek('使用声明', 40)), '第一次打开，先看到使用声明', self.said):
+            self.press('知道了')
+        if say(bool(self.seek('跳过', 25)), '接着是使用引导', self.said):
+            shot('手机-引导')
+            self.press('跳过')
+
+
 def meet():
-    """头一次用手机：它自己搜到车机；再手动填地址、输配对码。车机应用的配对码画在屏上，脚本读不到，所以和电脑上不开窗口的仿真车机配"""
+    """头一次用手机：没有车机也能换主题；它自己搜到车机；再手动填地址、输配对码。
+    车机应用的配对码画在屏上，脚本读不到，所以和电脑上不开窗口的仿真车机配"""
     p = sim('SimMain', '--home', ROOT, '--data', OUT / 'sim', '--serve', '47402', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         pin = p.stdout.readline().decode('utf-8', 'replace').strip()
         if not say(re.fullmatch(r'配对码 \d{6}', pin), '电脑上的仿真车机起来了', pin):
             return
         sh(f'am start -W -n {PHONE}/.MainActivity')
-        say(bool(seek('使用声明', 20)), '第一次打开，先看到使用声明', screen)
-        press('知道了')
+        f = Face()
+        f.welcome()
+        if f.press('仪表') and f.press('红夜'):
+            time.sleep(1.5)
+            say(f.run('S.set.theme') == 'rouge', '没连车机，也能换仪表主题', str(f.run('S.set.theme')))
+        shot('手机-没连车机')
+        f.press('连接')
         say(bool(seek('自检', 25)), '手机自己搜到了车机', screen)
         shot('手机-连接')
         press(r'192\.168\.1\.20')
@@ -492,19 +586,22 @@ def meet():
         if say(bool(seek('和 .+ 配对', 20)), '填了地址，问配对码', screen):
             shot('手机-配对码')
             sh('input text ' + pin[-6:])
-            say(bool(seek(r'10\.0\.2\.2.+车机版本.+', 20)), '输完配对码就连上了', screen)
-            shot('手机-配好了')
+            if say(bool(f.seek('送到车上', 25)), '输完配对码就连上了，问没连时改的要不要送过去', f.said):
+                shot('手机-配好了')
+                f.press('送到车上')
+                time.sleep(4)
+                say(f.run('S.link.on && !S.unsent && !S.sending && S.set.theme') == 'rouge', '没连时改的送到了车上', str(f.run('[S.link, S.unsent, S.sending, S.set.theme]')))
     finally:
         p.kill()
         sh(f'am force-stop {PHONE}')
 
 
-def files():
+def files(f):
     """在手机上翻到车机的下载目录，删掉一个文件"""
     there = '/sdcard/Download/自检 删掉我.txt'
     sh(f'mkdir -p /sdcard/Download; echo hi > "{there}"')
-    if not press('文件') or not say(bool(seek('车机存储')), '手机上看得到车机的整个存储', screen):
-        return
+    if not f.press('设置') or not f.press('传文件') or not say(bool(seek('车机存储')), '手机上看得到车机的整个存储', screen):
+        return f.home()
     press('Download', scroll='down')
     shot('手机-文件')
     press('自检 删掉我.txt', scroll='down')
@@ -515,36 +612,35 @@ def files():
         while time.time() < end and sh(f'ls "{there}" 2>/dev/null'):
             time.sleep(.5)
         say(not sh(f'ls "{there}" 2>/dev/null'), '在手机上删掉了车机里的文件', sh('ls -l /sdcard/Download'))
+    f.home()
 
 
-def cams():
+def cams(f):
     """有没有摄像头要看模拟器怎么配，所以只看这一页说得清不清楚"""
-    # 画面在动时系统量不出字在哪，先记下出去的路
-    out = seek('更多')
-    if not out or not press('摄像头'):
-        return
-    time.sleep(5)
-    shot('手机-摄像头')
-    l = [t for t, x, y in nodes()]
-    say(not l or any('摄像头' in t and len(t) > 5 for t in l), '摄像头页有画面，或者说清楚为什么没有', ' | '.join(l)[:600])
-    tap(*out[0])
+    if f.press('影像') and f.press('看摄像头'):
+        time.sleep(5)
+        shot('手机-摄像头')
+        # 画面在动时系统量不出字，那就是有画面
+        l = [t for t, x, y in nodes()]
+        say(not l or any('摄像头' in t and len(t) > 5 for t in l), '摄像头页有画面，或者说清楚为什么没有', ' | '.join(l)[:600])
+    f.home()
 
 
-def report(c):
+def report(c, f):
     box = Box()
-    if not press('更多') or not press('上报日志'):
+    if not f.press('设置') or not f.press('上报日志'):
         return
-    press('数据不对')
+    f.press('数据不对')
     shot('手机-上报日志')
-    press('发给作者')
-    seen = seek(r'R\d{4}-\w{4}', 40)
-    if say(bool(box.got) and bool(seen), '日志发给了作者，换回一个编号', screen):
+    f.press('发给作者')
+    seen = f.seek(r'(编号 )?R\d{4}-\w{4}', 40)
+    if say(bool(box.got) and bool(seen), '日志发给了作者，换回一个编号', f.said):
         shot('手机-上报完了')
         z = zipfile.ZipFile(io.BytesIO(box.got[0][1]))
         say({'哪里不对.txt', '手机/手机情况.txt', '车机/检查结果.txt', 'report.json'} <= set(z.namelist()), '里面有手机和车机两边的情况', str(z.namelist()))
         all_ = '\n'.join(text(z, n) for n in z.namelist())
         say('【座舱工坊】数据不对' in all_ and '删掉我' not in all_ and not re.search(r'\b(10|192\.168)\.\d+\.\d+\b', all_), '日志包里没有文件名和局域网地址', all_[:900])
-    press('返回')
+    f.press('知道了')
 
 
 def phone():
@@ -575,14 +671,15 @@ def phone():
     sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/side.jpg; content call --uri content://media --method scan_volume --arg external_primary')
     sh(f'am start -W -n {PHONE}/.MainActivity')
 
-    if press('投屏', 60) and press('红夜', 40, scroll='down'):
+    f = Face()
+    if f.press('仪表', 60) and f.press('夜骑'):
         time.sleep(1.5)
-        say(c.get('/api/state')['web']['theme'] == 'rouge', '在手机上换了仪表主题', str(c.get('/api/state')['web']))
-        shot('手机-投屏页')
-    files()
-    cams()
-    report(c)
-    if press('更多', 60) and press('采集'):
+        say(c.get('/api/state')['web']['theme'] == 'rider', '在手机上换了仪表主题', str(c.get('/api/state')['web']))
+        shot('手机-仪表页')
+    files(f)
+    cams(f)
+    report(c, f)
+    if f.press('设置') and f.press('调试') and f.press('采集'):
         say(bool(seek('开始停车采集')), '手机连上车机，打开了采集页')
         shot('手机-采集页')
     press('开始停车采集')

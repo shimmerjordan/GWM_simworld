@@ -154,7 +154,12 @@ def crashes(want, pkg):
     # 车机镜像自带的桌面有时也闪退，只数我们的
     n = l.count(f'Process: {pkg}')
     say(want in l and n == 1, '闪退的只有做坏的那一版', f'{n} 次：{l[-3000:]}')
-    sh('logcat -b crash -c')
+    # 清日志偶尔不成，要看着它空了
+    for _ in range(6):
+        sh('logcat -b crash -c')
+        if 'com.cockpitlab' not in sh('logcat -d -b crash'):
+            return
+        time.sleep(.5)
 
 
 def clean():
@@ -281,23 +286,18 @@ def car():
 
 
 # 中控页上“更新”按钮的位置，按整个画面的比例。更新说明就是上面的 NOTES，所以位置不变
-BUTTON = (.64, .638)
+BUTTON = (.347, .748)
 
 
 # ---------------------------------------------------------------- 手机
 
 
-def row(name):
-    """“更多”页最下面写着版本的一行，返回它后面“检查更新”的位置"""
-    for _ in range(14):
-        l = nodes()
-        y0 = next((y for t, x, y in l if re.fullmatch(name, t)), None)
-        at = [(x, y) for t, x, y in l if t == '检查更新' and y0 and abs(y - y0) < 100]
-        if at:
-            return at[0]
-        sh('input swipe 540 1500 540 700 300')
-        time.sleep(.5)
-    return None
+def ask(f):
+    """打开手机设置页里的“更新”，点“检查更新”。车机那一行也有个“更新”，所以要最后一个"""
+    f.home()
+    f.press('设置')
+    f.press('更新', last=True)
+    f.press('检查更新|重新检查', 10, must=False)
 
 
 def phone():
@@ -325,20 +325,24 @@ def phone():
     v_ = re.escape(new)
     sh(home)
 
-    # 手机自己。使用声明每个版本说一次，和问要不要更新的框叠在一起，哪个在上面先点哪个
-    say(bool(seek(f'手机应用有新版 {v_}', 40)), '手机打开后，自己查到了新版', screen)
+    # 手机自己。先是使用声明和使用引导，都看过了才问要不要更新。使用声明每个版本说一次
+    f = smoke.Face()
+    f.welcome()
+    say(bool(f.seek(f'有新版 {v_}', 40)), '手机打开后，自己查到了新版', f.said)
     shot('手机更新-有新版')
-    say(any(PLAIN in t for t, x, y in nodes()), '写着新版改了什么', screen)
-    press('更新')
-    press('知道了', 60)
-    say(bool(seek(f'车机应用有新版 {v_}，点这里更新', 60)), '手机换好了自己，接着说车机也有新版', screen)
+    say(PLAIN in f.said(), '写着新版改了什么', f.said)
+    f.press('更新', last=True)
+    until(slots, lambda m: m.get('now', {}).get('name') == new, 60)
+    f.press('知道了', 60)
     say(slots().get('now', {}).get('name') == new and installed(PHONE) == '0.0.1', '手机跑的是新版，系统里装着的没动', f'{slots()} {installed(PHONE)}')
-    shot('手机更新-车机有新版')
 
     # 送去车机
-    press(f'车机应用有新版 {v_}，点这里更新')
-    say(bool(seek(f'车机应用有新版 {v_}', 10)), '点了提示条，问要不要更新车机', screen)
-    press('更新')
+    f.press('设置')
+    say(bool(f.seek('车机应用 0.0.1', 30)) and bool(f.seek(f'有新版 {v_}', 30)), '手机换好了自己，设置页说车机也有新版', f.said)
+    shot('手机更新-车机有新版')
+    f.press('更新')
+    say(bool(f.seek('更新车机应用', 10)), '点了更新，说清楚是更新车机', f.said)
+    f.press('更新', last=True)
     time.sleep(1.5)
     shot('手机更新-传到车机')
     s = look(lambda s: s['version'] == new, 120)
@@ -346,43 +350,39 @@ def phone():
     until(lambda: c.get('/api/files', root='inbox')['items'], lambda l: not l, 20)
     l = c.get('/api/files', root='inbox')['items']
     say(not l, '车机收件夹里没有留下安装包', str(l))
-    say(not seek('.*更新到.*|没有更新成', 3), '手机上的对话框自己关了', screen)
     m = until(slots, lambda m: m['now'].get('fresh') is False, 40)
     say(m.get('now', {}).get('fresh') is False, '手机的新版站稳了', str(m))
+    say(bool(f.seek(f'{v_} 已是最新', 30)), '弹窗也说车机已经是新版', f.said)
 
     # 一启动就闪退的，从 GitHub 下载
     v = site.offer('crash', shut=True, near=False)
-    press('更多', 20)
-    at = row('手机　座舱助手 ' + v_)
-    if say(at, '“更多”页最下面能检查更新', screen):
+    ask(f)
+    if say(bool(f.seek(f'有新版 {re.escape(v)}', 30)), '设置页里能检查更新', f.said):
         shot('手机更新-版本')
-        tap(*at)
-        press('更新', 20)
-        say(bool(seek(f'{re.escape(v)} 打不开，已退回 {v_}', 90)), '闪退的新版，自己退了回来，还说了一声', screen)
+        f.press('更新', 20, last=True)
+        say(bool(f.seek(f'{re.escape(v)} 更新失败', 90)), '闪退的新版，自己退了回来，还说了一声', f.said)
         shot('手机更新-退回来了')
-        press('知道了')
+        f.press('知道了')
         crashes('自检：一启动就闪退', PHONE)
 
     # 清单变了，只能走系统的安装界面
     v = site.offer('moved')
-    press('更多', 20)
-    at = row('手机　座舱助手 ' + v_)
-    if at:
-        tap(*at)
-        press('更新', 20)
+    ask(f)
+    if say(bool(f.seek(f'有新版 {re.escape(v)}', 30)), '又有一个新版', f.said):
+        f.press('更新', 20, last=True)
         time.sleep(6)
         shot('手机更新-允许安装')
         say('ExternalSources' in front() or 'settings' in front().lower(), '头一次先打开“允许安装应用”那一页', front())
         sh(f'appops set {PHONE} REQUEST_INSTALL_PACKAGES allow')
         sh(home)
         # 新系统改了这个权限会把应用关掉，回来时重新问要不要更新
-        press('再试一次|更新', 30)
+        f.press('再试一次|更新', 30, last=True)
         press('(?i)install|update|安装|更新|继续', 30)
         until(lambda: installed(PHONE), lambda x: x == v, 60)
         say(installed(PHONE) == v, '在系统的安装界面上点了，就装上了', installed(PHONE))
         sh(home)
-        press('知道了', 40)
-        say(bool(seek('投屏', 30)), '装上的打得开', screen)
+        f.press('知道了', 40)
+        say(bool(f.seek('HUD', 30)), '装上的打得开', f.said)
         time.sleep(2)
         say(not sh(f'ls /data/data/{PHONE}/no_backup/run/*.apk 2>/dev/null'), '以前自己换上的安装包删掉了', sh(f'ls /data/data/{PHONE}/no_backup/run'))
     clean()

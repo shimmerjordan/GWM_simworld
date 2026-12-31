@@ -64,17 +64,22 @@ jobs:
           (cd dist && sha256sum * | tee SHA256.txt)
           # 更新自检用的：一个旧的，一个新的，几个坏的
           python3 tools/build.py ladder 2>&1 | tee log.txt || { grep -A3 -E '失败|error' log.txt | head -20 | sed 's/^/::error::/'; exit 1; }
+          # 车机自检用的：假的空调、播放器和地图
+          python3 tools/build.py hvac stage 2>&1 | tee log.txt || { grep -A3 -E '失败|error' log.txt | head -20 | sed 's/^/::error::/'; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: 安装包
           path: |
             dist
             !dist/up-*
+            !dist/prop-*
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: 更新自检的包
-          path: dist/up-*
+          path: |
+            dist/up-*
+            dist/prop-*
           if-no-files-found: error
           retention-days: 7
 
@@ -114,6 +119,9 @@ jobs:
       - name: 旧版换新版，坏的退回来
         if: '!cancelled()'
         run: python3 tools/smoke_up.py car
+      - name: 方向盘加热、地图画面、视频、歌词、导航、总线、车机重启
+        if: '!cancelled()'
+        run: python3 tools/smoke_more.py
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with: {name: 自检-车机, path: "out/smoke\n采集\nemu/emulator.log", retention-days: 7}
