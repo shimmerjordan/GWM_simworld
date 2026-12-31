@@ -530,6 +530,16 @@ final class NetTests {
                     r.cli.post("/api/do", Json.map("act", "web", "set", Json.map(k, Json.obj(Json.arr(looks.get(k)).get(1)).get("id"))));
                     eq(Json.obj(Json.arr(looks.get(k)).get(1)).get("id"), Json.obj(r.cli.get("/api/state").get("web")).get(k));
                 }
+                for (String[] q : new String[][]{{"paint", "const PAINT = [", "\\['([#\\w]*)', '[^']+', '([^']+)'\\]"}, {"wrapHow", "const WRAPS = [", "\\['(\\w+)', '([^']+)'\\]"}}) {
+                    int i = js.indexOf(q[1]), n = 0;
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile(q[2]).matcher(js.substring(i, js.indexOf("]];", i) + 2));
+                    for (Object o : Json.arr(looks.get(q[0]))) {
+                        yes(m.find(), "中控页里少了 " + o);
+                        eq(m.group(1) + " " + m.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
+                        n++;
+                    }
+                    yes(n > 3 && !m.find(), q[0] + " 选项不全");
+                }
                 r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("theme", "cat", "hudNav", "map")));
                 Map<String, Object> web = Json.obj(r.cli.get("/api/state").get("web"));
                 eq("cat map turn", Json.str(web, "theme", "") + " " + Json.str(web, "hudNav", "") + " " + Json.str(web, "clusterNav", ""));
@@ -573,6 +583,28 @@ final class NetTests {
                 r.c.prefs.set("draw", "old");
                 eq(null, r.cli.get("/api/state").get("looks"));
                 eq(0xFF, r.cli.bytes("/api/shot?screen=cluster&type=jpg")[0] & 0xFF);
+                r.stop();
+            });
+            g.test("车衣：手机送来的图片直接换上，不是图片、太大的不收，揭掉以后设置是空的", () -> {
+                Rig r = new Rig().pair();
+                java.util.function.Supplier<Map<String, Object>> web = () -> { try { return Json.obj(r.cli.get("/api/state").get("web")); } catch (IOException e) { throw new RuntimeException(e); } };
+                File f = new File(com.cockpitlab.core.net.Garage.dir(r.c), "wrap");
+                eq("", web.get().get("wrap"));
+                byte[] one = Files.readAllBytes(new File("web/art/thumb/cat.webp").toPath()), two = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1};
+                r.cli.upload("wrap", "wrap.webp", src(one), true, null);
+                String was = Json.str(web.get(), "wrap", "");
+                yes(!was.isEmpty() && java.util.Arrays.equals(one, Files.readAllBytes(f.toPath())), "没有换上");
+                eq(400, fails(CarClient.ApiError.class, () -> r.cli.upload("wrap", "wrap.webp", src("hello, not a picture".getBytes(StandardCharsets.UTF_8)), true, null)).code);
+                eq(413, fails(CarClient.ApiError.class, () -> r.cli.upload("wrap", "wrap.webp", src(new byte[(12 << 20) + 1]), true, null)).code);
+                yes(was.equals(web.get().get("wrap")) && java.util.Arrays.equals(one, Files.readAllBytes(f.toPath())), "没收下的图把原来的弄丢了");
+                Thread.sleep(3);
+                r.cli.upload("wrap", "wrap.webp", src(two), true, null);
+                yes(!was.equals(web.get().get("wrap")) && java.util.Arrays.equals(two, Files.readAllBytes(f.toPath())), "换第二张没有换上，或者画面不知道换了");
+                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("wrapHow", "door", "wrapSize", 1.5, "wrapX", -0.25, "wrapFlip", true)));
+                Map<String, Object> w = web.get();
+                eq("door 1.5 -0.25 true", w.get("wrapHow") + " " + w.get("wrapSize") + " " + w.get("wrapX") + " " + w.get("wrapFlip"));
+                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("wrap", "")));
+                eq("", web.get().get("wrap"));
                 r.stop();
             });
             g.test("自定义仪表与HUD媒体轮播：上传图片短视频、格式拦截、排序与删除同步", () -> {

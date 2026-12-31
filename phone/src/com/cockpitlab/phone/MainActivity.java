@@ -32,7 +32,7 @@ import java.util.List;
 
 /** 主界面：没连上时是“连接”，连上后是投屏、摄像头、文件、数据、更多五页。采集、使用说明这些从“更多”里打开。 */
 public final class MainActivity extends Activity implements Link.Watcher {
-    private static final int PICK = 1, PHOTOS = 4, MEDIA = 5, FILES = 2, MORE = 4;
+    private static final int PICK = 1, PHOTOS = 4, MEDIA = 5, WRAP = 6, FILES = 2, MORE = 4;
     private static final String[] NAMES = {"投屏", "摄像头", "文件", "数据", "更多"};
 
     private Link link;
@@ -229,11 +229,12 @@ public final class MainActivity extends Activity implements Link.Watcher {
 
     @Override protected void onActivityResult(int code, int result, Intent i) {
         super.onActivityResult(code, result, i);
-        if (code != PICK && code != PHOTOS && code != MEDIA || result != RESULT_OK || i == null) return;
+        if (code != PICK && code != PHOTOS && code != MEDIA && code != WRAP || result != RESULT_OK || i == null) return;
         List<Uri> l = new ArrayList<>();
         if (i.getClipData() != null) for (int k = 0; k < i.getClipData().getItemCount(); k++) l.add(i.getClipData().getItemAt(k).getUri());
         else if (i.getData() != null) l.add(i.getData());
-        if (code == PHOTOS) capture.photos(l);
+        if (code == WRAP) { if (!l.isEmpty()) project.uploadWrap(l.get(0)); }
+        else if (code == PHOTOS) capture.photos(l);
         else if (code == MEDIA) project.uploadMedia(l);
         else App.of(this).transfers.upload(l, files.root(), files.path());
     }
@@ -247,11 +248,16 @@ public final class MainActivity extends Activity implements Link.Watcher {
         catch (ActivityNotFoundException e) { link.toast("手机上没有文件选择器"); }
     }
 
-    void pickPhotos() {
-        Intent old = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        Intent i = Build.VERSION.SDK_INT < 33 ? old : new Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, Math.min(60, MediaStore.getPickImagesMaxLimit()));
+    void pickPhotos() { pickPhotos(PHOTOS, true); }
+
+    void pickWrap() { pickPhotos(WRAP, false); }
+
+    private void pickPhotos(int code, boolean many) {
+        Intent old = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
+        Intent i = Build.VERSION.SDK_INT < 33 ? old : new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+        if (i != old && many) i.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, Math.min(60, MediaStore.getPickImagesMaxLimit()));
         try {
-            try { startActivityForResult(i, PHOTOS); } catch (ActivityNotFoundException e) { startActivityForResult(old, PHOTOS); }
+            try { startActivityForResult(i, code); } catch (ActivityNotFoundException e) { startActivityForResult(old, code); }
         } catch (ActivityNotFoundException e) { link.toast("手机上没有相册选择器"); }
     }
 

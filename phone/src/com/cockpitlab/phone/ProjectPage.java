@@ -4,6 +4,9 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.view.Gravity;
@@ -41,6 +44,7 @@ final class ProjectPage extends Page {
     private LinearLayout looks, old, themes;
     private ZonesEditor clusterEditor, hudEditor;
     private MediaPanel mediaPanel;
+    private WrapPanel wrapPanel;
     private TextView heatState, heatNote, heatOnBtn, heatOffBtn, heatSetBtn, heatLearnBtn, heatClearBtn, heatDumpBtn;
     private String themeKey = "";
     private Thread shots;
@@ -190,7 +194,7 @@ final class ProjectPage extends Page {
         }
     }
 
-    /** 一排能选的：仪表主题、自选背景用什么、HUD 样式、导航怎么显示 */
+    /** 一排能选的：仪表主题、自选背景用什么、HUD 样式、车身颜色、车衣怎么贴、导航怎么显示 */
     private final class Row {
         final String key;
         final LinearLayout in = Kit.row(a);
@@ -212,7 +216,7 @@ final class ProjectPage extends Page {
             rows.add(this);
         }
 
-        /** 选了“自选背景”才用得上的几排，别的主题时收起来。旧版车机应用没有这几样，也收起来 */
+        /** 有的几排只在选了“自选背景”、贴了车衣时才用得上，别的时候收起来。旧版车机应用没有这几样，也收起来 */
         void only(boolean on, List<Object> items) { Kit.show(box, on && !items.isEmpty()); }
 
         void update(String now, List<Object> items) {
@@ -223,7 +227,7 @@ final class ProjectPage extends Page {
             in.removeAllViews();
             for (Object o : items) {
                 final String id = Json.str(Json.obj(o), "id", ""), name = Json.str(Json.obj(o), "name", id);
-                View v = key.endsWith("Nav") || key.startsWith("photo") ? word(name, id.equals(cur)) : card((key.equals("hud") ? "hud-" : "") + id, name, id.equals(cur));
+                View v = key.equals("paint") ? dot(id, name, id.equals(cur)) : key.equals("theme") || key.equals("hud") ? card((key.equals("hud") ? "hud-" : "") + id, name, id.equals(cur)) : word(name, id.equals(cur));
                 v.setOnClickListener(x -> {
                     wish = id;
                     until = SystemClock.uptimeMillis() + 4000;
@@ -242,6 +246,35 @@ final class ProjectPage extends Page {
         t.setPadding(Kit.dp(18), 0, Kit.dp(18), 0);
         Kit.chip(t, on);
         return t;
+    }
+
+    /** 车身颜色：一个圆点和名字。“跟车型”没有自己的颜色，画成两半 */
+    private View dot(String color, String name, boolean on) {
+        final int c = color.isEmpty() ? 0 : Color.parseColor(color);
+        LinearLayout l = Kit.col(a);
+        View v = new View(a) {
+            private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas g) {
+                float m = getWidth() / 2f, r = m - Kit.dp(3);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(c == 0 ? 0xFFF1F2F3 : c);
+                g.drawCircle(m, m, r, p);
+                if (c == 0) { p.setColor(0xFF2B3035); g.drawArc(m - r, m - r, m + r, m + r, -45, 180, true, p); }
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Kit.dp(on ? 2.5f : 1));
+                p.setColor(on ? Kit.LIVE : Kit.LINE);
+                g.drawCircle(m, m, r, p);
+            }
+        };
+        TextView t = Kit.text(a, name, 13, on ? Kit.INK : Kit.SUB, on);
+        t.setGravity(Gravity.CENTER);
+        l.setGravity(Gravity.CENTER_HORIZONTAL);
+        l.addView(v, Kit.at(48, 48, 0, 0, 0, 0, 0));
+        l.addView(t, Kit.wide(4));
+        l.setMinimumWidth(Kit.dp(56));
+        l.setContentDescription(name);
+        l.setClickable(true);
+        return l;
     }
 
     /** 样图和名字 */
@@ -315,6 +348,10 @@ final class ProjectPage extends Page {
         looks.addView(hudEditor.root, Kit.wide(0));
         mediaPanel = new MediaPanel(a, link);
         looks.addView(mediaPanel.root, Kit.wide(0));
+        new Row("paint", "车身颜色", false);
+        wrapPanel = new WrapPanel(a, link);
+        looks.addView(wrapPanel.root, Kit.wide(28));
+        new Row("wrapHow", "贴法", true);
         looks.addView(Kit.title(a, "导航"), Kit.wide(28));
         new Row("clusterNav", "仪表", true);
         new Row("hudNav", "HUD", true);
@@ -349,15 +386,17 @@ final class ProjectPage extends Page {
         Map<String, Object> l = Json.obj(st.get("looks")), web = Json.obj(st.get("web"));
         Kit.show(looks, !l.isEmpty());
         Kit.show(old, l.isEmpty());
-        boolean own = Json.str(web, "theme", "").equals("photo");
+        boolean own = Json.str(web, "theme", "").equals("photo"), worn = !Json.str(web, "wrap", "").isEmpty();
         for (Row r : rows) {
             List<Object> items = Json.arr(l.get(r.key));
             r.update(Json.str(web, r.key, ""), items);
-            if (r.key.startsWith("photo")) r.only(own, items);
+            r.only(r.key.startsWith("photo") ? own : !r.key.equals("wrapHow") || worn, items);
         }
         if (clusterEditor != null) clusterEditor.update(web);
         if (hudEditor != null) hudEditor.update(web);
         if (mediaPanel != null) mediaPanel.update(web, link.list("media"));
+        Kit.show(wrapPanel.root, l.containsKey("wrapHow"));
+        wrapPanel.update(worn);
         boolean clusterMap = Json.bool(web, "clusterCustom", false) ? ClusterZones.has(Json.str(web, "clusterZones", ""), "map") : Json.str(web, "clusterNav", "").equals("map");
         boolean hudMap = Json.bool(web, "hudCustom", false) ? HudZones.has(Json.str(web, "hudZones", ""), "map") : Json.str(web, "hudNav", "").equals("map");
         Kit.show(mapNote, !Json.bool(web, "mapOk", false) && (clusterMap || hudMap));
@@ -376,6 +415,8 @@ final class ProjectPage extends Page {
     }
 
     void uploadMedia(List<Uri> uris) { if (mediaPanel != null) mediaPanel.upload(uris); }
+
+    void uploadWrap(Uri u) { view(); wrapPanel.upload(u); }
 
     private void updateHeat(Map<String, Object> sh) {
         if (heatState == null) return;

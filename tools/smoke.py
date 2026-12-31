@@ -295,7 +295,8 @@ def pictures(c):
     """仪表和 HUD 各投一次：画面要自己出来、一直在动，收回后画面进程要退干净"""
     find = lambda o: o['windows'] if 'windows' in o else next((x for x in map(find, [v for v in o.values() if isinstance(v, dict)]) if x), None)
     c.do('demo', on=True)
-    for out, name, low in (('cluster', '仪表', 60000), ('hud', 'HUD', 8000)):
+    # 全黑的 HUD 是 2.4 KB
+    for out, name, low in (('cluster', '仪表', 60000), ('hud', 'HUD', 5000)):
         s = c.get('/api/state')
         at = next(o['pick'] for o in s['outs'] if o['id'] == out)
         # 1920×720 的有两块，编号大的那块在原厂仪表上面

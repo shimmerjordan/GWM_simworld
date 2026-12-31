@@ -2,10 +2,10 @@ package com.cockpitlab.phone;
 
 import android.content.ContentResolver;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.net.Uri;
+
+import com.cockpitlab.droid.Pics;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -60,7 +60,7 @@ final class Photos {
                     say.say("正在处理照片 " + ++n + " / " + pics.size());
                     try {
                         ExifInterface x = exif(r, u);
-                        byte[] b = small(r, u, x);
+                        byte[] b = small(r, u);
                         String name = String.format(Locale.ROOT, "%02d.jpg", ++m.all);
                         out.putNextEntry(new ZipEntry("photos/" + name));
                         out.write(b);
@@ -94,30 +94,12 @@ final class Photos {
         catch (IOException | RuntimeException e) { return null; }
     }
 
-    private static byte[] small(ContentResolver r, Uri u, ExifInterface x) throws Unreadable {
+    private static byte[] small(ContentResolver r, Uri u) throws Unreadable {
         try {
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            try (InputStream in = Transfers.open(r, u)) { BitmapFactory.decodeStream(in, null, o); }
-            int big = Math.max(o.outWidth, o.outHeight);
-            if (big <= 0) throw new Unreadable();
-            // 先按倍数粗缩，省内存；剩下的再精确缩
-            o.inSampleSize = 1;
-            while (big / (o.inSampleSize * 2) >= LONG) o.inSampleSize *= 2;
-            o.inJustDecodeBounds = false;
-            Bitmap b;
-            try (InputStream in = Transfers.open(r, u)) { b = BitmapFactory.decodeStream(in, null, o); }
-            if (b == null) throw new Unreadable();
-            int turn = x == null ? 1 : x.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
-            float k = Math.min(1, LONG / (float) Math.max(b.getWidth(), b.getHeight()));
-            Matrix m = new Matrix();
-            m.postScale(k, k);
-            m.postRotate(turn == 3 ? 180 : turn == 6 ? 90 : turn == 8 ? 270 : 0);
-            Bitmap s = m.isIdentity() ? b : Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
-            if (s != b) b.recycle();
+            Bitmap b = Pics.open(r, u, LONG, LONG);
             ByteArrayOutputStream out = new ByteArrayOutputStream(1 << 20);
-            s.compress(Bitmap.CompressFormat.JPEG, 85, out);
-            s.recycle();
+            b.compress(Bitmap.CompressFormat.JPEG, 85, out);
+            b.recycle();
             return out.toByteArray();
         } catch (IOException | RuntimeException | OutOfMemoryError e) { throw new Unreadable(); }
     }

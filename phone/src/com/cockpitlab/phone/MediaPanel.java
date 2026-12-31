@@ -5,7 +5,6 @@ import android.content.ContentResolver;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
@@ -15,6 +14,7 @@ import android.widget.TextView;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
 import com.cockpitlab.core.theme.MediaBox;
+import com.cockpitlab.droid.Pics;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -203,7 +203,7 @@ final class MediaPanel {
             final String uploadName;
             if (staticImg) {
                 tmp = File.createTempFile("media_", ".tmp", a.getCacheDir());
-                boolean png = downscaleImage(cr, u, tmp, ext.equals("png") || ext.equals("webp"));
+                boolean png = shrink(cr, u, tmp, ext.equals("png") || ext.equals("webp"));
                 uploadName = safeName(rawName, png ? "png" : "jpg");
                 final File f = tmp;
                 src = new CarClient.Source() {
@@ -264,33 +264,11 @@ final class MediaPanel {
     }
 
     /** 手机照片像素很高，先缩到 1920×1080 以内再发给车机；有透明通道才存 PNG，否则存 JPEG 86 */
-    private static boolean downscaleImage(ContentResolver cr, Uri u, File dst, boolean preferAlpha) throws IOException {
-        BitmapFactory.Options o = new BitmapFactory.Options();
-        o.inJustDecodeBounds = true;
-        try (InputStream in = cr.openInputStream(u)) {
-            if (in == null) throw new IOException("图片打不开");
-            BitmapFactory.decodeStream(in, null, o);
-        }
-        if (o.outWidth < 1 || o.outHeight < 1) throw new IOException("图片损坏或不支持");
-        o.inJustDecodeBounds = false;
-        o.inSampleSize = 1;
-        while (o.outWidth / o.inSampleSize > MAX_W * 2 || o.outHeight / o.inSampleSize > MAX_H * 2) o.inSampleSize *= 2;
-        Bitmap b;
-        try (InputStream in = cr.openInputStream(u)) {
-            if (in == null) throw new IOException("图片打不开");
-            b = BitmapFactory.decodeStream(in, null, o);
-        }
-        if (b == null) throw new IOException("图片解码失败");
-        float k = Math.min(1f, Math.min(MAX_W / (float) b.getWidth(), MAX_H / (float) b.getHeight()));
-        Bitmap out = b;
-        if (k < 0.99f) {
-            out = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * k)), Math.max(1, Math.round(b.getHeight() * k)), true);
-            b.recycle();
-        }
-        boolean png = preferAlpha && out.hasAlpha();
-        try (FileOutputStream fos = new FileOutputStream(dst)) {
-            out.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 86, fos);
-        } finally { out.recycle(); }
+    private static boolean shrink(ContentResolver cr, Uri u, File dst, boolean preferAlpha) throws IOException {
+        Bitmap b = Pics.open(cr, u, MAX_W, MAX_H);
+        boolean png = preferAlpha && b.hasAlpha();
+        try (FileOutputStream o = new FileOutputStream(dst)) { b.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 86, o); }
+        finally { b.recycle(); }
         return png;
     }
 
