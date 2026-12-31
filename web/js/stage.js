@@ -129,8 +129,8 @@ function Stage(host, which, opt) {
   let ticks = 0, busy = 0, n3 = 0, ft = 0, drawn = 0, dtc = 0, good = 0, calm = 0, tag = '';
   me.frame = function () {
     const t0 = performance.now(); ticks++; pace(t0); dtc += D.dt; if (!th || !ok) return;
-    /* HUD、编辑时和停着的时候，一秒画 30 次就够 */
-    if (!opt.now && !veil && me.boot >= 1 && (hud || me.edit || D.park && !D.anyOpen) && t0 - drawn < 28) return; drawn = t0; const dt = Math.min(.1, dtc); dtc = 0;
+    /* HUD、编辑时和停着的时候，一秒画 30 次就够；预览要不要更慢，听外面那一页的 */
+    if (!opt.now && !veil && me.boot >= 1 && (hud || me.edit || D.park && !D.anyOpen) && t0 - drawn < (me.edit && window.calm || 28)) return; drawn = t0; const dt = Math.min(.1, dtc); dtc = 0;
     if (unit !== face() && dials()) me.repaint(); const mapped = !!me.map(); if (mapped !== me.mapped) { me.mapped = mapped; glV.style.visibility = mapped && !board.find('car3d') ? 'hidden' : ''; cutKey = null; }
     const l = natives(), k = JSON.stringify(l.map(n => [n.i, n.x, n.y, n.w, n.h, n.a, n.f, n.fs])); if (k !== cutKey) { cutKey = k; cuts = l; if (!hud) under(); dig(); wallAt = 0; if (dials()) me.repaint(); slowKey = ''; } hole();
     n3++; if (car && car.ready && me.box && (!me.mapped || board.find('car3d')) && !(half && n3 & 1)) { drive3d(half ? dt * 2 : dt); put(glV); }

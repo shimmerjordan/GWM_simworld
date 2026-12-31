@@ -143,6 +143,11 @@ public interface Platform extends Guard.Clock {
 
     /** 界面卡死时的最后手段：退出自己，让原车画面回来 */
     void panic(String why);
+    /**
+     * 界面多少秒没有响应才算卡死。副屏在自己的进程里画，车速也不经过界面线程，所以不用急着退：
+     * 刚开机时车机很忙，太急了会白白锁屏
+     */
+    default int patience() { return 12; }
 
     String version();
 }

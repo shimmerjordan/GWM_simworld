@@ -54,7 +54,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 中枢。投屏、主题、设置只在界面线程上改；网络线程要动它们就用 onUi 排队。
  */
 public final class Cockpit {
-    private static final int FREEZE_BEATS = 7, SLOW_BEATS = 3;
+    private static final int SLOW_BEATS = 3;
 
     public final Platform pf;
     public final BlackBox box;
@@ -250,7 +250,7 @@ public final class Cockpit {
             if (up - lastSecond >= 1000) {
                 lastSecond = up;
                 // 数心跳而不是比时间：车机休眠再唤醒时钟会跳一大段，比时间会误判成卡死
-                if (beats.get() >= FREEZE_BEATS && showing) frozen(beats.getAndSet(0));
+                if (beats.get() >= pf.patience() && showing) frozen(beats.getAndSet(0));
                 if (beats.get() == SLOW_BEATS) stall();
                 if (beats.getAndIncrement() == 0) pf.runUi(new Runnable() {
                     @Override public void run() {
@@ -271,7 +271,7 @@ public final class Cockpit {
         });
     }
 
-    /** 仪表上停着不动的车速比没有画面更危险，所以宁可退出 */
+    /** 界面一直卡着，画面就收不回来了，所以宁可退出 */
     private void frozen(final int sec) {
         final String at = BlackBox.frames(uiThread);
         Thread t = spawn("cockpit-last", new Runnable() {
@@ -1129,16 +1129,19 @@ public final class Cockpit {
     }
 
     /** 网络线程借用界面线程办事 */
-    public <T> T onUi(Callable<T> c) throws Exception {
+    public <T> T onUi(Callable<T> c) throws Exception { return onUi(c, 6); }
+
+    /** 后台慢慢办的事可以多等一会儿：刚投屏、刚开机时界面会忙好几秒 */
+    public <T> T onUi(Callable<T> c, int sec) throws Exception {
         FutureTask<T> f = new FutureTask<T>(c);
         pf.runUi(f);
-        try { return f.get(6, TimeUnit.SECONDS); }
+        try { return f.get(sec, TimeUnit.SECONDS); }
         catch (ExecutionException e) {
             if (e.getCause() instanceof Exception) throw (Exception) e.getCause();
             throw e;
         } catch (TimeoutException e) {
             f.cancel(false);
-            throw new HttpServer.Halt(503, "车机界面 6 秒没有响应");
+            throw new HttpServer.Halt(503, "车机界面 " + sec + " 秒没有响应");
         }
     }
 

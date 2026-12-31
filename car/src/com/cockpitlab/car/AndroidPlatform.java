@@ -437,6 +437,9 @@ final class AndroidPlatform implements Platform {
     @Override public Closeable watch(Tape t) { return new Watch(app, t); }
     @Override public boolean extra(String line, Capture.Sheet s) throws Exception { return new Collect(app, this).extra(line, s); }
 
+    /** 模拟器没有显卡时，每种画法头一次用都要现编译，界面会停十几秒 */
+    @Override public int patience() { return EMULATOR ? 60 : 12; }
+
     /** 直接结束进程：系统会立刻收走全部窗口，原车画面就回来了 */
     @Override public void panic(String why) {
         Self.stuck(app, why);

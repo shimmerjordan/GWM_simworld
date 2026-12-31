@@ -26,9 +26,10 @@ const TABS = [['cluster', '仪表'], ['hud', 'HUD'], ['car', '车辆'], ['eyes',
 rig.name = () => S ? carName(S.set.car) : '';
 /* 盖着一整页文字时，后面的车和大图先停，省下来的给弹窗 */
 const still = () => ['notice', 'guide', 'faq', 'tell', 'thanks', 'update'].some(Sheet.is); let stood = false;
+/* 真的那块屏正投着，预览一秒画 12 次，把力气留给它；要用兼容画法的机器很慢，一秒一次 */
 function stage() {
   const w = scr(); $('#see').style.display = w ? '' : 'none'; rig.show(!w && (!PHONE || tab === 'car') && !Editor.on); $('#left').style.display = PHONE && !w && tab !== 'car' ? 'none' : '';
-  for (const k in big) { const on = k === w && !Editor.on && !still(); big[k].el.style.display = k === w ? '' : 'none'; big[k].hold(!on || document.hidden); }
+  for (const k in big) { const on = k === w && !Editor.on && !still(); big[k].el.style.display = k === w ? '' : 'none'; big[k].hold(!on || document.hidden); big[k].calm(Soft.three ? 900 : !PHONE && out(k).state === 'on' ? 78 : 0); }
   if (w && S && !big[w]) { big[w] = View(w); $('#eyes').appendChild(big[w].el); } if (w && S) { big[w].set(S.set); fit(); }
 }
 function fit() { const w = scr(); if (!w || !big[w]) return; const r = parseFloat(document.documentElement.style.fontSize), L = $('#left'), v = big[w], a = PHONE ? L.clientWidth - .4 * r : L.clientWidth - 1.1 * r, b = PHONE ? 3.4 * r : L.clientHeight - 3.1 * r, z = Math.floor(Math.min(a, b * v.W / v.H)); if (v.k !== z / v.W) v.size(z); const n = PHONE ? '' : Math.max(z, 9 * r) + 'px'; $('#see>header').style.width = $('#act').style.width = n; }

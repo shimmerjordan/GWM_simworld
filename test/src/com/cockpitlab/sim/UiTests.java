@@ -419,11 +419,11 @@ final class UiTests {
                 tap(s, "试投 15 秒");
                 tap(s, "画面正常，保留");
                 s.freezeUi(30000);
-                await("看门狗退出应用", 12000, () -> s.app() == null);
+                await("看门狗退出应用", 18000, () -> s.app() == null);
                 s.start();
                 eq(Guard.LOCKED, state(s, "cluster"));
                 String why = s.app().guard.out("cluster").lockReason;
-                yes(why.contains("界面 7 秒没有响应") && why.contains("应用自己退出"), why);
+                yes(why.contains("界面 12 秒没有响应") && why.contains("应用自己退出"), why);
                 String log = s.app().box.after(0, 500).toString() + s.app().box.after(0, 500).stream().map(l -> l.msg).toList();
                 yes(log.contains("卡在") && log.contains("Sim.lambda$freezeUi"), "日志没有写出卡在哪里");
                 eq(Guard.OFF, s.app().guard.out(Guard.LINK).state.equals(Guard.LOCKED) ? Guard.LOCKED : Guard.OFF);
@@ -447,7 +447,7 @@ final class UiTests {
                 Cockpit c = s.app();
                 try (CoreTests.Stuck x = new CoreTests.Stuck(c.prefs); CoreTests.Stuck y = new CoreTests.Stuck(c.box)) {
                     s.platform().runUi(() -> c.prefs.set("x", 1));
-                    await("看门狗退出应用", 13000, () -> s.app() == null);
+                    await("看门狗退出应用", 18000, () -> s.app() == null);
                 }
                 s.start();
                 eq(Guard.LOCKED, state(s, "cluster"));

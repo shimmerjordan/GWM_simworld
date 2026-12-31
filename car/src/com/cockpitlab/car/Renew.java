@@ -25,11 +25,11 @@ final class Renew extends Self {
     @Override public void log(String s, boolean bad) { if (bad) c.box.warn("更新", s); else c.box.info("更新", s); }
 
     @Override public String use(final File f, Release r, CarClient.Progress pr) throws Exception {
-        if (fits(f) == null) return c.onUi(() -> p.installer(f));
+        if (fits(f) == null) return c.onUi(() -> p.installer(f), 25);
         swap(f, r);
         c.box.step("更新", "从 " + version() + " 换到 " + r.version + "，重新启动");
         try {
-            c.onUi(() -> { c.handOver(); return null; });
+            c.onUi(() -> { c.handOver(); return null; }, 25);
             // 副屏要刷干净再走，不然最后一帧会留在上面
             for (int i = 0; i < 60 && !c.onUi(p::quiet); i++) Thread.sleep(50);
         } catch (Exception e) { log("收画面没成：" + e, true); }
