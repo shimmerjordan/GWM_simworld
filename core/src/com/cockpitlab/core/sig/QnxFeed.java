@@ -14,7 +14,7 @@ import java.io.IOException;
  * 4. 每个值带的是日志写下的时刻。读得慢、日志积压时，旧车速会照样过期，不会当成新的；积压太久就重连。
  */
 public final class QnxFeed {
-    public static final String LABEL = "QNX 实车";
+    public static final String LABEL = "实车数据";
 
     private final Cockpit c;
     private final QnxParser parser = new QnxParser();
@@ -66,7 +66,7 @@ public final class QnxFeed {
         paused = on;
         if (on) {
             closeActive();
-            if (wanted) c.source(LABEL, "采集中，已让出连接", "断 QNX", stopAction);
+            if (wanted) c.source(LABEL, "正在采集，采完再连", "断开", stopAction);
         } else if (wanted) {
             launch();
         }
@@ -86,7 +86,7 @@ public final class QnxFeed {
 
     private void launch() {
         if (paused || worker != null && worker.isAlive()) return;
-        c.source(LABEL, "正在连接 QNX", "断 QNX", stopAction);
+        c.source(LABEL, "正在连接", "断开", stopAction);
         worker = new Thread(new Runnable() {
             @Override public void run() { runLoop(); }
         }, "qnx-feed");
@@ -119,8 +119,10 @@ public final class QnxFeed {
                 lastTrafficUp = c.pf.up();
                 clock.reset();
                 lag = 0;
-                c.source(LABEL, "已连接，读取初值中", "断 QNX", stopAction);
-                c.box.step(LABEL, "已登录 QNX，开始同步行车信号");
+                // 断开的时候按过没按过不知道，等它再报
+                c.live.drop("steerHeat");
+                c.source(LABEL, "连上了，正在读", "断开", stopAction);
+                c.box.step(LABEL, "连上了");
 
                 // 1. 快扫当前环形缓冲，立即拿到油量/电量/续航/里程/挡位初值
                 q.run("slog2info", 5000, 12 << 20, new Qnx.Sink() {
@@ -137,7 +139,7 @@ public final class QnxFeed {
                 if (!keep.on()) break;
 
                 // 2. 进入持续实时日志流
-                c.source(LABEL, "正常（实时车速、挡位、功率、油量、电量）", "断 QNX", stopAction);
+                c.source(LABEL, "正常", "断开", stopAction);
                 final long[] okAt = {c.pf.up()};
                 q.follow(new Qnx.Sink() {
                     @Override public boolean line(String raw) throws IOException {
@@ -156,8 +158,8 @@ public final class QnxFeed {
             } catch (IOException e) {
                 if (!keep.on()) break;
                 String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                c.source(LABEL, "断开：" + msg + "（自动重连）", "断 QNX", stopAction);
-                c.box.warn(LABEL, "连接中断：" + msg);
+                c.source(LABEL, "断了，正在重连：" + msg, "断开", stopAction);
+                c.box.warn(LABEL, "断了：" + msg);
                 long wait = e instanceof Qnx.Refused ? 30000 : backoff;
                 backoff = Math.min(30000, backoff * 2);
                 sleep(wait, keep);

@@ -84,6 +84,10 @@ public final class VirtualCar {
 
     private double in(String k) { return in.getOrDefault(k, 0.0); }
 
+    private int heat;
+    /** 按一下空调里的“方向盘加热” */
+    synchronized void heat() { in.put("steerHeat", in("steerHeat") > 0 ? 0.0 : 1.0); }
+
     public synchronized void set(String k, double val) {
         if (!in.containsKey(k) || Double.isNaN(val)) return;
         in.put(k, val);
@@ -394,8 +398,13 @@ public final class VirtualCar {
             log.log(HUD, "HUD", "Drive mode received. DriveMode, before:" + MODE_TT[m] + ", current:" + MODE_TT[m]);
             log.log("safteTT.426046", "safteTT", "(onBroadcast:102) tt_drive_mode = " + MODE_TT[m]);
         }
-        // 方向盘加热与空调（2026-12-30 实车验证）
-        pro(4194331, (int) in("steerHeat"));
+        // 方向盘加热只在变了的时候报一次，刚连上时日志里没有它（2026-12-30 实车）
+        if (heat != (int) in("steerHeat")) {
+            heat = (int) in("steerHeat");
+            log.log(PRO, "PRO", "onRecvSetREQ 6619681," + (heat + 1) + " ; ");
+            pro(4194331, String.valueOf(heat));
+            pro(6619681, String.valueOf(heat + 1));
+        }
         int acOn = (int) in("acOn");
         pro(3407893, acOn);
         pro(3407887, acOn > 0 ? Math.max(1, (int) in("acFan")) : 0);

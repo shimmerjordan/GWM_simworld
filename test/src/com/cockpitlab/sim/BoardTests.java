@@ -112,6 +112,21 @@ final class BoardTests {
                 eq(0, Json.arr(LiveTests.ask(api, "state").get("layouts")).size());
                 s.quit();
             });
+            g.test("图片视频：相册给的名字没有后缀也认得出，太大、太多、不认识的不收", () -> {
+                Sim s = UiTests.sim();
+                com.cockpitlab.core.theme.MediaBox m = s.app().media;
+                eq("mp4", com.cockpitlab.core.theme.MediaBox.extOf("content-123", "video/mp4"));
+                eq("mov", com.cockpitlab.core.theme.MediaBox.extOf("IMG_1.MOV", null));
+                eq("jpg", com.cockpitlab.core.theme.MediaBox.extOf("IMG_1", "image/jpeg"));
+                eq("", com.cockpitlab.core.theme.MediaBox.extOf("a.pdf", "application/pdf"));
+                eq(null, m.full("a.mp4", 1000));
+                yes(m.full("a.pdf", 1000) != null && m.full("../a.mp4", 1000) != null, "不认识的也收了");
+                yes(m.full("a.mp4", com.cockpitlab.core.theme.MediaBox.MAX_BYTES + 1).contains("最多"), "太大也收了");
+                for (int i = 0; i < com.cockpitlab.core.theme.MediaBox.MAX_ITEMS; i++) Files.write(m.dir().toPath().resolve("p" + i + ".jpg"), new byte[]{1});
+                yes(m.full("new.jpg", 10).contains("最多放"), "放满了还收");
+                eq(null, m.full("p1.jpg", 10));
+                s.quit();
+            });
             g.test("模板、组件、主题的名单，车机核心和网页写的一样", () -> {
                 String t = read("web/js/templates.js"), p = read("web/js/parts.js");
                 Map<String, Object> all = Looks.all();

@@ -128,7 +128,7 @@ public final class PageApi {
         for (Map.Entry<String, Cockpit.Src> e : c.sources().entrySet())
             src.add(Json.map("name", e.getKey(), "state", e.getValue().state, "action", e.getValue().action));
         Map<String, Object> r = Json.map("version", c.pf.version(), "outs", outs, "screens", scr, "sources", src, "demo", c.sig.isDemo(), "qnx", c.qnxOn(), "bus", c.busOn(),
-                "parked", c.truth.parked(c.pf.up()), "auto", c.autoEnabled(), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "layouts", c.layouts(), "media", c.media.list(), "mediaMax", MediaBox.MAX_BYTES, "steerHeat", c.steerHeatState(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
+                "parked", c.truth.parked(c.pf.up()), "auto", c.autoEnabled(), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "layouts", c.layouts(), "media", c.media.list(), "mediaMax", MediaBox.MAX_BYTES, "steerHeat", c.steerHeat.state(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
                 "notice", !c.pf.version().equals(c.prefs.str("noticed", "")), "guided", c.prefs.bool("guided", false), "song", Json.map("online", c.song.online(), "asked", c.song.asked()), "up", c.update());
         Extra e = extra;
         // 平台自己的状况：用哪种画法，能不能用系统的选图

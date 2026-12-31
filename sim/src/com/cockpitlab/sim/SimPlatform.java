@@ -54,8 +54,10 @@ public final class SimPlatform implements Platform {
         volatile com.cockpitlab.core.up.Updater updates;
         /** 正在录的时间线，虚拟车有变化就往里写 */
         volatile Tape tape;
-        /** 模拟方向盘加热无障碍服务：测试与仿真器按需开启 */
-        public volatile boolean a11yReady, a11yOpenOk = true, steerHeatFinished, steerHeatLearning;
+        /** 一启动就去连实车数据 */
+        public volatile boolean eager;
+        /** 方向盘加热：无障碍开没开，设置页打不打得开，空调画面收了没有，按一下会怎样 */
+        public volatile boolean a11yReady, a11yOpenOk = true, steerHeatFinished;
         public volatile java.util.function.Function<Boolean, String> onSteerHeat;
         /** 车上的摄像头：有哪几路，让不让用，哪几路是坏的，现在开着几路 */
         volatile List<com.cockpitlab.core.cam.Eyes.Cam> cams = SimEyes.FOUR;
@@ -191,24 +193,18 @@ public final class SimPlatform implements Platform {
         m.asker.ask(title, initial, s -> runUi(() -> back.text(s)));
     }
 
+    @Override public boolean eager() { return m.eager; }
+
     @Override public void carLink(boolean on) { linked = on; }
 
     @Override public boolean steerHeatReady() { return m.a11yReady; }
     @Override public boolean steerHeatOpenSettings() { return m.a11yOpenOk; }
-    @Override public String steerHeatRun(boolean want, List<com.cockpitlab.core.sig.SteerHeat.Step> steps) {
-        if (!m.a11yReady) return "仿真：无障碍服务未开启";
+    @Override public String steerHeatPress(boolean finger) {
         java.util.function.Function<Boolean, String> fn = m.onSteerHeat;
-        return fn == null ? "仿真：未绑定方向盘加热回调" : fn.apply(want);
+        return fn == null ? "仿真器里没有空调" : fn.apply(finger);
     }
-    @Override public void steerHeatFinish() { m.steerHeatFinished = true; }
-    @Override public String steerHeatLearn(boolean on) {
-        if (on && !m.a11yReady) return "仿真：无障碍服务未开启";
-        m.steerHeatLearning = on;
-        return null;
-    }
-    @Override public String steerHeatDump() {
-        return m.a11yReady ? "仿真：已导出 2 个模拟空调控件到黑匣子日志" : "无障碍服务未开启";
-    }
+    @Override public String steerHeatFinish() { m.steerHeatFinished = true; return null; }
+    @Override public String steerHeatDump() { return "仿真器里没有空调"; }
 
     @Override public String qnx() { return m.qnx; }
     @Override public List<String> bus() { return m.bus; }

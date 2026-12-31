@@ -323,6 +323,50 @@ final class UiTests {
                 eq(Guard.ON, state(s, "cluster"));
                 s.quit();
             });
+            g.test("车机睡一觉，副屏断开又接上，画面自己投回去；自己收回的、关了自动投的不投", () -> {
+                Sim s = sim();
+                Cockpit c = s.app();
+                tap(s, "屏 2");
+                tap(s, "试投 15 秒");
+                tap(s, "画面正常，保留");
+                Runnable gone = () -> s.machine.screens(List.of(SCREENS.get(0), SCREENS.get(2))), back = () -> {
+                    s.machine.screens(SCREENS);
+                    try { c.onUi(() -> { c.screenBack(); return null; }); } catch (Exception e) { throw new RuntimeException(e); }
+                };
+                gone.run();
+                c.onUi(() -> { c.lostScreen("cluster"); return null; });
+                eq(Guard.OFF, state(s, "cluster"));
+                back.run();
+                // 刚接上屏幕还不稳，等几秒
+                s.machine.advance(3000);
+                Thread.sleep(400);
+                eq(Guard.OFF, state(s, "cluster"));
+                s.machine.advance(4000);
+                T.await("自己投回去", 4000, () -> state(s, "cluster").equals(Guard.ON));
+                // 每秒看一次屏还在不在，没有收到断开的消息也一样
+                gone.run();
+                T.await("发现屏没了", 4000, () -> { s.machine.advance(300); return state(s, "cluster").equals(Guard.OFF); });
+                back.run();
+                T.await("又投回去", 4000, () -> { s.machine.advance(1500); return state(s, "cluster").equals(Guard.ON); });
+                // 自己收回的，屏再断开、接上也不投
+                c.onUi(() -> { c.stopOut("cluster", "测试"); return null; });
+                gone.run();
+                c.onUi(() -> { c.lostScreen("cluster"); return null; });
+                back.run();
+                s.machine.advance(8000);
+                Thread.sleep(1200);
+                eq(Guard.OFF, state(s, "cluster"));
+                // 关了开机自动投
+                c.onUi(() -> { c.autoProject(); c.auto(false); return null; });
+                eq(Guard.ON, state(s, "cluster"));
+                gone.run();
+                c.onUi(() -> { c.lostScreen("cluster"); return null; });
+                back.run();
+                s.machine.advance(8000);
+                Thread.sleep(1200);
+                eq(Guard.OFF, state(s, "cluster"));
+                s.quit();
+            });
             g.test("界面卡死时自己退出", () -> {
                 Sim s = sim();
                 tap(s, "屏 2");

@@ -55,7 +55,7 @@ public final class WebSim implements HttpServer.Handler {
         car = new VirtualCar(qnx);
         if (sim.bus != null) sim.bus.car = car::bus;
         sim.machine.a11yReady = true;
-        sim.machine.onSteerHeat = want -> { car.set("steerHeat", want ? 1.0 : 0.0); return null; };
+        sim.machine.onSteerHeat = finger -> { car.heat(); return null; };
     }
 
     int start(int want) throws IOException {

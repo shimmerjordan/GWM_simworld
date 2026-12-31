@@ -410,7 +410,7 @@ final class AndroidPlatform implements Platform {
         activity.requestPermissions(need.toArray(new String[0]), Sources.ASK_CAR);
     }
 
-    // ------------------------------------------------------------ 方向盘加热无障碍辅助
+    // ------------------------------------------------------------ 方向盘加热
 
     @Override public boolean steerHeatReady() { return SteerHeatService.ready(); }
 
@@ -418,13 +418,9 @@ final class AndroidPlatform implements Platform {
         return go(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
     }
 
-    @Override public String steerHeatRun(boolean want, List<com.cockpitlab.core.sig.SteerHeat.Step> steps) {
-        return SteerHeatService.runToggle(want, steps);
-    }
+    @Override public String steerHeatPress(boolean finger) { return SteerHeatService.press(finger); }
 
-    @Override public void steerHeatFinish() { SteerHeatService.finishOverlay(); }
-
-    @Override public String steerHeatLearn(boolean on) { return SteerHeatService.setLearning(on, cockpit); }
+    @Override public String steerHeatFinish() { return SteerHeatService.finish(); }
 
     @Override public String steerHeatDump() { return SteerHeatService.dump(cockpit); }
 

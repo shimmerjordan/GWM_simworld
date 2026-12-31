@@ -136,7 +136,7 @@ public final class Cockpit {
         cap = new Capture(this);
         qnxFeed = new QnxFeed(this);
         bus = new BusFeed(this);
-        steerHeat = new SteerHeat(prefs);
+        steerHeat = new SteerHeat(this);
         amap = new Amap(guide);
         song = new Song(this, pf.dir());
         files.root("captures", "采集包", cap.folder(), false);
@@ -163,7 +163,8 @@ public final class Cockpit {
         live.settings(web());
         if (prefs.bool("debug", false)) debug(true);
         if (prefs.bool("carlink", false)) carLink(true); else linkSource();
-        if (prefs.bool("qnxlink", false)) qnxLink(true); else qnxSource();
+        // 没让它断开过就一直连着，上车就有实车数据
+        if (prefs.bool("qnxlink", pf.eager())) qnxLink(true); else qnxSource();
         if (Boolean.TRUE.equals(busOn())) bus.start();
         pf.runUi(new Runnable() { @Override public void run() { uiThread = Thread.currentThread(); } });
         takeOver();
@@ -478,17 +479,17 @@ public final class Cockpit {
 
     public boolean qnxOn() { return qnxFeed.enabled(); }
 
-    /** 只读连接车外 QNX 日志流：实时读取车速、挡位、功率、油量、电量、续航、总里程 */
+    /** 连接车上的日志，只读：车速、挡位、功率、油量、电量、续航、总里程都从这里来 */
     public void qnxLink(boolean on) {
         if (!on) {
-            prefs.set("qnxlink", null);
+            prefs.set("qnxlink", false);
             qnxFeed.stop();
             box.step(QnxFeed.LABEL, "已断开");
             qnxSource();
             return;
         }
         if (guard.safeMode()) {
-            box.warn(QnxFeed.LABEL, "安全模式下不连 QNX");
+            box.warn(QnxFeed.LABEL, "安全模式下不连");
             qnxSource();
             return;
         }
@@ -498,8 +499,8 @@ public final class Cockpit {
     }
 
     private void qnxSource() {
-        if (qnxFeed.enabled()) source(QnxFeed.LABEL, "已连接", "断 QNX", qnxOffRun);
-        else source(QnxFeed.LABEL, "未连接。连接后只读读取油量、电量、车速、功率和挡位", "连 QNX", qnxOnRun);
+        if (qnxFeed.enabled()) source(QnxFeed.LABEL, "已连接", "断开", qnxOffRun);
+        else source(QnxFeed.LABEL, "没有连接，画面上没有车速", "连接", qnxOnRun);
     }
 
     /** 读不读车内总线。这里没有总线就是 null */
@@ -524,7 +525,7 @@ public final class Cockpit {
 
     public void foregroundOnly(boolean on) {
         prefs.set("fgOnly", on);
-        box.step("投屏", on ? "已开启仅前台投屏（离开应用自动收回）" : "已允许后台保持投屏");
+        box.step("投屏", on ? "离开应用时收回画面" : "离开应用时画面留着");
     }
 
     /** 应用退到后台或关闭时由 Activity 调用 */
@@ -552,7 +553,7 @@ public final class Cockpit {
         for (Guard.Out o : guard.all()) {
             if (!live(o)) continue;
             if (o.state.equals(Guard.ON)) left.add(o.name);
-            stopOut(o.name, "离开应用，已自动收回");
+            stopOut(o.name, "离开应用，收回了");
         }
     }
 
@@ -608,142 +609,10 @@ public final class Cockpit {
 
     private long disksAt;
 
-    // ------------------------------------------------------------ 方向盘加热远程控制（无障碍点击 + PRO 4194331 闭环确认）
-
-    /** QNX 实时方向盘加热状态（PRO 4194331）；不新鲜或未收到时返回 null */
-    public Boolean steerHeatNow() {
-        Object v = live.get("steerHeat");
-        if (!(v instanceof Number)) return null;
-        long now = pf.up();
-        if (!sig.isDemo() && live.link() > 0 && now - live.link() < 6000) return ((Number) v).doubleValue() > 0.5;
-        return null;
-    }
-
-    public Map<String, Object> steerHeatState() {
-        Boolean on = steerHeatNow();
-        return steerHeat.snapshot(on, on != null, pf.steerHeatReady());
-    }
-
+    /** 实车数据说停好了：P 挡，车速是零 */
     public boolean heatingParked() {
         long now = pf.up();
         return !sig.isDemo() && "P".equals(truth.text(Sig.GEAR, now)) && truth.num(Sig.SPEED, now) == 0;
-    }
-
-    /** 远程或中控触发方向盘加热开关。严格遵守停车安全护栏、幂等防误触和 QNX PRO 4194331 闭环校验 */
-    public Map<String, Object> steerHeat(final boolean want, final String who) throws Guard.Refused {
-        if (!heatingParked())
-            throw new Guard.Refused("moving", "需要实车数据确认 P 挡、车速为零，暂未操作加热");
-        if (cap.busy())
-            throw new Guard.Refused("busy", "正在采集数据，采完再操作方向盘加热");
-        Boolean cur = steerHeatNow();
-        if (cur != null && cur.booleanValue() == want) {
-            String same = want ? "方向盘加热已经开着了" : "方向盘加热已经关着了";
-            steerHeat.note(true, same, pf.up());
-            box.step("方向盘加热", who + "：" + same + "（幂等跳过）");
-            return Json.map("ok", true, "msg", same, "steerHeat", steerHeatState());
-        }
-        if (!pf.steerHeatReady()) {
-            boolean opened = pf.steerHeatOpenSettings();
-            String why = opened ? "已在车机打开无障碍设置，请开启「座舱工坊（方向盘加热辅助）」后再试"
-                    : "车机尚未开启无障碍权限，请在车机系统设置 → 无障碍里手动开启「座舱工坊」";
-            steerHeat.note(false, why, pf.up());
-            throw new Guard.Refused("a11y", why);
-        }
-        // 那是一个按一下就反过来的按钮，不知道现在开没开，按了可能正好弄反
-        if (cur == null) {
-            String why = "还不知道加热现在开没开。连上实车数据后，先在车上手动按一次";
-            steerHeat.note(false, why, pf.up());
-            throw new Guard.Refused("unknown", why);
-        }
-        if (!steerHeat.begin(want, pf.up()))
-            throw new Guard.Refused("busy", "正在切换方向盘加热，请稍候");
-        final List<SteerHeat.Step> steps = steerHeat.steps();
-        box.step("方向盘加热", who + "：请求" + (want ? "打开" : "关闭") + "（已标定 " + steps.size() + " 步）");
-        spawn("steer-heat", new Runnable() {
-            @Override public void run() { runSteerHeat(want, steps); }
-        });
-        return Json.map("ok", true, "msg", want ? "正在打开方向盘加热…" : "正在关闭方向盘加热…", "steerHeat", steerHeatState());
-    }
-
-    private void runSteerHeat(boolean want, List<SteerHeat.Step> steps) {
-        try {
-            String err = pf.steerHeatRun(want, steps);
-            if (err != null) {
-                steerHeat.finish(false, err, pf.up());
-                box.warn("方向盘加热", "执行失败：" + err);
-                ui.toast(err);
-                return;
-            }
-            long end = pf.up() + SteerHeat.VERIFY_MS;
-            while (running && pf.up() < end) {
-                Boolean now = steerHeatNow();
-                if (now != null && now.booleanValue() == want) {
-                    try { pf.steerHeatFinish(); } catch (RuntimeException ignore) { }
-                    String okMsg = want ? "已打开方向盘加热（实车状态确认）" : "已关闭方向盘加热（实车状态确认）";
-                    steerHeat.finish(true, okMsg, pf.up());
-                    box.step("方向盘加热", okMsg);
-                    ui.toast(okMsg);
-                    return;
-                }
-                try { Thread.sleep(100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
-            }
-            try { pf.steerHeatFinish(); } catch (RuntimeException ignore) { }
-            String failMsg = !qnxOn() && !sig.isDemo() && (live.link() == 0 || pf.up() - live.link() >= 10000)
-                    ? "已执行点击，但 QNX 未连接无法校验状态（请先连接 QNX 实车数据）"
-                    : "已执行点击，但 3.5 秒内未收到 PRO 4194331 状态变化。请点「标定按钮」手动点一次以记录准确位置";
-            steerHeat.finish(false, failMsg, pf.up());
-            box.warn("方向盘加热", failMsg);
-            ui.toast(failMsg);
-        } catch (RuntimeException e) {
-            steerHeat.finish(false, "执行异常：" + e.getMessage(), pf.up());
-            box.crash("方向盘加热", e);
-        }
-    }
-
-    /** 开启或关闭按钮标定录制（车机上手动点一次空调 → 方向盘加热即可保存精准坐标/控件 ID） */
-    public Map<String, Object> steerHeatLearn(boolean on) throws Guard.Refused {
-        if (on && Boolean.FALSE.equals(truth.parked(pf.up())))
-            throw new Guard.Refused("moving", "请先停稳挂 P 挡再标定空调按钮");
-        if (on && !pf.steerHeatReady()) {
-            boolean opened = pf.steerHeatOpenSettings();
-            throw new Guard.Refused("a11y", opened ? "请先在打开的设置页里开启无障碍权限，再回来点标定"
-                    : "请先在车机系统设置 → 无障碍里开启「座舱工坊」");
-        }
-        String err = pf.steerHeatLearn(on);
-        if (err != null) throw new Guard.Refused("a11y", err);
-        String m = on ? "已开始标定：请在车机上手动点一次「空调 → 方向盘加热」，状态变化后自动保存" : "已取消标定";
-        steerHeat.learning(on, m, pf.up());
-        box.step("方向盘加热", m);
-        return Json.map("ok", true, "msg", m, "steerHeat", steerHeatState());
-    }
-
-    public Map<String, Object> steerHeatClear() {
-        pf.steerHeatLearn(false);
-        steerHeat.saveSteps(null, pf.up());
-        box.step("方向盘加热", "已清除标定，恢复自动识别");
-        return Json.map("ok", true, "msg", "已清除按钮标定", "steerHeat", steerHeatState());
-    }
-
-    public Map<String, Object> steerHeatSettings() {
-        boolean opened = pf.steerHeatOpenSettings();
-        String m = opened ? "已在车机上打开无障碍设置页" : "这台车机无法直接跳无障碍设置，请到系统设置 → 无障碍手动开启";
-        steerHeat.note(opened, m, pf.up());
-        return Json.map("ok", opened, "msg", m, "steerHeat", steerHeatState());
-    }
-
-    public Map<String, Object> steerHeatDump() {
-        String m = pf.steerHeatDump();
-        steerHeat.note(true, m, pf.up());
-        box.info("方向盘加热", m);
-        return Json.map("ok", true, "msg", m, "steerHeat", steerHeatState());
-    }
-
-    /** 无障碍服务标定完成后回传录制好的步骤 */
-    public void steerHeatLearned(List<SteerHeat.Step> steps) {
-        steerHeat.saveSteps(steps, pf.up());
-        String m = "已保存 " + (steps == null ? 0 : steps.size()) + " 步方向盘加热按钮位置";
-        box.step("方向盘加热", m);
-        ui.toast(m);
     }
 
     // ------------------------------------------------------------ 投屏
@@ -1260,7 +1129,7 @@ public final class Cockpit {
         return Json.map("version", pf.version(), "name", hello().get("name"), "safeMode", guard.safeMode(), "findings", guard.findings(),
                 "demo", sig.isDemo(), "scene", demo.scene(), "parked", pk, "outs", outs, "screens", scr, "signals", vals,
                 "sources", srcs, "run", run, "theme", theme.id, "themes", th, "roots", files.roots(), "job", desk.state(), "seq", box.lastSeq(), "logError", box.writeError(),
-                "capture", cap.phase(), "web", web(), "media", media.list(), "looks", oldDraw() ? null : Looks.all(), "steerHeat", steerHeatState(), "cams", cams.state(), "up", update());
+                "capture", cap.phase(), "web", web(), "media", media.list(), "looks", oldDraw() ? null : Looks.all(), "steerHeat", steerHeat.state(), "cams", cams.state(), "up", update());
     }
 
     /** 应用更新到哪一步了，没有这个功能就是 null */
@@ -1271,15 +1140,6 @@ public final class Cockpit {
         Map<String, Object> m = state(), env = new LinkedHashMap<String, Object>();
         for (String k : new String[]{"pick.cluster", "pick.hud", "trust.cluster", "trust.hud", "lock.cluster", "lock.hud", "safe.cluster",
                 "safe.hud", "carlink", "qnxlink", "bus", "busGood", "busLock", "lock.carlink", "overlay", "auto", "fgOnly", "clear.cluster", "clear.hud", "starts"}) if (prefs.raw(k) != null) env.put(k, prefs.raw(k));
-        List<Object> vals = new ArrayList<Object>();
-        for (Object o : Json.arr(m.get("signals"))) {
-            Map<String, Object> v = Json.obj(o);
-            String key = Json.str(v, "key", "");
-            // 路名、航向、海拔能看出人在哪里，只留“有没有”
-            if (key.startsWith("nav") || key.equals("heading") || key.equals("altitude") || key.equals("odo")) v.put("v", "已隐藏");
-            vals.add(v);
-        }
-        m.put("signals", vals);
         Reports.hide(m);
         m.put("settings", env);
         m.put("bus", bus.facts());

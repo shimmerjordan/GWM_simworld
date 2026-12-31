@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">座舱工坊</string>
     <string name="media_label">座舱工坊（读取歌名）</string>
-    <string name="a11y_label">座舱工坊（方向盘加热辅助）</string>
-    <string name="a11y_desc">仅在你主动触发方向盘加热开关或标定按钮时，辅助点击原厂空调面板的「方向盘加热」按钮；不读取账号密码，不上传任何界面内容。</string>
+    <string name="a11y_label">座舱工坊（方向盘加热）</string>
+    <string name="a11y_desc">打开后，在座舱工坊或手机上点一下就能开关方向盘加热。它替你按空调里的“方向盘加热”，只在你点的时候才看屏幕，不看别的应用，也不上传。</string>
 </resources>

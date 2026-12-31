@@ -72,8 +72,9 @@ public final class Reports {
         return o.toString("UTF-8");
     }
 
-    /** 报告里和车况无关的：自己的图片视频叫什么，正在看的是哪部手机 */
+    /** 报告里和车况无关的：路名、航向和海拔看得出人在哪里，总里程；听什么歌；自己的图片视频叫什么；正在看的是哪部手机。只留“有没有” */
     public static void hide(Map<String, Object> m) {
+        for (Object o : Json.arr(m.get("signals"))) if (Json.str(Json.obj(o), "key", "").matches("nav.*|heading|altitude|odo|title|artist")) Json.obj(o).put("v", "已隐藏");
         m.remove("roots");
         m.remove("job");
         if (m.get("media") instanceof List) m.put("media", Json.arr(m.get("media")).size());

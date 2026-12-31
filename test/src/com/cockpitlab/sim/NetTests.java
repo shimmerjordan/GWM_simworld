@@ -619,77 +619,86 @@ final class NetTests {
                 eq(2, Json.arr(Json.obj(carSt.get("set")).get("mediaList")).size());
                 r.stop();
             });
-            g.test("方向盘加热远程控制：权限拦截、行驶保护、幂等、闭环确认、超时与标定", () -> {
+            g.test("方向盘加热：停稳才按，不知道开没开时按两下，车没反应就说没成", () -> {
                 Rig r = new Rig().pair();
-                // 不确认 P 挡和静止状态时不能打开面板
-                eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "steerHeat", "on", true))));
-                r.c.feed(Sig.SPEED, 0, "QNX", 12);
-                r.c.feedText(Sig.GEAR, "P", "QNX", 12);
-                // 1. 未开启无障碍：409 a11y
-                CarClient.ApiError e1 = fails(CarClient.ApiError.class, () -> r.cli.post("/api/do", Json.map("act", "steerHeat", "on", true)));
-                eq(409, e1.code);
-                eq("a11y", Json.str(e1.body, "why", ""));
-                // 2. 开启无障碍但车在行驶：409 moving
+                java.util.function.Function<Boolean, String> ask = on -> {
+                    try { r.cli.post("/api/do", Json.map("act", "steerHeat", "on", on)); return ""; }
+                    catch (CarClient.ApiError e) { eq(409, e.code); return Json.str(e.body, "why", ""); }
+                    catch (IOException e) { throw new RuntimeException(e); }
+                };
+                Runnable parked = () -> {
+                    r.c.live.alive(r.c.pf.up());
+                    r.c.feed(Sig.SPEED, 0, "QNX", 12);
+                    r.c.feedText(Sig.GEAR, "P", "QNX", 12);
+                };
+                java.util.function.Supplier<Map<String, Object>> end = () -> {
+                    try { T.await("按完了", 5000, () -> { if (r.c.live.link() > 0) parked.run(); r.s.machine.advance(60); return !r.c.steerHeat.state().get("busy").equals(true); }); }
+                    catch (Exception e) { throw new RuntimeException(e); }
+                    yes(r.s.machine.steerHeatFinished, "没收起空调画面");
+                    r.s.machine.steerHeatFinished = false;
+                    return r.c.steerHeat.state();
+                };
+                // 车上的按钮：按一下反过来，只在变了的时候报一次
+                boolean[] heat = {true};
+                List<Boolean> how = new java.util.concurrent.CopyOnWriteArrayList<>();
+                r.s.machine.onSteerHeat = finger -> {
+                    how.add(finger);
+                    heat[0] = !heat[0];
+                    r.c.live.put("steerHeat", heat[0] ? 1 : 0, r.c.pf.up());
+                    return null;
+                };
+                eq("link", ask.apply(true));
+                parked.run();
+                eq("a11y", ask.apply(true));
                 r.s.machine.a11yReady = true;
                 r.c.feed(Sig.SPEED, 36, "QNX", 12);
-                CarClient.ApiError e2 = fails(CarClient.ApiError.class, () -> r.cli.post("/api/do", Json.map("act", "steerHeat", "on", true)));
-                eq(409, e2.code);
-                eq("moving", Json.str(e2.body, "why", ""));
-                // 3. 停稳挂 P 挡 + 已有实时状态 0：请求关闭触发幂等跳过，不调平台点击
-                r.c.feed(Sig.SPEED, 0, "QNX", 12);
-                r.c.feedText(Sig.GEAR, "P", "QNX", 12);
-                long now = r.c.pf.up();
-                r.c.live.alive(now);
-                r.c.live.put("steerHeat", 0, now);
-                int[] clicks = {0};
-                r.s.machine.onSteerHeat = want -> {
-                    clicks[0]++;
-                    long t = r.c.pf.up();
-                    r.c.live.alive(t);
-                    r.c.live.put("steerHeat", want ? 1 : 0, t);
+                eq("moving", ask.apply(true));
+                eq(0, how.size());
+
+                // 刚上车，日志里还没有它，其实开着：第一下按反了，再按一下
+                parked.run();
+                eq(null, r.c.steerHeat.now());
+                eq("", ask.apply(true));
+                Map<String, Object> st = end.get();
+                eq(true, st.get("on"));
+                eq("已打开", st.get("msg"));
+                eq(List.of(false, false), how);
+                // 已经知道了：不用按，或者只按一下
+                eq("", ask.apply(true));
+                eq("本来就开着", r.c.steerHeat.state().get("msg"));
+                eq(2, how.size());
+                eq("", ask.apply(false));
+                eq("已关掉", end.get().get("msg"));
+                eq(3, how.size());
+
+                // 按钮只认手指
+                how.clear();
+                r.s.machine.onSteerHeat = finger -> {
+                    how.add(finger);
+                    if (finger) r.c.live.put("steerHeat", 1, r.c.pf.up());
                     return null;
                 };
-                Map<String, Object> same = r.cli.post("/api/do", Json.map("act", "steerHeat", "on", false));
-                eq(true, same.get("ok"));
-                eq(0, clicks[0]);
-                yes(Json.str(same, "msg", "").contains("已经关着"), "未幂等提示：" + same);
-                // 4. 请求开启：触发点击并经 PRO 4194331 闭环确认成功
-                r.s.machine.steerHeatFinished = false;
-                r.cli.post("/api/do", Json.map("act", "steerHeat", "on", true));
-                T.await("闭环确认开启", 3000, () -> !r.c.steerHeat.busy() && Boolean.TRUE.equals(r.c.steerHeatNow()));
-                eq(1, clicks[0]);
-                yes(r.s.machine.steerHeatFinished, "确认后未收起空调窗");
-                Map<String, Object> sh = Json.obj(r.cli.get("/api/state").get("steerHeat"));
-                eq(true, sh.get("on"));
-                eq(true, sh.get("ok"));
-                yes(Json.str(sh, "msg", "").contains("实车状态确认"), "未标明实车确认：" + sh);
-                // 5. 模拟点击未命中：PRO 4194331 保持 1，推进时钟触发超时失败提示
-                r.s.machine.steerHeatFinished = false;
-                boolean[] ran = {false};
-                r.s.machine.onSteerHeat = want -> {
-                    ran[0] = true;
-                    return null;
-                };
-                r.cli.post("/api/do", Json.map("act", "steerHeat", "on", false));
-                T.await("超时报错", 3000, () -> {
-                    if (ran[0]) r.s.machine.advance(600);
-                    return !r.c.steerHeat.busy();
-                });
-                sh = Json.obj(r.cli.get("/api/state").get("steerHeat"));
-                eq(false, sh.get("ok"));
-                yes(r.s.machine.steerHeatFinished, "超时后未收起空调窗");
-                // 6. 标定录制、持久化、导出与清除
-                r.cli.post("/api/do", Json.map("act", "steerHeatLearn", "on", true));
-                yes(r.s.machine.steerHeatLearning && r.c.steerHeat.learning(), "未进入标定态");
-                r.c.steerHeatLearned(List.of(
-                        new com.cockpitlab.core.sig.SteerHeat.Step("com.android.systemui", "id/ac", "空调", 72, 540, 2880, 1080),
-                        new com.cockpitlab.core.sig.SteerHeat.Step("com.gwm.app.hvac", "id/steer_heat", "方向盘加热", 620, 480, 2880, 1080)));
-                sh = Json.obj(r.cli.get("/api/state").get("steerHeat"));
-                eq(2L, (long) Json.num(sh, "learned", 0));
-                eq(false, sh.get("learning"));
-                yes(Json.str(r.cli.post("/api/do", Json.map("act", "steerHeatDump")), "msg", "").contains("导出"), "控件树导出失败");
-                r.cli.post("/api/do", Json.map("act", "steerHeatClear"));
-                eq(0L, (long) Json.num(Json.obj(r.cli.get("/api/state").get("steerHeat")), "learned", -1));
+                eq("", ask.apply(true));
+                eq("已打开", end.get().get("msg"));
+                eq(List.of(false, true), how);
+                // 怎么按都没反应，不能说成了
+                how.clear();
+                r.s.machine.onSteerHeat = finger -> { how.add(finger); return null; };
+                eq("", ask.apply(false));
+                st = end.get();
+                eq(false, st.get("ok"));
+                eq(true, st.get("on"));
+                yes(Json.str(st, "msg", "").contains("没有反应"), st.toString());
+                eq(List.of(false, true), how);
+                // 空调收到了，加热没有变：不再按第二下
+                how.clear();
+                r.s.machine.onSteerHeat = finger -> { how.add(finger); r.c.live.put("steerHeatReq", 0, r.c.pf.up()); return null; };
+                eq("", ask.apply(false));
+                yes(Json.str(end.get(), "msg", "").contains("启动车辆"), "没说要启动");
+                eq(1, how.size());
+                r.s.machine.onSteerHeat = finger -> "空调里没找到";
+                eq("", ask.apply(false));
+                eq("空调里没找到", end.get().get("msg"));
                 r.stop();
             });
             g.test("应用没在车机屏幕上时，打不开采集页，也说得出原因", () -> {

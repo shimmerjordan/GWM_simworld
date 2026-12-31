@@ -258,8 +258,8 @@ public final class DebugApi implements HttpServer.Handler {
     /** 日志里给人看的名字 */
     private static String actName(String act) {
         String[] a = {"pick", "选屏", "project", "投屏", "confirm", "画面正常，保留", "stop", "停止", "restore", "恢复原厂", "unlock", "解除锁定", "demo", "切换数据", "scene", "换场景",
-                "theme", "换主题", "qnxlink", "QNX 实车数据", "web", "改画面设置", "layoutSave", "存模板", "layoutDrop", "删模板", "fgonly", "仅前台投屏", "install", "安装", "update", "更新",
-                "steerHeat", "方向盘加热", "steerHeatLearn", "标定方向盘加热", "steerHeatClear", "清除加热标定", "steerHeatSettings", "无障碍设置", "steerHeatDump", "查看空调控件树",
+                "theme", "换主题", "qnxlink", "实车数据", "web", "改画面设置", "layoutSave", "存模板", "layoutDrop", "删模板", "fgonly", "仅前台投屏", "install", "安装", "update", "更新",
+                "steerHeat", "方向盘加热", "steerHeatSettings", "打开无障碍设置", "steerHeatDump", "记下空调按钮",
                 "mediaMove", "调整轮播顺序", "mediaDrop", "删除轮播媒体",
                 "camSet", "改摄像头设置", "camSeat", "认摄像头", "camSure", "确认环视的位置", "camLook", "调摄像头画面", "camTry", "试一下转向小窗", "camAsk", "要摄像头权限", "camWindow", "要悬浮窗权限", "camAgain", "重新启用摄像头"};
         for (int i = 0; i < a.length; i += 2) if (a[i].equals(act)) return a[i + 1];
@@ -303,11 +303,9 @@ public final class DebugApi implements HttpServer.Handler {
             if (c.pf.updates() == null || !c.pf.updates().act(Json.str(m, "do", ""))) throw new Halt(400, "没有这个动作");
             return Json.map("ok", true, "up", c.update());
         }
-        else if (act.equals("steerHeat")) return c.steerHeat(Json.bool(m, "on", true), who);
-        else if (act.equals("steerHeatLearn")) return c.steerHeatLearn(Json.bool(m, "on", true));
-        else if (act.equals("steerHeatClear")) return c.steerHeatClear();
-        else if (act.equals("steerHeatSettings")) return c.steerHeatSettings();
-        else if (act.equals("steerHeatDump")) return c.steerHeatDump();
+        else if (act.equals("steerHeat")) return c.steerHeat.set(Json.bool(m, "on", true), who);
+        else if (act.equals("steerHeatSettings")) return c.steerHeat.settings();
+        else if (act.equals("steerHeatDump")) return c.steerHeat.dump();
         else if (act.equals("mediaMove")) {
             String n = Json.str(m, "name", "");
             int d = (int) Json.num(m, "dir", 0);

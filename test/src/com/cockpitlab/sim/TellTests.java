@@ -215,6 +215,17 @@ final class TellTests {
                 eq(true, page(p, "act", "state").get("notice"));
                 s.crash("测试完");
             });
+            g.test("使用帮助里带引号的按钮和页名，界面上真的有", () -> {
+                StringBuilder all = new StringBuilder();
+                for (String d : new String[]{"web/js", "core/src", "car/src", "car/res/values", "phone/src"})
+                    try (java.util.stream.Stream<java.nio.file.Path> w = java.nio.file.Files.walk(java.nio.file.Path.of(d))) {
+                        for (java.nio.file.Path p : (Iterable<java.nio.file.Path>) w.filter(java.nio.file.Files::isRegularFile)::iterator) all.append(java.nio.file.Files.readString(p));
+                    }
+                java.util.regex.Matcher q = java.util.regex.Pattern.compile("“([^”]+)”").matcher(java.nio.file.Files.readString(java.nio.file.Path.of("web/about/about.json")));
+                int n = 0;
+                for (; q.find(); n++) for (String s : q.group(1).split(" → ")) yes(all.indexOf(s) >= 0, "帮助里说的“" + s + "”，界面上没有");
+                yes(n > 40, "只认出 " + n + " 个");
+            });
             g.test("使用引导只自己出来一次，更新以后也不再出来", () -> {
                 Sim s = UiTests.sim();
                 PageApi p = new PageApi(s.app());

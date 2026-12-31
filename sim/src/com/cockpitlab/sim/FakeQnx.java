@@ -238,6 +238,11 @@ public final class FakeQnx implements Closeable {
             case "lock" -> log("HMI.467015", "HMI", "[PowerManager.cpp][102] lock cur=" + n + ",pre=" + (1 - n));
             // 挡杆：0 P、5 D、6 N、7 R
             case "lever" -> log("PRO.1654907", "PRO", "broadcast 4259857,0 " + n + " ;  ");
+            case "heat" -> {
+                log("PRO.1650808", "PRO", "onRecvSetREQ 6619681," + (n + 1) + " ; ");
+                log("PRO.1650808", "PRO", "broadcast 4194331,0 " + n + " ;  ");
+                log("PRO.1650808", "PRO", "broadcast 6619681,0 " + (n + 1) + " ;  ");
+            }
             case "speed", "soc" -> { }
             default -> log("sim.1", "sim", "SIM_ONLY " + k + "=" + n);
         }

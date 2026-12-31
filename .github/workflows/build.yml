@@ -54,6 +54,8 @@ jobs:
         run: |
           (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.1' 'platforms;android-28' 'platforms;android-35' > sdk.txt 2>&1 || {
             tr '\r' '\n' < sdk.txt | grep -vE '^\[|^ *$' | tail -5 | sed 's/^/::error::/'; exit 1; }
+      - name: 测网页
+        run: node --test test/projection.test.js
       # 这里用的是临时签名，只给下面的模拟器用。正式的包由 tools/release.py 签
       - name: 打包
         run: |

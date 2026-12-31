@@ -84,7 +84,7 @@ const Live = (function () {
     if (id !== M.id) Object.assign(M, METER[id], {id});
     if (id === 'rpm') {
       M.name = D.rpmReal ? '转速' : '估算转速';
-      M.u = D.rpmReal ? 'rpm' : 'rpm';
+      M.u = 'rpm';
       M.on = D.rpmEst != null; M.v = M.on ? rpmF : 0; M.p = M.on ? M.pos(M.v) : 0;
       M.k = M.on ? Math.max(0, Math.min(1, M.p / M.full)) : 0; M.text = M.on ? '' + D.rpmEst : '--';
       return;
