@@ -87,6 +87,9 @@ public interface Platform extends Guard.Clock {
     /** 在中控页和“采集和调试”之间换。应用不在前面时返回 false */
     default boolean tools(boolean on) { return false; }
 
+    /** 页面上只有这个平台才有的动作，中控页和手机都能用。不认识的返回 null；facts 是问状况，盖在核心报的上面 */
+    default Object page(String act, Map<String, Object> m) throws Exception { return null; }
+
     /** 诊断报告里的环境信息，不含车架号、位置、序列号 */
     Map<String, Object> facts();
 

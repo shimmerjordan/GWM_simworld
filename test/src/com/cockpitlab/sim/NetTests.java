@@ -480,6 +480,7 @@ final class NetTests {
                 eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", 0))));
                 eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", 9))));
                 eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "carlink", "display", 2))));
+                r.s.feedOnce();
                 r.cli.post("/api/do", Json.map("act", "project", "out", "cluster", "display", 2));
                 eq(409, code(() -> r.cli.post("/api/do", Json.map("act", "pick", "out", "cluster", "display", 3))));
                 r.stop();

@@ -201,18 +201,33 @@ final class TellTests {
             eq("output", Json.obj(r.get("web")).get("meter"));
             yes(!m.get("report.json").contains("我家门口"), m.get("report.json"));
         }));
-        SUITES.put("使用声明", g -> g.test("第一次打开和更新以后问一次，看过就不再问", () -> {
-            Sim s = UiTests.sim();
-            PageApi p = new PageApi(s.app());
-            eq(true, page(p, "act", "state").get("notice"));
-            eq(true, page(p, "act", "noticed").get("ok"));
-            eq(false, page(p, "act", "state").get("notice"));
-            s.reboot("测试");
-            p = new PageApi(s.start());
-            eq(false, page(p, "act", "state").get("notice"));
-            s.app().prefs.set("noticed", "0.0.1");
-            eq(true, page(p, "act", "state").get("notice"));
-            s.crash("测试完");
-        }));
+        SUITES.put("使用声明", g -> {
+            g.test("第一次打开和更新以后问一次，看过就不再问", () -> {
+                Sim s = UiTests.sim();
+                PageApi p = new PageApi(s.app());
+                eq(true, page(p, "act", "state").get("notice"));
+                eq(true, page(p, "act", "noticed").get("ok"));
+                eq(false, page(p, "act", "state").get("notice"));
+                s.reboot("测试");
+                p = new PageApi(s.start());
+                eq(false, page(p, "act", "state").get("notice"));
+                s.app().prefs.set("noticed", "0.0.1");
+                eq(true, page(p, "act", "state").get("notice"));
+                s.crash("测试完");
+            });
+            g.test("使用引导只自己出来一次，更新以后也不再出来", () -> {
+                Sim s = UiTests.sim();
+                PageApi p = new PageApi(s.app());
+                eq(false, page(p, "act", "state").get("guided"));
+                eq(true, page(p, "act", "guided").get("ok"));
+                eq(true, page(p, "act", "state").get("guided"));
+                s.reboot("测试");
+                p = new PageApi(s.start());
+                s.app().prefs.set("noticed", "0.0.1");
+                eq(true, page(p, "act", "state").get("notice"));
+                eq(true, page(p, "act", "state").get("guided"));
+                s.crash("测试完");
+            });
+        });
     }
 }

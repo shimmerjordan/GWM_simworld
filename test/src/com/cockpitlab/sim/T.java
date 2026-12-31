@@ -22,8 +22,11 @@ final class T {
             long t = System.nanoTime();
             try { b.run(); ok.add(n); }
             catch (Throwable e) {
-                StackTraceElement at = null;
-                for (StackTraceElement x : e.getStackTrace()) if (!x.getClassName().endsWith(".T")) { at = x; break; }
+                StringBuilder at = new StringBuilder();
+                int k = 0;
+                // 帮手方法里抛的，要看得出是哪一行叫的它
+                for (StackTraceElement x : e.getStackTrace())
+                    if (!x.getClassName().endsWith(".T") && !x.getClassName().contains("T$") && (k == 0 || x.getClassName().contains(".sim.")) && k++ < 3) at.append(k > 1 ? " ← " : "").append(x);
                 bad.add(n + "\n      " + e + "\n      " + at);
             }
             long ms = (System.nanoTime() - t) / 1000000;
@@ -83,6 +86,7 @@ final class T {
         BoardTests.add();
         UpTests.add();
         CamTests.add();
+        PocketTests.add();
         List<Group> gs = new ArrayList<>();
         List<Thread> ts = new ArrayList<>();
         for (Map.Entry<String, Suite> e : SUITES.entrySet()) {

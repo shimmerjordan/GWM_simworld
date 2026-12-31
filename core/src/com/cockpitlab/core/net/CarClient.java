@@ -109,6 +109,34 @@ public final class CarClient {
         return new Stream(c);
     }
 
+    /** 送一段 JSON，回答原样拿回来，不拆开看 */
+    public String text(String path, String json, int timeout) throws IOException {
+        byte[] b = json.getBytes("UTF-8");
+        HttpURLConnection c = conn("POST", path, timeout);
+        c.setDoOutput(true);
+        c.setFixedLengthStreamingMode(b.length);
+        c.setRequestProperty("Content-Type", "application/json");
+        OutputStream o = c.getOutputStream();
+        try { o.write(b); } finally { o.close(); }
+        return new String(finish(c), "UTF-8");
+    }
+
+    /** 车上的一个文件，边收边用。total 是整个有多大，from 是从哪里开始的 */
+    public static final class Part {
+        public final InputStream in;
+        public final long from, total;
+        Part(InputStream in, long from, long total) { this.in = in; this.from = from; this.total = total; }
+    }
+
+    public Part part(String path, long from) throws IOException {
+        HttpURLConnection c = conn("GET", path, 12000);
+        if (from > 0) c.setRequestProperty("Range", "bytes=" + from + "-");
+        int code = c.getResponseCode();
+        if (code != 200 && code != 206) { finish(c); throw new IOException("车机返回 " + code); }
+        long at = code == 206 ? from : 0, n = c.getContentLengthLong();
+        return new Part(c.getInputStream(), at, n < 0 ? -1 : at + n);
+    }
+
     public Map<String, Object> delete(String path) throws IOException { return obj(finish(conn("DELETE", path, 12000))); }
 
     public Map<String, Object> post(String path, Object body) throws IOException {

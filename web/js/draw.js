@@ -1,7 +1,7 @@
 /* 画表盘用的零件：文字、弧、刻度、指针、图标、转向箭头、限速牌、小地图。所有主题共用。 */
 'use strict';
 const TAU = Math.PI * 2, RAD = Math.PI / 180;
-const F = {tech: 'Rajdhani', orb: 'Orbitron', cond: '"Barlow Condensed"', cute: '"Baloo 2"', rom: 'Cinzel', cat: '"ZCOOL KuaiLe"', song: '"Noto Serif SC"', brush: '"Ma Shan Zheng"', sys: '"Noto Sans SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif'};
+const F = {tech: 'Rajdhani', orb: 'Orbitron', cond: '"Barlow Condensed"', cute: '"Baloo 2"', rom: 'Cinzel', out: 'Kanit', crt: 'VT323', hex: '"Chakra Petch"', cat: '"ZCOOL KuaiLe"', song: '"Noto Serif SC"', brush: '"Ma Shan Zheng"', sys: '"Noto Sans SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif'};
 const P2 = {
   /* 角度：0 朝上，顺时针，单位度 */
   xy: (cx, cy, r, a) => [cx + r * Math.sin(a * RAD), cy - r * Math.cos(a * RAD)],

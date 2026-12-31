@@ -103,6 +103,13 @@ public final class Live {
         return Json.write(m);
     }
 
+    /** 同上，顺便把这一份到了第几号、心跳是几点记进 at */
+    public synchronized String diff(long after, long now, long[] at) {
+        String s = diff(after, now, at[1]);
+        if (!s.isEmpty()) { at[0] = seq; at[1] = link; }
+        return s;
+    }
+
     /** 等到有新东西，或者等够 ms */
     public synchronized void await(long after, long ms) throws InterruptedException {
         if (seq == after) wait(ms);

@@ -35,6 +35,7 @@ import com.cockpitlab.core.Platform;
 import com.cockpitlab.core.cap.Capture;
 import com.cockpitlab.core.cap.Tape;
 import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.core.net.Tell;
 import com.cockpitlab.core.up.Updater;
@@ -115,6 +116,17 @@ final class AndroidPlatform implements Platform {
     }
 
     String draw() { return cockpit.prefs.str("draw", ""); }
+
+    @Override public Object page(String act, final Map<String, Object> m) throws Exception {
+        if (act.equals("facts")) return Json.map("draw", draw());
+        if (act.equals("draw")) {
+            final String v = Json.str(m, "v", "");
+            if (!v.matches("|soft|old")) throw new HttpServer.Halt(400, "没有这种画法");
+            return cockpit.onUi(() -> { draw(v); return Json.map("ok", true); });
+        }
+        if (act.equals("mapStop")) return cockpit.onUi(() -> { cast.stop(); return Json.map("ok", true); });
+        return null;
+    }
 
     private boolean web() { return !draw().equals("old") && WebView.getCurrentWebViewPackage() != null; }
 

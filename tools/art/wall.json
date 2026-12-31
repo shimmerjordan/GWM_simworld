@@ -1,5 +1,5 @@
 {
- "说明": "三张背景画是怎么画出来的。模型 Animagine XL 4.0（opt），采样器 Euler a，CLIP 默认层。每条 prompt 后面都接 tail，negative 后面都接 negative_tail。没写的步骤是用 OpenCV 做的",
+ "说明": "背景画是怎么画出来的。模型 Animagine XL 4.0（opt），采样器 Euler a，CLIP 默认层。每条 prompt 后面都接 tail，negative 后面都接 negative_tail。没写的步骤是用 OpenCV 做的。后三套只有这几张是画的：海岸由 coast.py 接着做，机甲舱由 suit_city.py 接着做，其余是 Blender 渲染和代码画的",
  "模型": "https://huggingface.co/cagliostrolab/animagine-xl-4.0",
  "VAE": "https://huggingface.co/madebyollin/sdxl-vae-fp16-fix",
  "tail": "masterpiece, high score, great score, absurdres",
@@ -242,6 +242,132 @@
    ],
    "prompt": "1girl, solo, mature female, adult, beautiful detailed face, detailed eyes, calm expression, head tilt, looking at viewer, long black hair, purple hair highlights, hair over shoulder, black turtleneck, black motorcycle jacket, blue rim light, neon city background, night, highly detailed, sharp, safe",
    "negative": "closed eyes, bad eyes, asymmetrical eyes, cleavage, nsfw, loli, child, helmet on head"
+  }
+ ],
+ "coast": [
+  {
+   "做什么": "出图，抠出两棵棕榈",
+   "存成": "src/coast-road.webp",
+   "seed": 31,
+   "大小": [
+    1536,
+    576
+   ],
+   "steps": 26,
+   "cfg": 5.5,
+   "prompt": "no humans, scenery, empty straight coastal boulevard, asphalt road in the center, vanishing point in the center, tall palm trees on both sides, ocean and beach on the left, art deco hotels with pink neon lights on the right, sunset, orange and pink sky, warm haze, cinematic lighting, wide shot, highly detailed, safe",
+   "negative": "text, letters, sign text, logo, human, person, people, crowd, car, vehicle, traffic light"
+  },
+  {
+   "做什么": "出图，只用它的晚霞",
+   "存成": "（没留，下一条接着画）",
+   "seed": 32,
+   "大小": [
+    1536,
+    576
+   ],
+   "steps": 26,
+   "cfg": 5.5,
+   "prompt": "no humans, scenery, empty straight coastal boulevard, asphalt road in the center, vanishing point in the center, tall palm trees on both sides, ocean and beach on the left, art deco hotels with pink neon lights on the right, sunset, orange and pink sky, warm haze, cinematic lighting, wide shot, highly detailed, safe",
+   "negative": "text, letters, sign text, logo, human, person, people, crowd, car, vehicle, traffic light"
+  },
+  {
+   "做什么": "在上一张里抹掉天上的光柱，右边的树用左边天空的镜像盖住，再重画接缝",
+   "存成": "src/coast-sky.webp",
+   "seed": 14,
+   "大小": [
+    1536,
+    576
+   ],
+   "steps": 30,
+   "cfg": 5.5,
+   "strength": 0.72,
+   "遮罩": [
+    [
+     722,
+     0,
+     794,
+     345
+    ],
+    [
+     840,
+     130,
+     1535,
+     400
+    ]
+   ],
+   "prompt": "no humans, scenery, sunset sky, pink and orange streaky clouds, sea horizon, tiny distant city skyline silhouette with lights at the horizon, warm haze, highly detailed, safe",
+   "negative": "text, letters, logo, human, person, palm tree, tree, light pillar, beam, road, boat, large building"
+  },
+  {
+   "做什么": "出图，旅馆墙面",
+   "存成": "src/coast-inn1.webp",
+   "seed": 12,
+   "大小": [
+    1216,
+    832
+   ],
+   "steps": 26,
+   "cfg": 5.5,
+   "prompt": "no humans, one art deco beach hotel building, straight front view, flat facade, four floors, rounded corners, pastel pink and turquoise walls, glowing pink and cyan neon tubes along every floor, many lit windows, balconies, evening light, simple background, white background, isolated, full view, highly detailed, safe",
+   "negative": "text, letters, sign text, logo, human, person, people, crowd, watermark, perspective, tree, car, street"
+  },
+  {
+   "做什么": "出图，旅馆墙面，换了颜色用两次",
+   "存成": "src/coast-inn2.webp",
+   "seed": 13,
+   "大小": [
+    1216,
+    832
+   ],
+   "steps": 26,
+   "cfg": 5.5,
+   "prompt": "no humans, one art deco beach hotel building, straight front view, flat facade, four floors, rounded corners, pastel pink and turquoise walls, glowing pink and cyan neon tubes along every floor, many lit windows, balconies, evening light, simple background, white background, isolated, full view, highly detailed, safe",
+   "negative": "text, letters, sign text, logo, human, person, people, crowd, watermark, perspective, tree, car, street"
+  },
+  {
+   "做什么": "出图，抠出海滩小木屋",
+   "存成": "src/coast-hut.webp",
+   "seed": 11,
+   "大小": [
+    1024,
+    1024
+   ],
+   "steps": 26,
+   "cfg": 5.5,
+   "prompt": "no humans, one colorful wooden lifeguard tower on stilts, pastel pink and yellow and turquoise, sunset light, simple background, white background, isolated, full view, highly detailed, safe",
+   "negative": "text, letters, sign text, logo, human, person, people, crowd, watermark, sand, sea"
+  }
+ ],
+ "suit": [
+  {
+   "做什么": "自己画一张草稿（地平线、路网、远处一根通天的塔），照着重画，只用上半截的天",
+   "存成": "src/suit-sky.webp",
+   "seed": 22,
+   "大小": [
+    1536,
+    576
+   ],
+   "steps": 32,
+   "cfg": 5.5,
+   "strength": 0.78,
+   "prompt": "no humans, scenery, futuristic megacity at dusk seen from high above, straight horizon, countless skyscrapers with lit windows, glowing highways, one extremely tall thin space elevator tower reaching into the sky, orange glow on the horizon, violet and teal clouds, first stars, atmospheric haze, cinematic lighting, highly detailed, safe",
+   "negative": "text, letters, sign text, logo, human, person, people, crowd, robot, mecha, moon, spaceship, fisheye, curved horizon"
+  }
+ ],
+ "grim": [
+  {
+   "做什么": "出图，裁出 [250, 0, 1420, 560] 就是 web/art/grim/sky.webp",
+   "存成": "src/grim-sky.webp",
+   "seed": 11,
+   "大小": [
+    1536,
+    576
+   ],
+   "steps": 26,
+   "cfg": 5.5,
+   "prompt": "no humans, scenery, burning battlefield at night, ruined gothic spires silhouettes at the horizon, huge smoke columns, red and orange sky, fire glow, falling embers, artillery flashes, wide panorama, painterly, highly detailed, safe",
+   "negative": "text, letters, sign text, logo, human, person, people, crowd, skull, eagle, wings, cross, statue, emblem, robot, tank, vehicle, moon"
   }
  ]
 }

@@ -116,12 +116,7 @@ final class CenterPage extends FrameLayout {
         final AndroidPlatform p = App.of(a).platform();
         if (p == null) return null;
         switch (act) {
-            case "facts": return Json.map("nav", Json.map("turn", null), "pick", true, "draw", p.draw());
-            case "draw": {
-                final String v = Json.str(m, "v", "");
-                if (!v.matches("|soft|old")) throw new HttpServer.Halt(400, "没有这种画法");
-                return c.onUi(() -> { p.draw(v); return Json.map("ok", true); });
-            }
+            case "facts": return Json.map("pick", true);
             case "mapAsk": return c.onUi(() -> {
                 try { p.cast.ask(a); }
                 catch (ActivityNotFoundException | SecurityException e) {
@@ -130,7 +125,6 @@ final class CenterPage extends FrameLayout {
                 }
                 return Json.map("ok", true);
             });
-            case "mapStop": return c.onUi(() -> { p.cast.stop(); return Json.map("ok", true); });
             case "pickPhoto": return c.onUi(() -> {
                 Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
                 try { if (i.resolveActivity(a.getPackageManager()) != null) { a.startActivityForResult(i, Json.bool(m, "wrap", false) ? WRAP : PHOTO); return Json.map("ok", true); } }

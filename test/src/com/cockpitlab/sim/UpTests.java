@@ -238,6 +238,41 @@ final class UpTests {
                     yes(!u.act("没有的"), "不认识的动作");
                 }
             });
+            g.test("界面还要知道：安装包多大、是不是忽略过、多久以前查的", () -> {
+                try (Site s = new Site()) {
+                    Home h = new Home();
+                    Updater u = new Updater(h, s.net());
+                    eq(-1, u.state().get("ago"));
+                    eq(false, u.state().get("skip"));
+                    yes(!u.state().containsKey("size"), "还没查到，不该有大小");
+                    u.look(false);
+                    rest(u);
+                    eq(300000, u.state().get("size"));
+                    eq(false, u.state().get("skip"));
+                    double a = Json.num(u.state(), "ago", -1);
+                    yes(a >= 0 && a < 8000, "刚查过，却说是 " + a + " 毫秒以前");
+                    Thread.sleep(60);
+                    yes(Json.num(u.state(), "ago", -1) >= a + 40, "时间不走");
+                    u.act("skip");
+                    eq(true, u.state().get("skip"));
+                    eq("0.4.1", u.state().get("ver"));
+                    // 关掉再打开，忽略过的还是忽略过的；自己点了检查就不算了
+                    u = look(h, s, false);
+                    eq(true, u.state().get("skip"));
+                    u.act("look");
+                    rest(u);
+                    eq(false, u.state().get("skip"));
+                    // 没查到的那次不算查过
+                    s.api403 = 500;
+                    s.noSide = true;
+                    eq(-1, look(new Home(), s, true).state().get("ago"));
+                    // 已经是最新的，没有什么好忽略的
+                    s.api403 = 200;
+                    h.version = "0.4.1";
+                    h.notes.put("skip", "0.4.1");
+                    eq(false, look(h, s, false).state().get("skip"));
+                }
+            });
             g.test("接口查得太勤被拒，改看 update.json", () -> {
                 try (Site s = new Site()) {
                     s.api403 = 403;
@@ -702,6 +737,7 @@ final class UpTests {
                 try (Site s = new Site()) {
                     Sim sim = UiTests.sim();
                     Cockpit c = sim.app();
+                    c.onUi(() -> { c.auto(false); c.foregroundOnly(true); return null; });
                     for (String out : new String[]{Theme.CLUSTER, Theme.HUD}) c.onUi(() -> { c.project(out, c.target(out).id, true); c.confirm(out); return null; });
                     eq(2, sim.platform().windows().size());
                     c.onUi(() -> { c.handOver(); return null; });
@@ -712,11 +748,16 @@ final class UpTests {
                     Cockpit d = sim.start();
                     d.onUi(() -> { eq(0, sim.platform().windows().size()); d.onForeground(); return null; });
                     eq(2, sim.platform().windows().size());
-                    // 只投这一次。之后正常退出再打开，不会自己亮
+                    // 关了“开机自动投屏”的只投这一次，之后开机不会自己亮；开着的（默认）每次都投
                     sim.quit();
                     Cockpit e = sim.start();
-                    e.onUi(() -> { e.onForeground(); return null; });
+                    e.onUi(() -> { e.autoProject(); e.onForeground(); return null; });
                     eq(0, sim.platform().windows().size());
+                    e.onUi(() -> { e.auto(true); return null; });
+                    sim.quit();
+                    Cockpit f = sim.start();
+                    f.onUi(() -> { f.autoProject(); return null; });
+                    eq(2, sim.platform().windows().size());
                     sim.quit();
                 }
             });

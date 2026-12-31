@@ -36,4 +36,4 @@ input[type=range]{-webkit-appearance:none;flex:1;min-width:0;height:.66rem;backg
 /* 手机：弹窗贴着底边出来 */
 .phone .mask{align-items:flex-end}.phone .mask.typing{align-items:flex-start;padding-top:0}.phone .sheet{width:100%;max-width:none;max-height:88vh;border-radius:.28rem .28rem 0 0;padding-bottom:env(safe-area-inset-bottom)}.phone .mask.typing .sheet{border-radius:0 0 .28rem .28rem}
 /* 一句话的提示 */
-#say{position:fixed;left:50%;bottom:1.4rem;transform:translateX(-50%);max-width:90vw;background:#e9edf0;color:#14181b;border-radius:.16rem;padding:.16rem .32rem;opacity:0;transition:opacity .2s;pointer-events:none;z-index:90}#say.on{opacity:1}
+#say{position:fixed;left:0;right:0;bottom:1.4rem;width:fit-content;max-width:16rem;margin:0 auto;background:#e9edf0;color:#14181b;border-radius:.18rem;padding:.26rem .5rem;font-size:.36rem;box-shadow:0 .06rem .4rem rgba(0,0,0,.4);opacity:0;transition:opacity .2s;pointer-events:none;z-index:90}#say.on{opacity:1}.phone #say{max-width:90vw;padding:.2rem .34rem;font-size:.29rem}

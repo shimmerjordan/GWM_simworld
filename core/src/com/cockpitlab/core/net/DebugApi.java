@@ -22,8 +22,19 @@ import java.util.concurrent.Callable;
 /** 调试接口。除了打招呼和配对，其余都要口令。没有执行任意命令的接口。 */
 public final class DebugApi implements HttpServer.Handler {
     private final Cockpit c;
+    private PageApi page;
 
     public DebugApi(Cockpit c) { this.c = c; }
+
+    /** 手机上的那一页找核心办事，和中控页走同一个入口。用到时才建：PageApi 自己也带着一个 DebugApi */
+    private synchronized PageApi page() {
+        if (page == null) {
+            page = new PageApi(c);
+            final Garage g = new Garage(c);
+            page.extra(new PageApi.Extra() { @Override public Object act(String act, Map<String, Object> m) throws Exception { return g.act(act, m); } });
+        }
+        return page;
+    }
 
     @Override public void handle(Req q, Res r) throws Exception {
         String at = q.method + " " + q.path;
@@ -39,7 +50,7 @@ public final class DebugApi implements HttpServer.Handler {
             return;
         }
         String auth = q.head.get("authorization");
-        String who = c.pairing.who(auth != null && auth.startsWith("Bearer ") ? auth.substring(7) : null, c.pf.up());
+        String key = auth != null && auth.startsWith("Bearer ") ? auth.substring(7) : null, who = c.pairing.who(key, c.pf.up());
         if (who == null) throw new Halt(401, "没有配对，或车机上已把这部手机移除");
 
         if (at.equals("GET /api/state")) r.json(c.onUi(new Callable<Object>() {
@@ -48,6 +59,15 @@ public final class DebugApi implements HttpServer.Handler {
         else if (at.equals("GET /api/logs")) logs(q, r);
         else if (at.equals("GET /api/shot")) shot(q, r);
         else if (at.equals("GET /api/cam")) c.cams.live(q, r, who);
+        else if (at.equals("GET /api/live")) live(q, r, key);
+        else if (at.equals("POST /api/page")) {
+            if (q.length > 512 * 1024) throw new Halt(413, "内容太大");
+            r.bytes(200, "application/json; charset=utf-8", page().call(new String(q.bytes(), "UTF-8"), who).getBytes("UTF-8"));
+        } else if (at.equals("GET /api/res")) {
+            File f = PageFiles.find(c.pf.dir(), q.q("at", ""));
+            if (f == null) throw new Halt(404, "没有这个文件");
+            c.files.send(f, q, r);
+        }
         else if (at.equals("GET /api/report")) r.json(report());
         else if (at.equals("GET /api/report.zip")) r.bytes(200, "application/zip", c.reports.zip(null));
         else if (at.equals("GET /api/files")) r.json(Json.map("items", c.files.list(q.q("root", ""), q.q("path", ""))));
@@ -93,6 +113,24 @@ public final class DebugApi implements HttpServer.Handler {
         } else bad = c.cap.act(what);
         if (bad != null) throw new Halt(409, bad);
         r.json(c.cap.state());
+    }
+
+    /** 实时数据，一行一份，有变化就往外送，一秒最多二十几次。手机被移除、不让手机连了就停 */
+    private void live(Req q, Res r, String key) throws Exception {
+        long after = q.qn("after", 0), seen = c.pf.up();
+        long[] at = {after, 0};
+        java.io.OutputStream o = r.stream("application/x-ndjson; charset=utf-8");
+        while (true) {
+            c.live.await(at[0], 1000);
+            long now = c.pf.up();
+            if (now - seen > 3000) {
+                seen = now;
+                if (c.pairing.who(key, now) == null) return;
+            }
+            o.write((c.live.diff(at[0], now, at) + "\n").getBytes("UTF-8"));
+            o.flush();
+            Thread.sleep(40);
+        }
     }
 
     private void logs(Req q, Res r) throws Exception {

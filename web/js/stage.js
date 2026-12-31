@@ -133,7 +133,7 @@ function Stage(host, which, opt) {
     if (unit !== D.pw.id && dials()) me.repaint(); const mapped = !!me.map(); if (mapped !== me.mapped) { me.mapped = mapped; glV.style.visibility = mapped && !board.find('car3d') ? 'hidden' : ''; cutKey = null; }
     const l = natives(), k = JSON.stringify(l.map(n => [n.i, n.x, n.y, n.w, n.h, n.a, n.f, n.fs])); if (k !== cutKey) { cutKey = k; cuts = l; if (!hud) under(); dig(); wallAt = 0; if (dials()) me.repaint(); slowKey = ''; } hole();
     n3++; if (car && car.ready && me.box && (!me.mapped || board.find('car3d')) && !(half && n3 & 1)) { drive3d(half ? dt * 2 : dt); put(glV); }
-    if (wallOn && t0 - wallAt >= (Soft.three ? 62 : me.edit ? 60 : q < .9 ? 46 : 30)) { const s = Live.step || Math.min(.1, wallAt ? (t0 - wallAt) / 1000 : .033); wallAt = t0; if (Live.at != null) wall.clock(Live.at); wall.draw(D, s, {holes: cuts.slice(0, 4), intro: me.boot}); put(wallV); }
+    if (wallOn && t0 - wallAt >= (Soft.three ? 62 : me.edit ? 60 : q < .9 ? 46 : 30)) { const s = Live.step || Math.min(.1, wallAt ? (t0 - wallAt) / 1000 : .033); wallAt = t0; if (Live.at != null) wall.clock(Live.at); wall.draw(D, s, {holes: cuts.slice(0, 4), intro: me.boot, car: !board.find('car3d')}); put(wallV); }
     if (dials()) {
       const k = (th.key || P2.key)(D, me) + '|' + me.view + '|' + me.mapped; if (k !== slowKey || t0 - slowAt > 1000) { slowKey = k; slowAt = t0; gs.clearRect(0, 0, W, H); if (th.slow) { gs.save(); th.slow(gs, D, me); gs.restore(); } warm(gs); cuts.forEach(n => { if (!n.win) Fade.cut(gs, n, 0, 0); }); put(slowV); }
       if (fastV.each) fastV.each(fast); else { fast(gf); put(fastV); }
@@ -153,6 +153,6 @@ function Stage(host, which, opt) {
   }
   /* 主题上：方向盘加热开着时亮一个小标 */
   function warm(g) { if (!D.steerHeat || th.partial && me.mapped) return; const x = th.partial ? 666 : 1326, y = th.partial ? 510 : 586; P2.pill(g, x, y, 84, 28, 'rgba(18,14,10,.78)', 'rgba(255,154,46,.78)', 1.4, 14); P2.icon(g, 'steerHeat', x - 26, y, 18, '#ff9a2e'); P2.t(g, '加热', x + 12, y + 1, 15, '#ffd7a3'); }
-  function label() { const t = me.edit ? '' : D.demo ? '演示数据' : !D.live && Live.mode && !hud ? '没有实车数据' : ''; if (t === tag) return; tag = t; tagV.style.display = t ? '' : 'none'; if (!t) return; const g = tagEl.getContext('2d'); g.clearRect(0, 0, TW, TH); P2.rr(g, 0, 0, TW, TH, TH / 2); g.fillStyle = D.demo ? 'rgba(255,170,30,.94)' : 'rgba(20,26,33,.8)'; g.fill(); P2.t(g, hud ? '演示' : t, TW / 2, TH / 2 + 1, hud ? 12 : 14, D.demo ? '#231500' : 'rgba(255,255,255,.75)'); put(tagV); }
+  function label() { const t = me.edit || opt.quiet ? '' : D.demo ? '演示数据' : !D.live && Live.mode && !hud ? '没有实车数据' : ''; if (t === tag) return; tag = t; tagV.style.display = t ? '' : 'none'; if (!t) return; const g = tagEl.getContext('2d'); g.clearRect(0, 0, TW, TH); P2.rr(g, 0, 0, TW, TH, TH / 2); g.fillStyle = D.demo ? 'rgba(255,170,30,.94)' : 'rgba(20,26,33,.8)'; g.fill(); P2.t(g, hud ? '演示' : t, TW / 2, TH / 2 + 1, hud ? 12 : 14, D.demo ? '#231500' : 'rgba(255,255,255,.75)'); put(tagV); }
   return me;
 }

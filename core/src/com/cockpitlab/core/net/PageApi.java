@@ -34,11 +34,17 @@ public final class PageApi {
     public void extra(Extra e) { extra = e; }
 
     /** 任何线程可调用，不抛异常 */
-    public String call(String json) {
+    public String call(String json) { return call(json, null); }
+
+    /** phone 是哪部手机要办的，中控页自己用时是 null */
+    String call(String json, String phone) {
         Object r;
         try {
             Map<String, Object> m = Json.parseObj(json);
-            r = run(Json.str(m, "act", ""), m);
+            String act = Json.str(m, "act", "");
+            // 让哪部手机连，只能在车里决定
+            if (phone != null && act.equals("pair")) throw new HttpServer.Halt(403, "要在车机上操作");
+            r = run(act, m, phone == null ? "中控" : phone);
         } catch (HttpServer.Halt e) {
             Map<String, Object> x = Json.map("error", e.getMessage());
             if (e.more != null) x.putAll(e.more);
@@ -50,7 +56,7 @@ public final class PageApi {
         return Json.write(r);
     }
 
-    private Object run(final String act, final Map<String, Object> m) throws Exception {
+    private Object run(final String act, final Map<String, Object> m, String who) throws Exception {
         if (act.equals("state")) return c.onUi(new Callable<Object>() { @Override public Object call() { return state(); } });
         if (act.equals("source")) return c.onUi(new Callable<Object>() {
             @Override public Object call() {
@@ -73,7 +79,7 @@ public final class PageApi {
                 return v;
             }
         });
-        if (act.equals("files")) return c.desk.act(m, "中控");
+        if (act.equals("files")) return c.desk.act(m, who);
         if (act.equals("tell")) return c.reports.act(m);
         // 使用声明看过了。记的是版本，所以更新以后会再问一次
         if (act.equals("noticed")) { c.prefs.set("noticed", c.pf.version()); return Json.map("ok", true); }
@@ -86,7 +92,8 @@ public final class PageApi {
         if (act.equals("demo") && m.containsKey("scene")) c.scene(Json.str(m, "scene", "drive"));
         Extra e = extra;
         Object v = e == null ? null : e.act(act, m);
-        return v != null ? v : api.act(m, "中控");
+        if (v == null) v = c.pf.page(act, m);
+        return v != null ? v : api.act(m, who);
     }
 
     /** 连接手机。open 打开并给一个新配对码，close 收起配对码，drop 移除一部手机，off 不让手机再连，空的只看状况 */
@@ -123,8 +130,11 @@ public final class PageApi {
                 "parked", c.truth.parked(c.pf.up()), "auto", c.autoEnabled(), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "layouts", c.layouts(), "media", c.media.list(), "mediaMax", MediaBox.MAX_BYTES, "steerHeat", c.steerHeatState(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
                 "notice", !c.pf.version().equals(c.prefs.str("noticed", "")), "guided", c.prefs.bool("guided", false), "song", Json.map("online", c.song.online(), "asked", c.song.asked()), "up", c.update());
         Extra e = extra;
-        // 平台自己的状况：能不能用系统的选图、转向提示从哪来
-        try { Object x = e == null ? null : e.act("facts", r); if (x != null) r.putAll(Json.obj(x)); } catch (Exception x) { c.box.crash("页面操作", x); }
+        // 平台自己的状况：用哪种画法，能不能用系统的选图
+        try {
+            r.putAll(Json.obj(c.pf.page("facts", r)));
+            if (e != null) r.putAll(Json.obj(e.act("facts", r)));
+        } catch (Exception x) { c.box.crash("页面操作", x); }
         return r;
     }
 }

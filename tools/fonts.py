@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'web/fonts'
 UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'}
-LATIN = [('Rajdhani', 600), ('Rajdhani', 700), ('Orbitron', 700), ('Barlow Condensed', 500), ('Barlow Condensed', 700), ('Baloo 2', 700), ('Cinzel', 700)]
+LATIN = [('Rajdhani', 600), ('Rajdhani', 700), ('Orbitron', 700), ('Barlow Condensed', 500), ('Barlow Condensed', 700), ('Baloo 2', 700), ('Cinzel', 700), ('Titan One', 400), ('Kanit', '800i'), ('VT323', 400), ('Chakra Petch', 700)]  # 粗细后面带 i 的是斜体
 RAW = 'https://raw.githubusercontent.com/google/fonts/main/ofl/'
 FULL = [('ZCOOL KuaiLe', 400, 'kuaile.ttf', RAW + 'zcoolkuaile/ZCOOLKuaiLe-Regular.ttf'), ('Noto Serif SC', 700, 'serif.ttf', RAW + 'notoserifsc/NotoSerifSC%5Bwght%5D.ttf'), ('Ma Shan Zheng', 400, 'brush.ttf', RAW + 'mashanzheng/MaShanZheng-Regular.ttf')]
 SHOWN = [*sorted((ROOT / 'web/themes').glob('*.js')), *sorted((ROOT / 'web/js').glob('*.js'))]
@@ -21,7 +21,8 @@ common = lambda: {bytes([a, b]).decode('gb2312') for a in range(0xB0, 0xD8) for 
 
 
 def css(family, weight):
-    return get(f'https://fonts.googleapis.com/css2?family={urllib.parse.quote_plus(family)}:wght@{weight}').decode()
+    axis = f'ital,wght@1,{weight[:-1]}' if str(weight).endswith('i') else f'wght@{weight}'
+    return get(f'https://fonts.googleapis.com/css2?family={urllib.parse.quote_plus(family)}:{axis}').decode()
 
 
 def cut(data, weight, chars):
@@ -40,7 +41,7 @@ def main():
 
     def put(fam, w, b):
         name = re.sub(r'\W', '', fam).lower() + f'-{w}.woff2'; (OUT / name).write_bytes(b); print(f'{fam} {w}: {len(b) // 1024} KB')
-        rules.append(f"@font-face{{font-family:'{fam}';font-weight:{w};font-display:block;src:url({name}) format('woff2')}}")
+        rules.append(f"@font-face{{font-family:'{fam}';{'font-style:italic;' if str(w).endswith('i') else ''}font-weight:{str(w).rstrip('i')};font-display:block;src:url({name}) format('woff2')}}")
     for fam, w in LATIN:
         put(fam, w, get(re.findall(r'url\((https://[^)]+)\)', css(fam, w))[-1]))  # 拉丁字母的那一段总是最后一段
     text = ''.join(chr(i) for i in range(32, 127)) + '·…—“”‘’，。！？、：；（）《》°♪' + ''.join(sorted(common() | han))

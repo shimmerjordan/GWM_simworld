@@ -79,15 +79,16 @@ public final class Updater implements CarClient.Progress {
         return latest != null && !now.isEmpty() && Release.newer(latest.version, now) ? latest : null;
     }
 
-    /** 界面要显示的 */
+    /** 界面要显示的。skip 是有新版但用户说过忽略它；ago 是多少毫秒以前查到过，还没查到过就是 -1；size 是安装包多大，不知道就是 0 */
     public synchronized Map<String, Object> state() {
         String now = h.version();
         // 送去车机的新版，车机已经换上了
         if (step.equals("told") && what.version.equals(now)) { did = now; step = why = ""; }
         Release r = fresh(), about = step.isEmpty() || what == null ? r : what;
         Map<String, Object> m = Json.map("now", now, "step", step, "why", why, "did", did, "can", r != null,
-                "ask", r != null && step.isEmpty() && did.isEmpty() && story == null && !later && !r.version.equals(h.recall("skip")));
-        if (about != null) { m.put("ver", about.version); m.put("notes", about.notes); }
+                "ask", r != null && step.isEmpty() && did.isEmpty() && story == null && !later && !r.version.equals(h.recall("skip")),
+                "skip", r != null && r.version.equals(h.recall("skip")), "ago", asked ? clock() - askedAt : -1);
+        if (about != null) { m.put("ver", about.version); m.put("notes", about.notes); m.put("size", about.size); }
         if (step.equals("get") || step.equals("use")) { m.put("done", done); m.put("total", total); }
         if (story != null) { m.put("back", story.get("back")); m.put("fault", story.get("why")); }
         return m;

@@ -8,6 +8,16 @@ Cinzel: Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/
 ZCOOL KuaiLe: Copyright 2018 The ZCOOL KuaiLe Project Authors (https://github.com/googlefonts/zcool-kuaile)
 Noto Serif SC: Copyright 2012 Google Inc. All Rights Reserved.
 Ma Shan Zheng: Copyright 2018 The Ma Shan Zheng Project Authors (https://github.com/googlefonts/mashanzheng)
+Titan One: Copyright (c) 2011 Rodrigo Fuenzalida (hello@rfuenzalida.com), with Reserved Font Name: "Titan One"
+Kanit: Copyright 2020 The Kanit Project Authors (https://github.com/cadsondemak/kanit)
+VT323: Copyright 2011, The VT323 Project Authors (peter.hull@oikoi.com)
+Chakra Petch: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git)
+
+web/art/block/text.png is drawn from Fusion Pixel 12px (https://github.com/TakWolf/fusion-pixel-font):
+Fusion Pixel: Copyright (c) 2022, TakWolf (https://takwolf.com)
+Ark Pixel, part of it: Copyright (c) 2021, TakWolf (https://takwolf.com)
+Cubic 11, part of it, based on JF Dot M+H 12: Copyright(c) 2005 M+ FONTS PROJECT, and M+ BITMAP FONTS: Copyright (C) 2002-2004 COZ
+Galmuri, part of it: Copyright (c) 2019-2025 Lee Minseo (quiple@quiple.dev)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at: https://openfontlicense.org
