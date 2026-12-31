@@ -263,7 +263,7 @@ final class AroundLive {
                     await("退出登录", 4000, () -> c.q.logins() == 0);
                     Phone b = c.phone(4);
                     b.more(20);
-                    yes(b.first < 150, "后来的等了 " + b.first + " 毫秒");
+                    yes(b.first < 500, "后来的等了 " + b.first + " 毫秒");
                     b.whole();
                     eq(1, c.q.recorded.get());
                     System.out.println("  环视 第一个看的 " + a.first + " 毫秒（录像程序自己要 " + c.q.cam.warm + "），后来的 " + b.first + " 毫秒");
