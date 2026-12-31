@@ -31,10 +31,10 @@ import static com.cockpitlab.sim.T.*;
 
 /** 应用更新：查新版、下载、核对、换上、打不开就退回。网站是本机上假的，安装包是随便一段字节。 */
 final class UpTests {
-    /** 假的 GitHub：接口、网页、存文件的地方都在这一个端口上 */
+    /** 假的 GitHub 和假的国内镜像：接口、网页、存文件的地方都在这一个端口上 */
     static final class Site implements AutoCloseable {
         final HttpServer http;
-        final String at, api, web;
+        final String at, api, web, cdn;
         final List<String> asked = new CopyOnWriteArrayList<>();
         final Map<String, String> heads = new ConcurrentHashMap<>();
         volatile String version = "0.4.1", notes = "- 第一条\r\n- **第二条**，见[说明](https://x/y)\r\n\r\n**怎么用：** 车机装 `a.apk`";
@@ -46,25 +46,34 @@ final class UpTests {
         /** 每次给一点就停一下，测取消用 */
         volatile int slow;
         volatile boolean noRange, noSha, wrongSha, away, noSide;
+        /** 镜像上最新是哪一版，空的是还没有镜像；镜像上的文件，空的就和 GitHub 的一样 */
+        volatile String copy = "";
+        volatile byte[] other;
+        /** GitHub 过这么久才回答 */
+        volatile int late;
 
         Site() throws IOException {
             http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
             at = "http://127.0.0.1:" + http.getAddress().getPort();
             api = at + "/repos/o/r";
             web = at + "/o/r";
+            cdn = at + "/cdn/o/r/-";
             http.setExecutor(Executors.newCachedThreadPool(r -> { Thread t = new Thread(r); t.setDaemon(true); return t; }));
             http.createContext("/", this::answer);
             http.start();
         }
 
         Fetch net() {
-            Fetch f = new Fetch(api, web);
+            Fetch f = new Fetch(api, web, cdn);
             f.pauseMs = 40;
             f.retryMs = 400;
+            f.patienceMs = 500;
             return f;
         }
 
-        private Map<String, Object> asset(String app) throws IOException {
+        private Map<String, Object> asset(String app) throws IOException { return asset(app, version); }
+
+        private Map<String, Object> asset(String app, String version) throws IOException {
             String sha = wrongSha ? "0".repeat(64) : sha(body);
             return Json.map("name", Release.file(app, version), "size", body.length, "url", api + "/releases/assets/" + app, "digest", noSha ? null : "sha256:" + sha, "sha256", sha, "state", "uploaded");
         }
@@ -78,6 +87,8 @@ final class UpTests {
                 if (p.startsWith("/repos/o/old/")) { move(x, "/repositories/7" + p.substring(12)); return; }
                 if (p.startsWith("/o/old/")) { move(x, "/o/r" + p.substring(6)); return; }
                 if (p.startsWith("/repositories/7/")) p = "/repos/o/r" + p.substring(15);
+                if (p.startsWith("/cdn/")) { mirror(x, p.substring(10), range); return; }
+                if (late > 0 && p.contains("latest")) try { Thread.sleep(late); } catch (InterruptedException e) { return; }
                 if (p.equals("/repos/o/r/releases/latest")) {
                     if (api403 != 200) { say(x, api403, "{\"message\":\"rate limit\"}"); return; }
                     say(x, 200, Json.write(Json.map("tag_name", "v" + version, "body", notes, "assets", List.of(asset("phone"), asset("car"), Json.map("name", "update.json", "size", 3)))));
@@ -88,9 +99,18 @@ final class UpTests {
                 else if (p.startsWith("/repos/o/r/releases/assets/") && "application/octet-stream".equals(x.getRequestHeaders().getFirst("Accept"))) {
                     if (away) go(x, "https://example.com/evil.apk"); else go(x, "/files/a.apk");
                 } else if (p.startsWith("/o/r/releases/download/v" + version + "/")) go(x, "/files/b.apk");
-                else if (p.endsWith(".apk")) file(x, range);
+                else if (p.endsWith(".apk")) file(x, body, range);
                 else say(x, 404, "没有");
             } finally { x.close(); }
+        }
+
+        /** 镜像上的，p 是 /releases/ 起的那一段。文件也要转一次才拿得到 */
+        private void mirror(HttpExchange x, String p, String range) throws IOException {
+            if (copy.isEmpty()) say(x, 404, "没有");
+            else if (p.equals("/releases/latest/download/update.json")) say(x, 200, Json.write(Json.map("version", copy, "notes", "镜像上的说明", "car", asset("car", copy), "phone", asset("phone", copy))));
+            else if (p.startsWith("/releases/download/v" + copy + "/")) go(x, "/cdn/o/r/-/store/" + p.substring(p.lastIndexOf('/') + 1));
+            else if (p.startsWith("/store/")) file(x, other == null ? body : other, range);
+            else say(x, 404, "没有");
         }
 
         private static void go(HttpExchange x, String to) throws IOException {
@@ -109,8 +129,7 @@ final class UpTests {
             x.getResponseBody().write(b);
         }
 
-        private void file(HttpExchange x, String range) throws IOException {
-            byte[] b = body;
+        private void file(HttpExchange x, byte[] b, String range) throws IOException {
             int from = range == null || noRange ? 0 : Integer.parseInt(range.replaceAll("\\D+(\\d+)-.*", "$1"));
             if (from > 0) x.getResponseHeaders().set("Content-Range", "bytes " + from + "-" + (b.length - 1) + "/" + b.length);
             x.sendResponseHeaders(from > 0 ? 206 : 200, b.length - from);
@@ -177,7 +196,7 @@ final class UpTests {
                     eq(true, m.get("ask"));
                     eq("0.4.1", m.get("ver"));
                     eq("· 第一条\n· 第二条，见说明", m.get("notes"));
-                    eq(1, s.asked.size());
+                    eq("[/cdn/o/r/-/releases/latest/download/update.json, /repos/o/r/releases/latest]", new java.util.TreeSet<>(s.asked).toString());
                     eq("app-update", s.heads.get("user-agent"));
                 }
             });
@@ -205,7 +224,7 @@ final class UpTests {
                     u.look(false);
                     rest(u);
                     eq(false, u.state().get("ask"));
-                    eq(1, s.times("latest"));
+                    eq(1, s.times("repos"));
                     u = look(h, s, false);
                     eq(true, u.state().get("ask"));
                     u.act("skip");
@@ -243,7 +262,7 @@ final class UpTests {
                         // 两条路都试：接口能查；接口不让查，改看 update.json
                         s.api403 = side == 0 ? 200 : 403;
                         Home h = new Home();
-                        Fetch f = new Fetch(s.at + "/repos/o/old", s.at + "/o/old");
+                        Fetch f = new Fetch(s.at + "/repos/o/old", s.at + "/o/old", s.cdn);
                         f.pauseMs = 40;
                         Updater u = new Updater(h, f);
                         u.look(false);
@@ -257,10 +276,10 @@ final class UpTests {
             });
             g.test("没有网、回答是乱的、最新一版里没有安装包", () -> {
                 Home h = new Home();
-                Updater u = new Updater(h, new Fetch("http://127.0.0.1:1/x", "http://127.0.0.1:1/y"));
+                Updater u = new Updater(h, new Fetch("http://127.0.0.1:1/x", "http://127.0.0.1:1/y", "http://127.0.0.1:1/z"));
                 u.look(true);
                 rest(u);
-                eq("连不上 GitHub", u.state().get("why"));
+                eq("连不上更新的网站，换个网络再试", u.state().get("why"));
                 eq("bad", step(u));
                 u.act("ok");
                 eq("", step(u));
@@ -337,7 +356,7 @@ final class UpTests {
                     s.body = new byte[0];
                     u.act("get");
                     await("放弃", 8000, () -> step(u).equals("bad"));
-                    yes(s.times("assets") == 3 && s.times("download/v0.4.1") == 3, "应该两个地址各试三次：" + s.asked);
+                    yes(s.times("assets") == 2 && s.times("/cdn/o/r/-/releases/download/v0.4.1") == 2 && s.times("download/v0.4.1") == 4, "应该三个地址各试两次：" + s.asked);
                 }
             });
             g.test("被转到别的网址就停", () -> {
@@ -348,10 +367,86 @@ final class UpTests {
                     u.act("get");
                     // 接口那条被拒，网页那条是好的
                     await("换上", 8000, () -> h.used.size() == 1);
-                    Updater x = new Updater(h, new Fetch(s.at + "/none", s.web));
+                    Updater x = new Updater(h, new Fetch(s.at + "/none", s.web, s.cdn));
                     x.look(true);
                     rest(x);
                     eq("0.4.1", x.state().get("ver"));
+                }
+                // 只认这几家，名字像的不算；加密的才行
+                Fetch f = new Fetch("https://api.github.com/repos/o/r", "https://github.com/o/r", "https://cnb.cool/o/r/-");
+                java.lang.reflect.Method m = Fetch.class.getDeclaredMethod("ours", java.net.URL.class);
+                m.setAccessible(true);
+                for (String a : List.of("https://api.github.com/x", "https://github.com/x", "https://objects.githubusercontent.com/x", "https://cnb.cool/x", "https://asset.cnb.cool/x"))
+                    eq(true, m.invoke(f, new java.net.URL(a)));
+                for (String a : List.of("http://cnb.cool/x", "http://github.com/x", "https://evilcnb.cool/x", "https://cnb.cool.example.com/x", "https://example.com/cnb.cool", "https://github.com.example.com/x", "https://127.0.0.1/x"))
+                    eq(false, m.invoke(f, new java.net.URL(a)));
+            });
+            g.test("先从国内镜像下载，断了接着下；镜像没有就走 GitHub", () -> {
+                try (Site s = new Site()) {
+                    s.copy = "0.4.1";
+                    s.cut = 100000;
+                    Home h = new Home();
+                    Updater u = look(h, s, false);
+                    eq("· 第一条\n· 第二条，见说明", u.state().get("notes"));
+                    u.act("get");
+                    await("换上", 8000, () -> h.used.size() == 1);
+                    eq(sha(s.body), sha(h.got));
+                    yes(s.times("/cdn/o/r/-/store/") == 3 && s.times("store/cockpit-car-0.4.1.apk bytes=200000-") == 1 && s.times("/files/") == 0 && s.times("assets") == 0, "都该从镜像下：" + s.asked);
+                    // 镜像还没同步到这一版：版本听 GitHub 的，文件也从那里下
+                    s.version = "0.4.2";
+                    s.cut = 0;
+                    s.asked.clear();
+                    Home k = new Home();
+                    u = look(k, s, false);
+                    eq("0.4.2", u.state().get("ver"));
+                    u.act("get");
+                    await("换上", 8000, () -> k.used.size() == 1);
+                    yes(s.times("/cdn/o/r/-/releases/download/v0.4.2/") == 1 && s.times("/files/a.apk") == 1, "该换到 GitHub：" + s.asked);
+                }
+            });
+            g.test("GitHub 打不开、一直不回答，就看镜像上的", () -> {
+                try (Site s = new Site()) {
+                    s.copy = "0.4.1";
+                    s.api403 = 500;
+                    s.noSide = true;
+                    Home h = new Home();
+                    Updater u = look(h, s, true);
+                    eq("0.4.1", u.state().get("ver"));
+                    eq("镜像上的说明", u.state().get("notes"));
+                    u.act("get");
+                    await("换上", 8000, () -> h.used.size() == 1);
+                    eq(sha(s.body), sha(h.got));
+                    s.api403 = 200;
+                    s.version = "0.4.2";
+                    s.late = 3000;
+                    long t = System.nanoTime();
+                    eq("0.4.1", look(new Home(), s, true).state().get("ver"));
+                    yes((System.nanoTime() - t) / 1000000 < 2000, "等得太久");
+                    // 回答得慢一点的，还是等它
+                    s.late = 200;
+                    eq("0.4.2", look(new Home(), s, true).state().get("ver"));
+                    // 两边都没有：说 GitHub 那边的原因
+                    s.late = 0;
+                    s.api403 = 429;
+                    s.copy = "";
+                    eq("GitHub 说查得太勤，过一小时再试", look(new Home(), s, true).state().get("why"));
+                }
+            });
+            g.test("镜像上的文件不对，换一处从头下", () -> {
+                try (Site s = new Site()) {
+                    s.copy = "0.4.1";
+                    for (int i = 0; i < 3; i++) {
+                        // 大小一样内容不同；短一截；长一截
+                        s.other = NetTests.rnd(300000 + new int[]{0, -5000, 5000}[i]);
+                        s.other[1000] ^= 1;
+                        s.asked.clear();
+                        Home h = new Home();
+                        Updater u = look(h, s, false);
+                        u.act("get");
+                        await("换上，现在是 " + u.state(), 8000, () -> h.used.size() == 1);
+                        eq(sha(s.body), sha(h.got));
+                        yes(s.times("/store/") == 1 && s.times("/files/a.apk") == 1, "镜像只试一次：" + s.asked);
+                    }
                 }
             });
             g.test("下载到一半停下，再点从断点接着", () -> {

@@ -35,7 +35,9 @@ public final class Pics {
         Matrix m = new Matrix();
         m.postScale(k, k);
         m.postRotate(turn);
-        Bitmap s = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+        Bitmap s;
+        try { s = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true); }
+        catch (OutOfMemoryError e) { b.recycle(); throw new IOException("这张图片太大"); }
         if (s != b) b.recycle();
         return s;
     }

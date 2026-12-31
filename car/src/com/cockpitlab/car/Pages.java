@@ -87,11 +87,13 @@ final class Pages {
         try {
             if (u.toString().startsWith(AT) && p != null && !p.contains("..")) {
                 if (p.startsWith("/web/")) return ok(p, Pack.open(app, p.substring(1)));
-                if (p.startsWith("/cam/")) {
+                // 退出以后网页可能还来要东西，不能因此又把核心叫起来
+                boolean on = App.of(app).running();
+                if (on && p.startsWith("/cam/")) {
                     byte[] b = App.of(app).cockpit().cams.peek(p.substring(5), 480);
                     if (b != null) return new WebResourceResponse("image/jpeg", null, 200, "OK", new HashMap<String, String>(), new ByteArrayInputStream(b));
                 }
-                if (p.startsWith("/file/")) {
+                if (on && p.startsWith("/file/")) {
                     int i = p.indexOf('/', 6);
                     File f = App.of(app).cockpit().files.picture(p.substring(6, Math.max(6, i)), p.substring(i + 1));
                     return new WebResourceResponse(MediaBox.mimeOf(f.getName()), null, 200, "OK", new HashMap<String, String>(), new FileInputStream(f));

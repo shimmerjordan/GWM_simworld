@@ -967,7 +967,7 @@ public final class CenterUi {
                 t(Painter.fit(g, name, 34, Gfx.REGULAR, w - 420), x, py + 52, 34, Gfx.REGULAR, 0, INK);
                 if (c.pairing.online(p, c.pf.up())) t("正在连接", x + w - 170, py + 52, 28, Gfx.REGULAR, 2, GOOD);
                 btn(armed("peer" + n) ? "确定？" : "移除", x + w - 150, py + 4, 150, 80, BAD, true, new Runnable() {
-                    @Override public void run() { if (armed("peer" + n)) { c.pairing.remove(n); armed = ""; } else arm("peer" + n); }
+                    @Override public void run() { if (armed("peer" + n)) { c.pairing.remove(n); c.cams.kick("车机上移除了这部手机"); armed = ""; } else arm("peer" + n); }
                 });
             }
         }

@@ -117,7 +117,7 @@ public final class Updater implements CarClient.Progress {
 
     private void failed(Throwable e, boolean tell, String doing) {
         if (stop) { set("", ""); return; }
-        String s = e instanceof UnknownHostException ? "没有连上外网" : e instanceof SocketTimeoutException || e instanceof ConnectException || e instanceof NoRouteToHostException ? "连不上 GitHub"
+        String s = e instanceof UnknownHostException ? "没有连上外网" : e instanceof SocketTimeoutException || e instanceof ConnectException || e instanceof NoRouteToHostException ? "连不上更新的网站，换个网络再试"
                 : e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
         h.log(doing + "没成：" + (e.getMessage() == null || !s.equals(e.getMessage()) ? s + "，" + e : s), tell);
         set(tell ? "bad" : "", tell ? s : "");

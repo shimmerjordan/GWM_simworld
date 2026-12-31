@@ -139,20 +139,38 @@ final class CamTests {
                 Sim s = UiTests.sim();
                 Cockpit c = s.app();
                 PageApi p = ready(s);
-                page(p, "act", "camSet", "set", Json.map("turn", true));
+                // 头一次打开要停着，这里当作以前开成过
+                c.prefs.set("camGood", 1);
+                page(p, "act", "camSet", "set", Json.map("turn", true, "float", true));
                 c.onUi(() -> { c.onBackground(); return null; });
                 yes(c.cams.busy(), "后台服务会退掉");
                 turn(s, 2);
                 await("在后台也弹", 2000, () -> panes(s).containsKey("center"));
+                yes(panes(s).containsKey("float"), "悬浮窗没开");
                 s.set(Sig.GEAR, "R");
                 s.feedOnce();
-                await("挂倒挡收掉", 2000, () -> panes(s).isEmpty());
+                await("挂倒挡都收掉，悬浮窗也不留", 2000, () -> panes(s).isEmpty());
                 s.set(Sig.GEAR, "D");
                 s.feedOnce();
                 await("出了倒挡再弹", 2000, () -> !panes(s).isEmpty());
                 c.live.alive(c.pf.up());
                 c.live.put("avmOn", 1, c.pf.up());
                 await("原厂环视开着收掉", 2000, () -> panes(s).isEmpty());
+                s.quit();
+            });
+
+            g.test("日志断了：转向灯没人报了，小窗自己收；退出以后不再开", () -> {
+                Sim s = UiTests.sim();
+                Cockpit c = s.app();
+                PageApi p = ready(s);
+                page(p, "act", "camSet", "set", Json.map("turn", true));
+                turn(s, 2);
+                await("弹出来", 2000, () -> panes(s).containsKey("center"));
+                await("没人报了就收", 7000, () -> panes(s).isEmpty());
+                turn(s, 1);
+                await("再打再弹", 2000, () -> panes(s).containsKey("center"));
+                c.onUi(() -> { c.cams.stop(); c.cams.refresh(); return null; });
+                yes(panes(s).isEmpty(), "退出以后又开了");
                 s.quit();
             });
 

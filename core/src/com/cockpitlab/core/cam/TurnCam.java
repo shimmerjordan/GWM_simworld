@@ -17,6 +17,8 @@ public final class TurnCam {
             lit = true;
         } else {
             if (lit) until = t;
+            // 关双闪时两边也不是同时灭的，只亮了一下的那边不算
+            if (lit && t - since < SETTLE) now = NONE;
             lit = false;
             if (v == BOTH) now = NONE;
         }

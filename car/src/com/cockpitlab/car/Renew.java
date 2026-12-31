@@ -7,7 +7,7 @@ import com.cockpitlab.droid.Self;
 
 import java.io.File;
 
-/** 车机应用更新自己。新版从 GitHub 下载，或者由手机传来。 */
+/** 车机应用更新自己。新版从网上下载，或者由手机传来。 */
 final class Renew extends Self {
     private final AndroidPlatform p;
     private final Cockpit c;

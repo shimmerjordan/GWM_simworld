@@ -36,6 +36,6 @@ function Wrap(car, base) {
   return function (s) {
     if (!car.ready || !s) return; const k = s.wrap ? [s.wrap, s.wrapHow, s.wrapSize, s.wrapX, s.wrapY, s.wrapFlip].join() : ''; if (k === key && (!k || meta === car.meta)) return; key = k; meta = car.meta; set = s;
     if (!k) { clearTimeout(timer); car.wrap(null); pic = null; src = ''; return; } const u = base + 'wrap?v=' + encodeURIComponent(s.wrap); if (u === src) { if (pic) put(); return; }
-    src = u; pic = null; const i = new Image(); i.onload = () => { if (src === u) { pic = i; put(); } }; i.onerror = () => { if (src === u) { car.wrap(null); if (window.Bridge && Bridge.log) Bridge.log('车衣的图片打不开'); } }; i.src = u;
+    src = u; pic = null; const i = new Image(); i.onload = () => { if (src === u) { pic = i; put(); } }; i.onerror = () => { if (src === u) { car.wrap(null); if (window.Bridge && Bridge.log) Bridge.log('车衣的图片打不开'); setTimeout(() => { if (src === u && !pic) src = key = ''; }, 3000); } }; i.src = u;
   };
 }

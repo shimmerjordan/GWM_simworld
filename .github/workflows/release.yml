@@ -4,6 +4,7 @@ name: 发布
 on:
   push:
     branches: ['release/v*']
+  workflow_dispatch:    # 手动点一次，只把最新一版重新同步到国内镜像
 
 permissions:
   contents: write    # 建发布、打标签、删临时分支
@@ -15,6 +16,7 @@ concurrency:
 jobs:
   publish:
     name: 核对和发布
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -29,3 +31,21 @@ jobs:
         run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.1' > /dev/null
       - name: 核对，没问题就发布
         run: python3 tools/release.py publish
+
+  # 应用先从国内镜像 cnb.cool 下载，那里没有才走 GitHub。要在仓库的 Secrets 里放 CNB_TOKEN（勾 repo-code:rw、repo-release:rw），没放就跳过
+  mirror:
+    name: 同步到国内镜像
+    needs: publish
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      PYTHONUTF8: 1
+      GH_TOKEN: ${{ github.token }}
+      CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {ref: main, fetch-depth: 0}
+      - run: python3 tools/release.py mirror

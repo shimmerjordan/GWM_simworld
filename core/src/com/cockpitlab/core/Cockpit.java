@@ -548,6 +548,9 @@ public final class Cockpit {
         disksAt = pf.up();
     }
 
+    /** U 盘随时会插上、拔掉。有人在看的时候隔几秒认一次 */
+    public void lookDisks() { if (pf.up() - disksAt > 4000) refreshShared(); }
+
     private long disksAt;
 
     // ------------------------------------------------------------ 方向盘加热远程控制（无障碍点击 + PRO 4194331 闭环确认）
@@ -585,6 +588,12 @@ public final class Cockpit {
                     : "车机尚未开启无障碍权限，请在车机系统设置 → 无障碍里手动开启「座舱工坊」";
             steerHeat.note(false, why, pf.up());
             throw new Guard.Refused("a11y", why);
+        }
+        // 那是一个按一下就反过来的按钮，不知道现在开没开，按了可能正好弄反
+        if (cur == null) {
+            String why = "还不知道加热现在开没开。连上实车数据后，先在车上手动按一次";
+            steerHeat.note(false, why, pf.up());
+            throw new Guard.Refused("unknown", why);
         }
         if (!steerHeat.begin(want, pf.up()))
             throw new Guard.Refused("busy", "正在切换方向盘加热，请稍候");
@@ -1069,8 +1078,7 @@ public final class Cockpit {
 
     public Map<String, Object> state() {
         long up = pf.up();
-        // U 盘随时会插上、拔掉。有人在看的时候隔几秒认一次
-        if (up - disksAt > 4000) refreshShared();
+        lookDisks();
         List<Object> outs = new ArrayList<Object>(), scr = new ArrayList<Object>(), vals = new ArrayList<Object>(), th = new ArrayList<Object>();
         for (Guard.Out o : guard.all()) {
             Platform.Screen s = target(o.name);

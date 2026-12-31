@@ -33,8 +33,8 @@ KEYS = ROOT / 'keys'
 EXE = '.exe' if os.name == 'nt' else ''
 # 坦克400 上，非白名单应用连车厂的车辆服务会触发整机重启，所以成品里一个字都不许出现
 FORBIDDEN = [b'com.gwm.android.adapter', b'gwm_adapter', b'IGwmAdapterService']
-# 应用去哪里查新版：接口的地址、网页的地址
-SITE = ('https://api.github.com/repos/shimmerjordan/GWM_simworld', 'https://github.com/shimmerjordan/GWM_simworld')
+# 应用去哪里查新版：接口的地址、网页的地址、国内镜像的地址
+SITE = ('https://api.github.com/repos/shimmerjordan/GWM_simworld', 'https://github.com/shimmerjordan/GWM_simworld', 'https://cnb.cool/shimmerjordan/GWM_simworld/-')
 # 只在电脑上用的网页，不进安装包
 PC_PAGES = {'sim.html', 'garage.html', 'js/sim.js', 'js/factory.js', 'js/garage.js', 'js/glb.js'}
 # 车机自带的浏览器内核是 66 版，这些新写法它不认识，页面会整个打不开或者排乱
@@ -169,7 +169,7 @@ def apk(name, module, api, min_api, title, debug=False, code=0, ver='', site=SIT
     (w / 'gen/com/cockpitlab/droid').mkdir(parents=True)
     (w / 'gen/com/cockpitlab/droid/Ver.java').write_text(
         '/** 由 tools/build.py 按清单里的版本写出来 */\npackage com.cockpitlab.droid;\n\nfinal class Ver {\n'
-        f'    static final int CODE = {code};\n    static final String NAME = "{ver}", API = "{site[0]}", WEB = "{site[1]}";\n}}\n', encoding='utf-8')
+        f'    static final int CODE = {code};\n    static final String NAME = "{ver}", API = "{site[0]}", WEB = "{site[1]}", CDN = "{site[2]}";\n}}\n', encoding='utf-8')
     srcs = sources('core/src', 'droid/src', f'{module}/src') + [str(p) for p in (w / 'gen').rglob('*.java')]
     swap = {}
     for p, (old, new) in (twist or {}).items():
@@ -282,12 +282,13 @@ EXTRA = {'car-test': lambda: apk('car-test', 'car', 28, '26', 'test-car', debug=
 
 def ladder():
     """更新自检用的包，都去电脑上假的 GitHub 查新版（见 smoke_up.py）。old 是很旧的一版，new 就是现在的代码，后面几个各有各的坏法"""
+    site = tuple('http://127.0.0.1:47403/' + p for p in ('repos/o/r', 'o/r', 'cdn/o/r/-'))
     start = {m: {f'{m}/src/com/cockpitlab/{m}/App.java': ('super.onCreate();', 'super.onCreate(); if (true) throw new IllegalStateException("自检：一启动就闪退");')} for m in ('car', 'phone')}
     for m, api in (('car', 28), ('phone', 35)):
         for k, kw in {'old': dict(code=1, ver='0.0.1'), 'new': {}, 'crash': dict(code=901, ver='9.0.1', twist=start[m]),
                       'blank': dict(code=902, ver='9.0.2', twist={'web/center.html': ('<div id=car>', '<!--')}), 'moved': dict(code=903, ver='9.0.3', frame='另一份清单')}.items():
             if m == 'car' or k != 'blank':
-                EXTRA[f'{m}-{k}'] = lambda m=m, api=api, k=k, kw=kw: apk(f'{m}-{k}', m, api, '26', f'up-{m}-{k}', debug=True, site=('http://127.0.0.1:47403/repos/o/r', 'http://127.0.0.1:47403/o/r'), **kw)
+                EXTRA[f'{m}-{k}'] = lambda m=m, api=api, k=k, kw=kw: apk(f'{m}-{k}', m, api, '26', f'up-{m}-{k}', debug=True, site=site, **kw)
 
 
 ladder()

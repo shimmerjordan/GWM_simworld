@@ -4,17 +4,23 @@
   python tools/release.py            在有 keys/ 的电脑上跑。先把版本号、CHANGELOG.md 改好推到 main，等 Actions 变绿
   python tools/release.py --check    只检查能不能发，不打包也不推送
   python tools/release.py publish    只在 GitHub Actions 里跑，见 .github/workflows/release.yml
+  python tools/release.py mirror     也只在 Actions 里跑：把最新一版抄一份到国内镜像 cnb.cool，应用先从那里下载
 
 第一条会用正式签名打两个包，放进 main 上面的一个临时提交，推到 release/v<版本> 分支。
 接着 Actions 核对：签名、版本、代码和自检过的那一份是不是一样。都对才发布，最后删掉临时分支。main 上不会出现安装包。
 """
+import base64
 import hashlib
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -27,15 +33,16 @@ APPS = {'car': ('com.cockpitlab.car', '车机装这个'), 'phone': ('com.cockpit
 
 
 def die(why):
+    why = ('没有同步到国内镜像：' if sys.argv[1:] == ['mirror'] else '没有发布：') + why
     if os.environ.get('GITHUB_ACTIONS'):
-        print('::error::没有发布：' + why.replace('\n', '%0A'))
-    raise SystemExit('没有发布：' + why)
+        print('::error::' + why.replace('\n', '%0A'))
+    raise SystemExit(why)
 
 
-def run(*cmd, env=None, check=True):
+def run(*cmd, env=None, check=True, hint=''):
     p = subprocess.run([str(c) for c in cmd], cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env)
     if check and p.returncode:
-        die(f'{" ".join(map(str, cmd))[:200]} 出错：{(p.stderr or p.stdout).strip()[:1500]}')
+        die(f'{" ".join(map(str, cmd))[:200]} 出错{hint}：{(p.stderr or p.stdout).strip()[:1500]}')
     return p.stdout.strip()
 
 
@@ -192,7 +199,102 @@ def publish():
         git('push', '-q', 'origin', '--delete', ref, check=False)
 
 
+# ---------------------------------------------------------------- 国内镜像
+
+
+# 镜像的网页和接口。自检时换成电脑上假的
+CNB, CNB_API = os.environ.get('CNB_WEB', 'https://cnb.cool'), os.environ.get('CNB_API', 'https://api.cnb.cool')
+
+
+def ask(how, path, body=None, lost=False):
+    """问镜像的接口一次，返回它答的。lost 为真时，答没有（404）就返回 None"""
+    url = urllib.parse.urljoin(CNB_API, path)
+    head = {'User-Agent': 'release-script', 'Accept': 'application/vnd.cnb.api+json', 'Authorization': 'Bearer ' + os.environ['CNB_TOKEN']}
+    if body is not None:
+        body, head['Content-Type'] = json.dumps(body, ensure_ascii=False).encode(), 'application/json'
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, body, head, method=how), timeout=60) as r:
+            return json.loads(r.read() or b'{}')
+    except urllib.error.HTTPError as e:
+        if lost and e.code == 404:
+            return None
+        why = '。CNB_TOKEN 过期了，或者没有勾 repo-code:rw 和 repo-release:rw' if e.code in (401, 403) else ''
+        die(f'{how} {url.split("?")[0]} 回了 {e.code}{why}：{e.read().decode(errors="replace")[:300]}')
+    except OSError as e:
+        die(f'{how} {url.split("?")[0]} 连不上：{e}')
+
+
+def put(url, data):
+    """传一个文件。地址是镜像临时给的，带着签名，多一个请求头就可能不认，urllib 会自己加，所以不用它"""
+    u, why = urllib.parse.urlsplit(url), ''
+    for i in range(3):
+        c = (http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection)(u.netloc, timeout=120)
+        try:
+            c.request('PUT', u.path + (f'?{u.query}' if u.query else ''), data, {'Content-Type': 'application/octet-stream'} if 'content-type' in url.lower() else {})
+            r = c.getresponse()
+            said = r.read()
+            if r.status < 300:
+                return
+            why = f'回了 {r.status}：{said.decode(errors="replace")[:300]}'
+        except OSError as e:
+            why = str(e)
+        finally:
+            c.close()
+        time.sleep(3)
+    die(f'文件传不到 {u.netloc}：{why}')
+
+
+def fetch(url):
+    """像应用那样，不登录下载一个文件。下载不到返回 None"""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'release-script'}), timeout=60) as r:
+            return r.read()
+    except OSError:
+        return None
+
+
+def mirror():
+    repo, mine = os.environ['GITHUB_REPOSITORY'], build.SITE[2].split('/', 3)[3][:-2]
+    if not os.environ.get('CNB_TOKEN'):
+        return print('::notice::没有设置 CNB_TOKEN，不同步国内镜像。应用会直接从 GitHub 下载')
+    r = json.loads(run('gh', 'api', f'repos/{repo}/releases/latest'))
+    tag = r['tag_name']
+    with tempfile.TemporaryDirectory() as t:
+        run('gh', 'release', 'download', tag, '--repo', repo, '-D', t)
+        files = {f.name: f.read_bytes() for f in Path(t).iterdir()}
+    m = json.loads(files['update.json'])
+    for a in APPS:
+        if hashlib.sha256(files[m[a]['name']]).hexdigest() != m[a]['sha256']:
+            die(f'{m[a]["name"]} 和 update.json 里写的对不上')
+    # 那边要先有这个标签才能建发布。那边只是副本，所以直接盖过去。令牌走环境变量，不出现在命令和日志里
+    who = base64.b64encode(b'cnb:' + os.environ['CNB_TOKEN'].encode()).decode()
+    env = dict(os.environ, GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0=f'http.{CNB}/.extraHeader', GIT_CONFIG_VALUE_0='Authorization: Basic ' + who, GIT_TERMINAL_PROMPT='0')
+    git('push', '-q', '--force', f'{CNB}/{mine}.git', f'{tag}^{{commit}}:refs/heads/main', f'refs/tags/{tag}', env=env, hint='（那边还没有建这个仓库，或者 CNB_TOKEN 不对、过期、没有勾 repo-code:rw）')
+    api = f'/{mine}/-/releases'
+    form = {'name': r['name'], 'body': r['body'], 'draft': False, 'prerelease': False, 'make_latest': 'true'}
+    old = ask('GET', f'{api}/tags/{tag}', lost=True)
+    if old:
+        ask('PATCH', f'{api}/{old["id"]}', form)
+    at = f'{api}/{(old or ask("POST", api, {**form, "tag_name": tag, "target_commitish": "main"}))["id"]}/asset-upload-url'
+    # update.json 最后传：应用看到它的时候，安装包已经在那里了
+    for n in sorted(files, key=lambda n: n == 'update.json'):
+        to = ask('POST', at, {'asset_name': n, 'size': len(files[n]), 'overwrite': True, 'ttl': 0})
+        put(to['upload_url'], files[n])
+        done = to['verify_url']
+        ask('POST', done if 'ttl=' in done else done + ('&' if '?' in done else '?') + 'ttl=0')
+    # 下载回来比一遍，三个文件都要一模一样
+    for n in files:
+        url = f'{CNB}/{mine}/-/releases/' + ('latest/download/' if n == 'update.json' else f'download/{tag}/') + n
+        for i in range(6):
+            if fetch(url) == files[n]:
+                break
+            time.sleep(5)
+        else:
+            die(f'传上去了，但是不登录下载不到一样的文件：{url}。那边的仓库要设成公开')
+    print(f'::notice::{tag} 已同步到国内镜像：{CNB}/{mine}/-/releases/tag/{tag}')
+
+
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
-    publish() if sys.argv[1:] == ['publish'] else push() if sys.argv[1:] in ([], ['--check']) else sys.exit(__doc__)
+    publish() if sys.argv[1:] == ['publish'] else mirror() if sys.argv[1:] == ['mirror'] else push() if sys.argv[1:] in ([], ['--check']) else sys.exit(__doc__)

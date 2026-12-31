@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """更新自检：在模拟器里装一个很旧的版本，让它自己换成现在的，再给它几个坏的，看会不会退回来。
-新版从电脑上一个假的 GitHub 下载，不碰真的发布页。先构建一次 python tools/build.py ladder。
+新版从电脑上假的国内镜像和假的 GitHub 下载，不碰真的发布页。先构建一次 python tools/build.py ladder。
 
   python tools/smoke_up.py car      车机模拟器，先 python tools/emu.py start
   python tools/smoke_up.py phone    手机模拟器，要能 root。两个应用都装，手机先更新自己，再把新版送去车机
@@ -30,7 +30,7 @@ NOTES = '- 新：应用自己会更新了\n- 修：**几处**小问题，[说明
 PLAIN = '修：几处小问题，说明'
 
 
-# ---------------------------------------------------------------- 假的 GitHub
+# ---------------------------------------------------------------- 假的 GitHub 和国内镜像
 
 
 class Site(http.server.ThreadingHTTPServer):
@@ -39,16 +39,16 @@ class Site(http.server.ThreadingHTTPServer):
 
     def __init__(self):
         super().__init__(('127.0.0.1', PORT), Page)
-        self.files, self.version, self.shut, self.cut, self.log = {}, '', False, 0, []
+        self.files, self.version, self.shut, self.cut, self.near, self.log = {}, '', False, 0, True, []
         threading.Thread(target=self.serve_forever, daemon=True).start()
         smoke.WIRES.append(('reverse', f'tcp:{PORT}', f'tcp:{PORT}'))
         smoke.wire()
 
-    def offer(self, kind, shut=False, cut=0):
-        """最新一版换成 kind 这一种。shut 是接口说查得太勤，cut 是下载时断几次线"""
+    def offer(self, kind, shut=False, cut=0, near=True):
+        """最新一版换成 kind 这一种。shut 是接口说查得太勤，cut 是下载时断几次线，near 是国内镜像上有没有这一版"""
         self.files = {a: apk(f'up-{a}-{kind}-*.apk') for a in ('car', 'phone') if a == 'car' or kind != 'blank'}
         self.version = re.search(r'-([\d.]+)\.apk$', self.files['car'].name)[1]
-        self.shut, self.cut, self.log = shut, cut, []
+        self.shut, self.cut, self.near, self.log = shut, cut, near, []
         return self.version
 
 
@@ -69,6 +69,9 @@ class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         s, p = self.server, self.path
         s.log.append((p, self.headers.get('Range', ''), self.headers.get('User-Agent', '')))
+        cdn = p.startswith('/cdn/o/r/-/')
+        if cdn and not s.near:
+            return self.back(404, '{}')
         at = f'http://{self.headers["Host"]}'
         names = {release.name(a, s.version): f for a, f in s.files.items()}
         if p == '/repos/o/r/releases/latest':
@@ -80,11 +83,13 @@ class Page(http.server.BaseHTTPRequestHandler):
         n = p.rsplit('/', 1)[-1]
         if p == '/o/r/releases/latest/download/update.json':
             return self.back(302, Location=f'{at}/o/r/releases/download/v{s.version}/update.json')
-        if p == f'/o/r/releases/download/v{s.version}/update.json':
+        if p in (f'/o/r/releases/download/v{s.version}/update.json', '/cdn/o/r/-/releases/latest/download/update.json'):
             return self.back(200, release.side(s.version, NOTES, s.files))
         if n in names and p in (f'/repos/o/r/releases/assets/{n}', f'/o/r/releases/download/v{s.version}/{n}'):
             return self.back(302, Location=f'{at}/objects/{n}')
-        if n in names and p == f'/objects/{n}':
+        if n in names and p == f'/cdn/o/r/-/releases/download/v{s.version}/{n}':
+            return self.back(302, Location=f'{at}/cdn/o/r/-/store/{n}')
+        if n in names and p in (f'/objects/{n}', f'/cdn/o/r/-/store/{n}'):
             return self.send(names[n].read_bytes())
         self.back(404, '{}')
 
@@ -175,7 +180,7 @@ def car():
     note(f'安卓 {sh("getprop ro.build.version.release")}，当前用户 {me}，要换到 {new}')
     sh(f'pm uninstall {CAR}')
     install(old)
-    runas(f'mkdir -p files/cockpit && echo {smoke.b64(paired())} | base64 -d > files/cockpit/settings.json')
+    runas(f'mkdir -p files/cockpit && echo {smoke.b64(paired("0.0.1"))} | base64 -d > files/cockpit/settings.json')
     sh('logcat -G 8M; logcat -c; logcat -b crash -c')
     sh('am start -W ' + home)
     smoke.link()
@@ -204,8 +209,8 @@ def car():
     s = look(lambda s: s['version'] == new, 90)
     say(s.get('version') == new, f'自己换成了 {new}，重新打开了', str(s.get('up')))
     note(f'从点更新到新版能用，{time.time() - t:.0f} 秒')
-    got = [r for p, r, ua in site.log if p.startswith('/objects/')]
-    say(len(got) == 3 and all(got[1:]), '下载断了两次，都从断的地方接着下', str(got))
+    got = [r for p, r, ua in site.log if '/store/' in p]
+    say(len(got) == 3 and all(got[1:]) and not any(p.startswith('/objects/') for p, r, ua in site.log), '从国内镜像下载，断了两次，都从断的地方接着下', str(site.log))
     say(all(re.fullmatch(r'app-update', ua) for p, r, ua in site.log), '查和下载时不带任何个人信息', str({ua for p, r, ua in site.log}))
     s = look(on, 40)
     say(on(s), '换完以后，仪表自己投回去了', str(s.get('outs')))
@@ -222,13 +227,14 @@ def car():
     s = look(lambda s: s['version'] == new, 40)
     say(s.get('version') == new and not s['up'].get('did'), '关掉再打开，还是新版', str(s.get('up')))
 
-    # 一启动就闪退的。接口不让查，走网页上那一份
-    v = site.offer('crash', shut=True)
+    # 一启动就闪退的。镜像上还没有，接口又不让查，走网页上那一份
+    v = site.offer('crash', shut=True, near=False)
     c.do('update', do='look')
     look(lambda s: s['up'].get('ask'), 20)
     say('/o/r/releases/latest/download/update.json' in [p for p, r, ua in site.log], '接口不让查时，改看网页上那一份')
     c.do('update', do='get')
     s = look(lambda s: s['up'].get('back'), 90)
+    say(any(p.startswith('/objects/') for p, r, ua in site.log), '镜像上没有的，从 GitHub 下载', str(site.log))
     say(s.get('version') == new and s['up'].get('back') == v and '自检：一启动就闪退' in s['up'].get('fault', ''), '闪退的新版，自己退了回来', str(s.get('up')))
     until(front, lambda f: f.endswith('.MainActivity'), 15)
     say(front().endswith('.MainActivity'), '退回来以后，界面又打开了', front())
@@ -306,7 +312,7 @@ def phone():
     for a, p in (('car', CAR), ('phone', PHONE)):
         sh(f'pm uninstall {p}')
         install(apk(f'up-{a}-old-*.apk'))
-    own(CAR, 'files/cockpit/settings.json', paired())
+    own(CAR, 'files/cockpit/settings.json', paired('0.0.1'))
     own(PHONE, 'shared_prefs/cars.xml', "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map><string name=\"dev\">" + ME + '</string><string name="list">'
         + html.escape(json.dumps([{'id': ME, 'name': '自检', 'host': '127.0.0.1', 'port': 47401, 'token': TOKEN}], ensure_ascii=False)) + '</string></map>')
     sh('logcat -G 8M; logcat -c; logcat -b crash -c')
@@ -344,8 +350,8 @@ def phone():
     m = until(slots, lambda m: m['now'].get('fresh') is False, 40)
     say(m.get('now', {}).get('fresh') is False, '手机的新版站稳了', str(m))
 
-    # 一启动就闪退的
-    v = site.offer('crash', shut=True)
+    # 一启动就闪退的，从 GitHub 下载
+    v = site.offer('crash', shut=True, near=False)
     press('更多', 20)
     at = row('手机　座舱助手 ' + v_)
     if say(at, '“更多”页最下面能检查更新', screen):

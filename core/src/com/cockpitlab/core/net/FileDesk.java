@@ -59,6 +59,7 @@ public final class FileDesk {
     /** 在后台线程上调用 */
     public Map<String, Object> act(Map<String, Object> m, String who) throws Exception {
         String d = Json.str(m, "do", ""), root = Json.str(m, "root", ""), path = Json.str(m, "path", "");
+        if (d.equals("list")) c.lookDisks();
         if (d.equals("list")) return Json.map("items", c.files.list(root, path), "roots", c.files.roots());
         if (d.equals("stop")) { Job j = job; if (j != null) j.stop = true; return Json.map("ok", true); }
         if (d.equals("count")) {
@@ -161,7 +162,7 @@ public final class FileDesk {
 
     private static String why(Exception e) {
         String s = String.valueOf(e.getMessage());
-        return s.contains("ENOSPC") ? "空间不够" : s.contains("EROFS") || s.contains("EACCES") || s.contains("Permission") ? "系统不让动这个文件" : e instanceof IOException ? s : e.toString();
+        return s.contains("ENOSPC") ? "空间不够" : s.contains("EROFS") || s.contains("EACCES") || s.contains("Permission") ? "系统不让动这个文件" : !(e instanceof IOException) ? e.getClass().getSimpleName() : s.indexOf('/') >= 0 ? "文件读不出来，或者存不进去" : s;
     }
 
     private static boolean inside(File x, File dir) { return x.equals(dir) || x.getPath().startsWith(dir.getPath() + File.separator); }
@@ -205,7 +206,7 @@ public final class FileDesk {
             for (File x : l) copy(x, new File(to, x.getName()), j);
             return;
         }
-        File part = FileBox.part(to);
+        File part = free(to.getParentFile(), to.getName() + ".part");
         boolean ok = false;
         try {
             FileInputStream in = new FileInputStream(f);
@@ -236,6 +237,9 @@ public final class FileDesk {
         if (f.renameTo(to)) { j.done += s.bytes; j.n += s.files; return; }
         c.files.room(toRoot, s.bytes);
         copy(f, to, j);
+        Sum t = new Sum();
+        count(f, t, Long.MAX_VALUE);
+        if (t.files != s.files || t.bytes != s.bytes) throw new IOException("复制的时候里面的文件变了，原来的先留着");
         int n = j.n;
         long done = j.done;
         remove(f, j);

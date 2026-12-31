@@ -114,7 +114,7 @@ abstract class CamPane {
             };
             if (out == null) { end.run(); return; }
             optics.wipe(out, 4, () -> ui.post(end));
-            ui.postDelayed(end, 700);
+            ui.postDelayed(end, 3000);
         }
 
         @Override public void surfaceCreated(SurfaceHolder s) { }
@@ -122,7 +122,10 @@ abstract class CamPane {
         @Override public void surfaceChanged(SurfaceHolder s, int format, int w, int h) {
             if (closed || w != p.w || h != p.h) return;
             if (out != null) optics.remove(out, null);
-            out = new Shown(p, s.getSurface(), 14, 2);
+            out = new Shown(p, s.getSurface(), 14, 2) {
+                @Override void quiet(boolean on) { if (!on) optics.blank(this); }
+                @Override boolean failed(String why) { optics.blank(this); return true; }
+            };
             optics.add(p.cam, size, out);
         }
 
@@ -155,6 +158,7 @@ abstract class CamPane {
         private WebView web;
         private boolean closed;
         private int remade;
+        private long remadeAt;
 
         Float(App app, Cockpit c, Eyes.Pane p, Optics optics, Size size, Eyes.Back back) {
             super(p);
@@ -260,6 +264,9 @@ abstract class CamPane {
                     root.removeView(web);
                     web.destroy();
                     web = null;
+                    long now = SystemClock.uptimeMillis();
+                    if (now - remadeAt > 300000) remade = 0;
+                    remadeAt = now;
                     if (++remade > 2) back.failed(p.where, "悬浮窗的画面反复出错，已收掉"); else { gauge(app, c); }
                 }
             });

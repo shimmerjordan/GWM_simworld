@@ -41,7 +41,7 @@ import java.util.Map;
  */
 final class Optics {
     /** 没人看了还留一小会儿：连着打两次转向，第二次马上就有画面 */
-    private static final long LINGER = 2500, QUIET = 1200, DEAD = 5000, AGAIN = 3000;
+    private static final long LINGER = 2500, QUIET = 1200, DEAD = 5000, AGAIN = 3000, AGAIN_MOST = 30000;
     private static final int RECORDABLE = 0x3142;
 
     /** 画面的一个去处。都在本线程上调用 */
@@ -56,6 +56,8 @@ final class Optics {
         /** 圆角和边框，像素。0 就是不要 */
         float round, line;
         boolean dead;
+        /** drawn 说够了，不是出错 */
+        private boolean enough;
 
         Out(Eyes.Look look, int w, int h) { this.look = look; this.w = w; this.h = h; }
 
@@ -104,6 +106,8 @@ final class Optics {
             if (f == null) feeds.put(cam, f = new Feed(cam, size));
             f.outs.add(o);
             f.used = SystemClock.uptimeMillis();
+            // 本来就开着、有画面的，不会再报一次，这里补上，免得一直当成没开成
+            if (f.dev != null && f.seen > 0) news.cam(cam, null);
             if (f.bad != null && !o.failed(f.bad)) { drop(o); f.outs.remove(o); }
             f.open();
             h.removeCallbacks(watch);
@@ -122,17 +126,19 @@ final class Optics {
     /** 收之前先送几张全透明的。副屏上窗口直接没了的话，最后一张会一直留着 */
     void wipe(final Out o, final int n, final Runnable then) {
         h.post(() -> {
-            for (int i = 0; i < n && o.egl != null; i++) {
-                if (!EGL14.eglMakeCurrent(dpy, o.egl, o.egl, ctx)) break;
-                GLES20.glClearColor(0, 0, 0, 0);
-                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-                EGL14.eglSwapBuffers(dpy, o.egl);
-                SystemClock.sleep(18);
-            }
+            for (int i = 0; i < n && blank(o); i++) SystemClock.sleep(18);
             drop(o);
             for (Feed f : feeds.values()) if (f.outs.remove(o)) f.used = SystemClock.uptimeMillis();
             then.run();
         });
+    }
+
+    /** 变成全透明的。在本线程上 */
+    boolean blank(Out o) {
+        if (o.egl == null || !EGL14.eglMakeCurrent(dpy, o.egl, o.egl, ctx)) return false;
+        GLES20.glClearColor(0, 0, 0, 0);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        return EGL14.eglSwapBuffers(dpy, o.egl);
     }
 
     void quit() {
@@ -167,7 +173,7 @@ final class Optics {
             long now = SystemClock.uptimeMillis();
             for (Feed f : new ArrayList<Feed>(feeds.values())) {
                 if (f.outs.isEmpty()) { if (now - f.used > LINGER) { f.close(); feeds.remove(f.id); } continue; }
-                if (f.bad != null) { if (now - f.failedAt > AGAIN) { f.bad = null; f.open(); } continue; }
+                if (f.bad != null) { if (now - f.failedAt > f.wait) { f.bad = null; f.open(); } continue; }
                 long still = now - Math.max(f.seen, f.asked);
                 if (still > DEAD) f.fail(f.seen == 0 ? "打开了，但一直没有画面" : "画面断了");
                 else if (still > QUIET && f.seen > 0 && !f.quiet) { f.quiet = true; for (Out o : new ArrayList<Out>(f.outs)) o.quiet(false); }
@@ -189,7 +195,7 @@ final class Optics {
         private boolean opening, quiet;
         /** 第几次打开。上一次的回话来晚了就不理 */
         private int turn;
-        long used, asked, seen, failedAt;
+        long used, asked, seen, failedAt, wait;
         String bad;
 
         Feed(String id, Size size) { this.id = id; this.size = size; }
@@ -249,6 +255,8 @@ final class Optics {
         void fail(String why) {
             close();
             bad = why;
+            // 一直打不开的，越试越慢，不和原厂的应用抢
+            wait = seen > 0 || wait == 0 ? AGAIN : Math.min(AGAIN_MOST, wait * 2);
             failedAt = SystemClock.uptimeMillis();
             news.cam(id, why);
             for (Out o : new ArrayList<Out>(outs)) if (!o.failed(why)) { drop(o); outs.remove(o); }
@@ -269,7 +277,8 @@ final class Optics {
 
         private void frame() {
             EGL14.eglMakeCurrent(dpy, idle, idle, ctx);
-            st.updateTexImage();
+            try { st.updateTexImage(); }
+            catch (RuntimeException e) { fail("画面取不出来"); return; }
             long now = SystemClock.uptimeMillis();
             if (seen == 0) news.cam(id, null);
             seen = now;
@@ -282,7 +291,7 @@ final class Optics {
                 boolean on;
                 try { on = show(o, st.getTimestamp()); }
                 catch (RuntimeException e) { on = false; }
-                if (!on) { drop(o); outs.remove(o); used = now; }
+                if (!on) { if (!o.enough) o.failed("画面送不过去"); drop(o); outs.remove(o); used = now; }
             }
         }
 
@@ -293,7 +302,7 @@ final class Optics {
             // 那一头不取也不等它
             if (o.surface != null) EGL14.eglSwapInterval(dpy, 0);
             draw(o);
-            if (!o.drawn(ns)) return false;
+            if (!o.drawn(ns)) { o.enough = true; return false; }
             if (o.surface == null) return true;
             EGLExt.eglPresentationTimeANDROID(dpy, o.egl, ns);
             return EGL14.eglSwapBuffers(dpy, o.egl);

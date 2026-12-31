@@ -38,7 +38,7 @@ public abstract class Self implements Updater.Host {
     private static Slots slots(Context c) { return new Slots(new File(c.getNoBackupFilesDir(), "run")); }
 
     /** 去哪里查。两处要查的话用同一个，只问一次 */
-    public static Fetch net() { return new Fetch(Ver.API, Ver.WEB); }
+    public static Fetch net() { return new Fetch(Ver.API, Ver.WEB, Ver.CDN); }
 
     /** 正在跑的这一版，不一定是装着的那一版 */
     public static String name() { return Ver.NAME; }

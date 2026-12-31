@@ -29,6 +29,7 @@ from pathlib import Path
 import build
 import emu
 import look
+import release
 from car import Car
 
 ROOT = build.ROOT
@@ -167,9 +168,9 @@ def b64(s):
     return base64.b64encode(s if isinstance(s, bytes) else s.encode()).decode()
 
 
-def paired():
-    """车机应用的设置：手机调试开着，而且已经和这个脚本配过对"""
-    return json.dumps({'debug': True, 'port': 47401, 'id': ME, 'carName': '自检',
+def paired(ver=''):
+    """车机应用的设置：手机调试开着，已经和这个脚本配过对，ver 这一版的使用声明也看过了"""
+    return json.dumps({'noticed': ver or release.manifest('car')[0], 'debug': True, 'port': 47401, 'id': ME, 'carName': '自检',
                        'peers': [{'name': '自检', 'hash': hashlib.sha256(TOKEN.encode()).hexdigest(), 'at': int(time.time() * 1000), 'dev': ME}]}, ensure_ascii=False)
 
 

@@ -39,7 +39,7 @@ public final class SteerHeatService extends AccessibilityService {
     private static final String PKG_SYSUI = "com.android.systemui";
     private static final String[] DOCK_KEYS = {"空调", "hvac", "climate", "air_cond", "ac_temp", "ac_icon", "iv_ac"};
     private static final String[] FRONT_KEYS = {"前排空调", "前排", "front_hvac", "front_ac", "tab_front"};
-    private static final String[] HEAT_KEYS = {"方向盘加热", "方向盘", "steer_heat", "steering_heat", "wheel_heat", "steerwheel", "sw_heat"};
+    private static final String[] HEAT_KEYS = {"方向盘加热", "steer_heat", "steering_heat", "wheel_heat", "sw_heat"};
 
     private static volatile SteerHeatService live;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -120,7 +120,8 @@ public final class SteerHeatService extends AccessibilityService {
             boolean clicked = false;
             if (!st.id.isEmpty()) clicked = clickById(st.pkg, st.id);
             if (!clicked && !st.text.isEmpty()) clicked = clickByKeywords(st.pkg, new String[]{st.text});
-            if (!clicked) {
+            // 按位置点，只用在既没有名字也没有文字的按钮上，而且那个窗口要正开着。别的情况画面已经变了，不能乱点
+            if (!clicked && st.id.isEmpty() && st.text.isEmpty() && hasWindow(st.pkg)) {
                 float sx = st.x * (scr.x / (float) st.sw);
                 float sy = st.y * (scr.y / (float) st.sh);
                 clicked = tapAt(sx, sy);
@@ -138,11 +139,8 @@ public final class SteerHeatService extends AccessibilityService {
         // 1. 拉起原厂空调悬浮窗
         if (!hasWindow(PKG_HVAC)) {
             boolean opened = clickByKeywords(PKG_SYSUI, DOCK_KEYS);
-            if (!opened) {
-                // 坦克 400 中控实拍：左侧 144×1080 系统栏中部为温度/空调入口（2880×1080 下约 72, 540）
-                opened = tapAt(scr.x * (72f / 2880f), scr.y * (540f / 1080f));
-            }
-            if (!opened) return "无法点击侧栏空调入口，请点「标定按钮」手动录一遍";
+            // 找不到就停，不按位置猜：点到的可能是别的开关
+            if (!opened) return "没有认出空调的入口。请先打开空调面板再试，或者点「标定按钮」手动录一遍";
             waitWindow(PKG_HVAC, 1300);
         }
         // 2. 在空调窗口内找「方向盘加热」；若先看到「前排空调」标签则切进去再找

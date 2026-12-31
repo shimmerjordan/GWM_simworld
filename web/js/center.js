@@ -15,7 +15,8 @@ const type = (h, v, hint, fn, long) => {
   $('#type h2').textContent = h; e.value = v; e.placeholder = hint; e.maxLength = long ? 500 : 120; const t = $('#type .t'); t.innerHTML = ''; t.appendChild(e); if (!long) e.onkeydown = q => { if (q.key === 'Enter') ok(); };
   const r = $('#type .r'); r.innerHTML = ''; [['取消', off, ''], ['好了', ok, 'go']].forEach(q => { const b = document.createElement('button'); b.textContent = q[0]; b.className = q[2]; b.onclick = q[1]; r.appendChild(b); }); $('#type').className = 'ask on'; e.focus(); if (!long) { const dot = v.lastIndexOf('.'); e.setSelectionRange(0, dot > 0 ? dot : v.length); }
 };
-const web = set => { S.set = Object.assign({}, S.set, set); draw(); return run({act: 'web', set}); };
+/* 刚改的还没生效时，画面那边推来的是旧值，先不听它的 */
+let fresh = 0; const web = set => { S.set = Object.assign({}, S.set, set); draw(); fresh++; return run({act: 'web', set}).then(r => { setTimeout(() => fresh--, 400); return r; }); };
 
 /* ---------------------------------------------------------------- 主题、车、颜色 */
 /* 最后一格：1 是背景会动的，其余带三维车。顺序和名字要和 Looks.java 里一样 */
@@ -141,7 +142,7 @@ function camBox(C) {
   if (C.hold) return head('找到 ' + l.length + ' 路摄像头', esc(C.hold)) + '</div>';
   if (!(C.good > 0 || eyesOn)) return head('找到 ' + l.length + ' 路摄像头', '第一次打开先停好车。要是车机因此重启，下次会先停用，不会反复重启', '<button class=go data-do=camOpen>打开看看</button>') + '</div>';
   const me = l.filter(q => q.id === eye)[0];
-  return '<div class=box><h3>' + l.length + ' 路摄像头　<small>点一路，告诉它是哪边</small></h3><div class=cams>' + l.map(q => '<div class="cam' + (q.id === eye ? ' on' : '') + '" data-eye="' + esc(q.id) + '"><p>' + esc(q.bad || '正在打开…') + '</p><img data-cam="' + esc(q.id) + '" alt=""><b' + (q.seat ? ' class=ok' : '') + '>' + esc(q.name) + '</b></div>').join('') + '</div>'
+  return '<div class=box><h3>' + l.length + ' 路摄像头　<small>' + (me ? '再点一下画面，看全部' : '点一路，告诉它是哪边') + '</small></h3><div class="cams' + (me ? ' one' : '') + '">' + (me ? [me] : l).map(q => '<div class="cam' + (q.id === eye ? ' on' : '') + '" data-eye="' + esc(q.id) + '"><p>' + esc(q.bad || '正在打开…') + '</p><img data-cam="' + esc(q.id) + '" alt=""><b' + (q.seat ? ' class=ok' : '') + '>' + esc(q.name) + '</b></div>').join('') + '</div>'
     + (me ? '<h3 style="margin-top:22px">“' + esc(me.name) + '”是哪边</h3><div class=seg>' + SEAT.concat([['', '不用']]).map(q => '<button data-seat="' + q[0] + '"' + (me.seat === q[0] ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div><div class=line style="margin-top:14px"><div class=x>画面方向不对时调<small>' + esc(me.about) + (me.look.turn ? '，已转 ' + me.look.turn + '°' : '') + '</small></div><button data-look=turn>转 90°</button><button data-look=flip' + (me.look.flip ? ' class=go' : '') + '>左右翻</button></div>' + crng('zoom', '放大', 1, 3, .1, me.look.zoom) + (me.look.zoom > 1 ? crng('x', '左右', -1, 1, .05, me.look.x) + crng('y', '上下', -1, 1, .05, me.look.y) : '') : '') + '</div>';
 }
 function camPage() {
@@ -429,6 +430,9 @@ const press = e => {
   if (d.seg === 'wrapHow') { web({wrapHow: d.v, wrapX: 0, wrapY: 0, wrapSize: 1}); mode = 'auto'; return wrapSee(d.v); }
   if (d.seg) { web({[d.seg]: d.v}); if (d.v === 'map' && !S.set.mapOk) DO.mapAsk(); return; } if (d.sw === 'auto') return run({act: 'auto', on: !S.auto}, !S.auto && S.fgOnly ? '已打开。离开本应用时，画面也留着' : ''); if (d.sw === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (d.sw) { zState.hud.add = 0; zState.cluster.add = 0; shown = ''; return web({[d.sw]: !S.set[d.sw]}); }
 };
+/* 手指还按着，触摸就被系统收走了：滑块不会再报松手 */
+$('#body').addEventListener('touchcancel', () => setTimeout(() => { if (busy && !zDrag) { busy = 0; draw(); } }, 0));
+$('#pic img').onerror = () => { if ($('#pic img').getAttribute('src')) $('#pic p').textContent = '这张图片打不开'; };
 $('#body').addEventListener('click', press); $('#bar').addEventListener('click', press); $('#pic').addEventListener('click', () => { $('#pic').className = ''; $('#pic img').removeAttribute('src'); });
 let rt = 0; $('#body').addEventListener('input', e => { const c = e.target.dataset.cr; if (c) { busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = CFMT[c](v); clearTimeout(rt); rt = setTimeout(() => call({act: 'camLook', id: eye, look: {[c]: v}}).catch(() => 0), 150); return; } const k = e.target.dataset.r; if (!k) return; busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = FMT[k](v); if (k.slice(0, 4) === 'wrap') { S.set = Object.assign({}, S.set, {[k]: v}); wrapSee(S.set.wrapHow); } clearTimeout(rt); rt = setTimeout(() => call({act: 'web', set: {[k]: v}}).catch(() => 0), 40); }); $('#body').addEventListener('change', e => { const c = e.target.dataset.cr; if (c) { busy = 0; clearTimeout(rt); camDo({act: 'camLook', id: eye, look: {[c]: +e.target.value}}); return; } const k = e.target.dataset.r; if (!k) return; busy = 0; web({[k]: +e.target.value}); });
 let pt = 0, heard = null; function poll() { clearTimeout(pt); return call({act: 'state'}).then(r => { const first = !S; S = r; const q = r.say; if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); news(); filesTick(); noticeTick(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#top').dataset.e = e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.job && !S.job.over || S.tell && S.tell.busy || S.outs.some(o => o.state === 'trial') || S.up && S.up.step || S.steerHeat && (S.steerHeat.busy || S.steerHeat.learning)) ? 300 : 1000); }); }
@@ -481,7 +485,7 @@ let last = 0, it = 0, topH = '', spdH = '', infoH = ''; const n0 = (v, d) => v =
 }
 function loop(now) {
   requestAnimationFrame(loop); if (window.held || document.hidden) return; const idle = !(D.real > 0) && now - hand > 1500 && !D.anyOpen && mode !== 'auto'; if (idle && q < 1) q = 1; if (idle && now - last < 90) return; const dt = Math.min(.1, (now - last) / 1000 || .016); last = now; Live.frame();
-  if (S && Live.set && !busy) { const was = S.set.hudZones + '|' + S.set.hudCustom + '|' + S.set.clusterZones + '|' + S.set.clusterCustom + '|' + !!S.set.zoneFrame + '|' + S.set.mediaVer; S.set = Object.assign({}, S.set, Live.set); if ((tab === 'hud' || tab === 'cluster') && was !== S.set.hudZones + '|' + S.set.hudCustom + '|' + S.set.clusterZones + '|' + S.set.clusterCustom + '|' + !!S.set.zoneFrame + '|' + S.set.mediaVer) { if (S.set.mediaVer !== was.split('|')[5]) poll(); else draw(); } }
+  if (S && Live.set && !busy && !fresh) { const was = S.set.hudZones + '|' + S.set.hudCustom + '|' + S.set.clusterZones + '|' + S.set.clusterCustom + '|' + !!S.set.zoneFrame + '|' + S.set.mediaVer; S.set = Object.assign({}, S.set, Live.set); if ((tab === 'hud' || tab === 'cluster') && was !== S.set.hudZones + '|' + S.set.hudCustom + '|' + S.set.clusterZones + '|' + S.set.clusterCustom + '|' + !!S.set.zoneFrame + '|' + S.set.mediaVer) { if (S.set.mediaVer !== was.split('|')[5]) poll(); else draw(); } }
   if (S) { load(S.set.car || 'tank400'); if (dress) dress(S.set); } three(dt, now); if (now - it > 200) { it = now; text(); if (tab === 'nav') draw(); }
   fr++; if (now - ft > 1000) { const f = fr * 1000 / (now - ft); fr = 0; ft = now; if (seen++ > 3 && !idle) { if (f < 30 && q > .8) q = Math.max(.8, +(q - .05).toFixed(2)); else if (f > 44 && q < 1) q = Math.min(1, +(q + .05).toFixed(2)); } if (window.Bridge && Bridge.stat) Bridge.stat(JSON.stringify({fps: Math.round(f), q, view: mode, theme: 'center'})); }
 }

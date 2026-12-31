@@ -99,12 +99,13 @@ public final class FileBox {
         for (int i = 0; i < p.length(); i++) if (p.charAt(i) < 32 || p.charAt(i) == '\\') throw new Halt(400, "文件名里有不能用的字符");
         for (String seg : p.split("/")) {
             if (seg.equals("..") || seg.equals(".")) throw new Halt(400, "路径不对");
-            if (seg.getBytes("UTF-8").length > 200) throw new Halt(400, "文件名太长");
         }
         File base = r.dir.getCanonicalFile(), f = new File(base, p).getCanonicalFile();
         // 用真实路径再比一次，防止符号链接指到外面
         if (!f.equals(base) && !f.getPath().startsWith(base.getPath() + File.separator)) throw new Halt(403, "超出了允许的文件夹");
         if (write && f.equals(base)) throw new Halt(400, "缺少文件名");
+        // 只管新起的名字，已经有的要能删、能改
+        if (f.getName().getBytes("UTF-8").length > 200 && !f.exists()) throw new Halt(400, "文件名太长");
         return f;
     }
 

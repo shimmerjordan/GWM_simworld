@@ -32,8 +32,8 @@ public final class Release {
         return s.matches("\\d{1,6}(\\.\\d{1,6}){1,3}") ? s : null;
     }
 
-    /** GitHub 接口的回答。里面没有这个应用的安装包就返回 null */
-    static Release api(Map<String, Object> m, String app, String web) {
+    /** GitHub 接口的回答。里面没有这个应用的安装包就返回 null。cdn 是国内镜像上这个仓库的地址 */
+    static Release api(Map<String, Object> m, String app, String web, String cdn) {
         String v = clean(Json.str(m, "tag_name", ""));
         if (v == null) return null;
         String want = file(app, v);
@@ -41,7 +41,8 @@ public final class Release {
             Map<String, Object> a = Json.obj(o);
             if (!want.equals(Json.str(a, "name", ""))) continue;
             List<String> u = new ArrayList<String>();
-            // 车机上 github.com 常常打不开，接口那个地址能用，所以先试它
+            // 国内镜像快，先试它。车机上 github.com 常常打不开，接口那个地址能用，所以它排最后
+            u.add(page(cdn, v, want));
             String api = Json.str(a, "url", ""), d = Json.str(a, "digest", "");
             if (!api.isEmpty()) u.add(api);
             u.add(page(web, v, want));
@@ -50,12 +51,13 @@ public final class Release {
         return null;
     }
 
-    /** 和安装包放在一起的 update.json。接口不让查的时候看它 */
-    static Release side(Map<String, Object> m, String app, String web) {
+    /** 和安装包放在一起的 update.json。接口不让查的时候看它，镜像上也是它 */
+    static Release side(Map<String, Object> m, String app, String web, String cdn) {
         String v = clean(Json.str(m, "version", ""));
         Map<String, Object> a = Json.obj(m.get(app));
         if (v == null || !file(app, v).equals(Json.str(a, "name", ""))) return null;
         List<String> u = new ArrayList<String>();
+        u.add(page(cdn, v, file(app, v)));
         u.add(page(web, v, file(app, v)));
         return new Release(v, plain(Json.str(m, "notes", "")), file(app, v), (long) Json.num(a, "size", 0), Json.str(a, "sha256", ""), u);
     }
