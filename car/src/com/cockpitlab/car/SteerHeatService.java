@@ -70,9 +70,11 @@ public final class SteerHeatService extends AccessibilityService {
     }
 
     private String go(boolean finger) {
-        wake();
+        boolean dark = wake();
         if (!open()) {
             AccessibilityNodeInfo d = find(null, DOOR);
+            // 刚点亮屏时，系统要过一会儿才说得出屏上有什么
+            for (long to = now() + (dark ? 4000 : 800); d == null && now() < to; d = find(null, DOOR)) rest(100);
             if (d == null) return "没找到打开空调的按钮。先在车上打开空调画面，再点一次";
             opened = true;
             click(d, false);
@@ -97,15 +99,16 @@ public final class SteerHeatService extends AccessibilityService {
         return click(n, finger) ? null : "按不动“方向盘加热”";
     }
 
-    /** 屏幕黑着就点亮它，不然按不到 */
+    /** 屏幕黑着就点亮它，不然按不到。返回刚才是不是黑着 */
     @SuppressWarnings("deprecation")
-    private void wake() {
+    private boolean wake() {
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        if (pm == null || pm.isInteractive()) return;
+        if (pm == null || pm.isInteractive()) return false;
         try { pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "cockpitlab:heat").acquire(15000); }
-        catch (SecurityException e) { return; }
+        catch (SecurityException e) { return true; }
         for (long to = now() + 3000; !pm.isInteractive() && now() < to; ) rest(100);
         rest(500);
+        return true;
     }
 
     /** 收起空调画面。先按返回键，不行就再按一下左侧栏上的空调 */
