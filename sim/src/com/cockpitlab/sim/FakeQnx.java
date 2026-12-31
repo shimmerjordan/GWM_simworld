@@ -43,7 +43,9 @@ public final class FakeQnx implements Closeable {
     private final ServerSocket server;
     private final Map<String, String> files = new TreeMap<>();
     private final Map<String, Double> car = new ConcurrentHashMap<>();
-    private final List<BlockingQueue<String>> tails = new CopyOnWriteArrayList<>();
+    private final List<Tail> tails = new CopyOnWriteArrayList<>();
+    /** 一个跟着读的人。who 不是 null 就只给这几个程序的 */
+    private record Tail(BlockingQueue<String> q, Set<String> who) { }
     /** 每个程序的日志各存各的，和真车一样：话多的程序冲不掉话少的 */
     private final Map<String, ArrayDeque<Row>> rings = new HashMap<>();
     private long rows;
@@ -67,6 +69,18 @@ public final class FakeQnx implements Closeable {
     volatile String hangOn;
     /** 登录要多久，毫秒。真车上要一秒上下 */
     volatile int slow;
+    /** 按下 Ctrl+C 以后这么多毫秒里敲的字都丢掉。真车上偶尔会这样 */
+    volatile int swallow;
+    /** 别的程序还写了这么多行日志。真车上全部日志有三万行、三四兆 */
+    volatile int bulk;
+    /** 一秒最多往外倒多少字节，0 是不限。真车上约 30 万 */
+    volatile int pace;
+    /** slog2info 不认 -b */
+    volatile boolean noPick;
+    /** 正在倒的日志不理 Ctrl+C，倒完才停 */
+    volatile boolean stubborn;
+    /** 跟着读只看得到开始时已经写过日志的程序，和真车一样 */
+    volatile boolean late;
     /** 没有录像程序的车 */
     volatile boolean noCam;
 
@@ -170,7 +184,7 @@ public final class FakeQnx implements Closeable {
             q.add(new Row(rows++, l));
             if (q.size() > 1500) q.poll();
         }
-        for (BlockingQueue<String> q : tails) q.offer(l);
+        for (Tail t : tails) if (t.who == null || t.who.contains(proc)) t.q.offer(l);
     }
 
     /** 放一行录下来的实车日志：时刻换成现在。live 为 false 时只进缓冲，不实时往外送 */
@@ -191,11 +205,13 @@ public final class FakeQnx implements Closeable {
     /** 清空日志缓冲，像车机刚醒来 */
     void wipe() { synchronized (rings) { rings.clear(); } }
 
-    private List<String> history() {
+    /** 已经写下的日志，最旧的在前。some 是只要哪几份，null 是全部 */
+    private List<String> history(Set<String> some) {
         List<Row> a = new ArrayList<>();
-        synchronized (rings) { for (ArrayDeque<Row> q : rings.values()) a.addAll(q); }
+        synchronized (rings) { rings.forEach((k, q) -> { if (some == null || some.contains(k.replaceAll("\\..*", ""))) a.addAll(q); }); }
         a.sort(java.util.Comparator.comparingLong(Row::n));
         List<String> o = new ArrayList<>(a.size());
+        if (some == null) for (int i = 0; i < bulk; i++) o.add(row("watchdog.49188", "slog", "SIM_ONLY other program, line " + i + ", nothing the app needs from here"));
         for (Row r : a) o.add(r.text);
         return o;
     }
@@ -280,6 +296,7 @@ public final class FakeQnx implements Closeable {
         files.put("/var/log/account.txt", "password=hunter22\n");
         files.put("/pps/vehicle/status.txt", "@status\nsim_only::1");
         files.put("/dev/ser1", "");
+        for (String p : new String[]{"HMI.467015", "avasSvr.1753217", "PRO.1650808"}) files.put("/dev/shmem/slogger2/" + p, "");
         files.put("/proc/1/as", "");
         for (int i = 0; i < 20; i++) log("HMI.467015", "HMI", "[SimBoot] SIM_ONLY boot line " + i);
     }
@@ -372,13 +389,14 @@ public final class FakeQnx implements Closeable {
         /** 收字节、去掉协商、回显、认 Ctrl+C */
         void read() {
             int st = 0;
+            long deafTo = System.nanoTime();
             try {
                 for (int c; (c = in.read()) >= 0; ) {
                     if (st == 0 && c == 255) st = 1;
                     else if (st == 1) st = c >= 251 ? 2 : 0;
                     else if (st == 2) st = 0;
-                    else if (c == 3) { keys.clear(); intr = true; say("^C\n"); }
-                    else keys.add(c);
+                    else if (c == 3) { keys.clear(); intr = true; deafTo = System.nanoTime() + swallow * 1000000L; say("^C\n"); }
+                    else if (System.nanoTime() >= deafTo) keys.add(c);
                 }
             } catch (IOException e) { /* 对面断开 */ }
             gone = true;
@@ -436,18 +454,25 @@ public final class FakeQnx implements Closeable {
             catch (IOException e) { file(log, "SIM_ONLY " + e.getMessage() + "\n"); }
         }
 
-        void dump(List<String> l) throws IOException {
+        void dump(List<String> l) throws IOException, InterruptedException {
             StringBuilder b = new StringBuilder();
-            for (int i = 0; i < l.size(); i++) {
+            for (int i = 0; i < l.size() && !gone; i++) {
                 b.append(l.get(i)).append('\n');
-                if (b.length() > 8000 || i == l.size() - 1) { if (intr) return; say(b.toString()); b.setLength(0); }
+                if (b.length() > 8000 || i == l.size() - 1) {
+                    if (intr && !stubborn) return;
+                    say(b.toString());
+                    if (pace > 0) Thread.sleep(b.length() * 1000L / pace);
+                    b.setLength(0);
+                }
             }
         }
 
         int cmd(String c) throws IOException, InterruptedException {
             if (c.equals("slog2info -W")) {
                 BlockingQueue<String> q = new LinkedBlockingQueue<>();
-                tails.add(q);
+                Tail me;
+                synchronized (rings) { me = new Tail(q, late ? Set.copyOf(rings.keySet()) : null); }
+                tails.add(me);
                 try {
                     while (!intr && !gone) {
                         String l = q.poll(50, TimeUnit.MILLISECONDS);
@@ -457,15 +482,17 @@ public final class FakeQnx implements Closeable {
                         while (stall && !intr && !gone) Thread.sleep(20);
                         say(b.toString());
                     }
-                } finally { tails.remove(q); }
+                } finally { tails.remove(me); }
                 return 0;
             }
             List<String> o = new ArrayList<>();
             int rc = 0;
             if (c.equals("uname -a")) o.add("QNX sim 7.0.0 2026/01/01-00:00:00EST SA8155P_v3.0 aarch64le");
             else if (c.equals("date")) o.add(new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy", Locale.US).format(new Date()));
-            else if (c.equals("slog2info")) o.addAll(history());
-            else if (c.equals("slog2info -l")) { o.add("HMI.467015"); o.add("slog"); }
+            else if (c.equals("slog2info")) o.addAll(history(null));
+            else if (c.startsWith("slog2info -b ") && !noPick) o.addAll(history(Set.of(c.substring(13).split(","))));
+            // 实车上不认的选项就是这么回的
+            else if (c.startsWith("slog2info -")) { o.add("Error with argument '" + c.charAt(11) + "'"); o.add(""); o.add("To get help, type \"use slog2info\""); rc = 1; }
             else if (c.equals("pidin ar")) {
                 o.add("     pid Arguments");
                 o.addAll(List.of(PROCS));

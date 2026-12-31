@@ -1,11 +1,13 @@
 package com.cockpitlab.sim;
 
 import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.cap.Qnx;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.Garage;
 import com.cockpitlab.core.net.PageApi;
 import com.cockpitlab.core.sig.Live;
 import com.cockpitlab.core.sig.LogClock;
+import com.cockpitlab.core.sig.QnxFeed;
 import com.cockpitlab.core.sig.QnxParser;
 import com.cockpitlab.core.sig.Sig;
 
@@ -71,6 +73,24 @@ final class LiveTests {
             "Dec 30 16:36:05.350                     HUD.655435                  HUD      0  Drive mode received. DriveMode, before:7, current:24",
             "Dec 30 16:36:40.500                  SAFETY.340023               SAFETY      0  [setTTStatus][3460]SafetyApplication::setTTStatus, TT id = 84, StatusPre = 0, StatusCurr = 1",
             "Dec 30 16:31:04.335                  SAFETY.340023               SAFETY      0  [setTTStatus][3460]SafetyApplication::setTTStatus, TT id = 62, StatusPre = 1, StatusCurr = 0"};
+
+    /** 一台只接了假 QNX 的车机。日志里先有电量和挡杆 */
+    private static Sim linked(FakeQnx f) throws IOException {
+        f.driven = true;
+        f.log("GAUGE.614475", "GAUGE", "ProcessNewEnergy energyPre.PowerPointer 100 energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent 66 energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254");
+        f.log("PRO.1654907", "PRO", "broadcast 4259857,0 0 ;  ");
+        Sim s = new Sim(tmp(), UiTests.SCREENS);
+        s.qnx(f);
+        s.onStart = c -> c.qnxLink(true);
+        s.start();
+        return s;
+    }
+
+    /** 日志里第一条带这几个字的 */
+    private static String says(Sim s, String what) {
+        for (var l : s.app().box.after(0, 1000)) if (l.msg.contains(what)) return l.msg;
+        return "";
+    }
 
     static void add() {
         SUITES.put("实时数据", g -> {
@@ -490,6 +510,104 @@ final class LiveTests {
                 eq("tank400", c.web().get("car"));
             });
             s.quit();
+        });
+
+        SUITES.put("实车数据连接", g -> {
+            Qnx.Keep on = () -> true;
+            g.test("跟在 Ctrl+C 后面的字被吞掉：再要一次记号，登录不断", () -> {
+                try (FakeQnx f = new FakeQnx(0, true)) {
+                    f.swallow = 150;
+                    Qnx q = Qnx.open("127.0.0.1", f.port(), on);
+                    f.hangOn = "pidin fds";
+                    long from = System.nanoTime();
+                    Qnx.Done d = q.run("pidin fds", 300, 2000, null, on);
+                    yes(d.cut != null && d.cut.contains("没读完"), "没有超时 " + d.cut);
+                    yes(System.nanoTime() - from < 2_000_000_000L, "叫停太慢");
+                    // 跟着读，换接三次以上
+                    List<String> a = new ArrayList<>();
+                    long to = System.nanoTime() + 3000_000_000L;
+                    q.follow(l -> a.add(l), 300, 5000, () -> System.nanoTime() < to);
+                    yes(f.ran.stream().filter(x -> x.equals("slog2info -W")).count() >= 3, "没有换接 " + f.ran);
+                    yes(a.size() > 30, "只收到 " + a.size());
+                    eq(0, q.run("date", 3000, 1000, null, on).code);
+                    eq(1, f.logins());
+                    q.close();
+                }
+            });
+            g.test("倒日志时不理 Ctrl+C：等它自己写完，登录不断", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    f.stubborn = true;
+                    f.bulk = 5000;
+                    f.pace = 300000;
+                    Qnx q = Qnx.open("127.0.0.1", f.port(), on);
+                    int[] n = {0};
+                    Qnx.Done d = q.run("slog2info", 300, 12 << 20, l -> { n[0]++; return true; }, on);
+                    yes(d.cut != null && d.cut.contains("没读完"), "没有超时 " + d.cut);
+                    yes(n[0] > 100 && n[0] < 4000, "收到 " + n[0] + " 行");
+                    eq(0, q.run("date", 3000, 1000, null, on).code);
+                    q.close();
+                }
+            });
+            g.test("刚连上只看要用的几份，不等几万行别的日志", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    f.bulk = 30000;
+                    f.pace = 300000;
+                    Sim s = linked(f);
+                    await("油量、电量、挡杆都有了", 4000, () -> s.app().live.get("soc") != null && s.app().live.get("gear") != null);
+                    await("跟着读", 3000, () -> f.ran.contains("slog2info -W"));
+                    eq(List.of("uname -a", "slog2info -b PRO,avasSvr,HMI,CLST,GAUGE,HUD,SAFETY,vt_avm", "slog2info -W"), f.ran);
+                    yes(says(s, "看了旧日志：").matches(".*行，认得 [1-9]\\d* 行，用了 \\d+ 毫秒"), says(s, "看了旧日志："));
+                    s.quit();
+                }
+            });
+            g.test("不认 -b 的车：倒全部，慢也等它倒完，不断线，只试一次", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    f.noPick = true;
+                    f.bulk = 14000;
+                    f.pace = 300000;
+                    Sim s = linked(f);
+                    await("跟着读", 15000, () -> f.ran.contains("slog2info -W"));
+                    yes(s.app().live.get("soc") != null, "没有电量");
+                    yes(says(s, "看了全部旧日志：").matches(".*用了 [5-9]\\d{3} 毫秒"), says(s, "看了全部旧日志："));
+                    eq("", says(s, "断了"));
+                    f.bulk = 0;
+                    f.dropAll();
+                    await("断了再连上", 9000, () -> f.ran.stream().filter(x -> x.equals("slog2info -W")).count() == 2);
+                    eq(1L, f.ran.stream().filter(x -> x.startsWith("slog2info -b")).count());
+                    s.quit();
+                }
+            });
+            g.test("后起的程序看不到：听不见就重新接，越等越久", () -> {
+                String p = pro("4194329,0 7.500000"), a = avas("EPB value:0"), x = "Dec 29 18:31:10.197                     HMI.471110                  HMI      0  x";
+                QnxFeed.Ears e = new QnxFeed.Ears(0);
+                for (int t = 100; t < 100000; t += 100) yes(!e.deaf(t % 200 == 0 ? p : a, t), "都在说话也重接 " + t);
+                // PRO 不说了：20 秒后重接一次，再过 40 秒、80 秒
+                List<Integer> at = new ArrayList<>();
+                for (int t = 100000; t < 260000; t += 100) if (e.deaf(t % 200 == 0 ? x : a, t)) at.add(t / 1000);
+                eq(List.of(119, 159, 239), at);
+                // 又都说话了，重新从 20 秒算起
+                for (int t = 260000; t < 270000; t += 100) yes(!e.deaf(t % 200 == 0 ? p : a, t), "说话了还重接");
+                at.clear();
+                for (int t = 270000; t < 300000; t += 100) if (e.deaf(x, t)) at.add(t / 1000);
+                eq(List.of(289), at);
+                try (FakeQnx f = new FakeQnx(0, true)) {
+                    f.late = true;
+                    Qnx q = Qnx.open("127.0.0.1", f.port(), on);
+                    await("有日志了", 3000, () -> true);
+                    Thread.sleep(300);
+                    boolean[] seen = {false, false};
+                    long from = System.nanoTime();
+                    q.follow(l -> {
+                        long ms = (System.nanoTime() - from) / 1000000;
+                        if (ms > 300 && !seen[1]) { seen[1] = true; f.log("PRO.77", "PRO", "broadcast 1,0 1 ;  "); q.again(); }
+                        if (ms > 300) f.log("PRO.77", "PRO", "broadcast 1,0 2 ;  ");
+                        if (l.contains("PRO.77")) seen[0] = true;
+                        return true;
+                    }, 60000, 5000, () -> !seen[0] && System.nanoTime() - from < 4_000_000_000L);
+                    yes(seen[0], "重接以后还是看不到后起的程序");
+                    q.close();
+                }
+            });
         });
 
         SUITES.put("网页仿真", g -> {

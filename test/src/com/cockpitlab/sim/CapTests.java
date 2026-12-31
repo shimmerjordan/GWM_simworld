@@ -139,10 +139,10 @@ final class CapTests {
     static void add() {
         SUITES.put("采集名单", g -> {
             g.test("QNX 只放行读的命令", () -> {
-                for (String s : new String[]{"uname -a", "date", "mount", "df -k", "pidin", "pidin ar", "pidin fds", "slog2info", "slog2info -W", "slog2info -l", "ifconfig -a", "netstat -an",
+                for (String s : new String[]{"uname -a", "date", "mount", "df -k", "pidin", "pidin ar", "pidin fds", "slog2info", "slog2info -W", "slog2info -b PRO,avasSvr,vt_avm", "ls -l /dev/shmem/slogger2", "ifconfig -a", "netstat -an",
                         "ls -l /", "ls -l /etc/system", "ls -lR /usr/lib/", "ls -ld /tmp", "cat /etc/system/config/a.json", "cat /pps/x/y", "use /usr/bin/screen", "cat /dev/screen/0/dpy-1",
                         "cat /dev/screen/467015/win-12", "cat /dev/screen/9/str-3/str-3", "ls -lR /dev/screen", "od -An -v -tx1 /opt/hmi/res/a.png", "hd -v /a/b", "xxd -p /a/b", "base64 /a/b", "openssl base64 -in /a/b"}) eq(null, Qnx.refuse(s));
-                for (String s : new String[]{"", "reboot", "shutdown", "rm /tmp/a", "slay HMI", "kill 1", "slog2info -c", "mount -u /", "mount -uw /", "echo 1", "date 010100002030", "ifconfig en0 down",
+                for (String s : new String[]{"", "reboot", "shutdown", "rm /tmp/a", "slay HMI", "kill 1", "slog2info -c", "slog2info -b PRO -c", "slog2info -b", "slog2info -b PRO,", "slog2info -b PRO;reboot", "slog2info -b PRO avasSvr", "slog2info -l /dev/shmem/slogger2/PRO.1", "slog2info -r", "mount -u /", "mount -uw /", "echo 1", "date 010100002030", "ifconfig en0 down",
                         "cat /etc/a > /tmp/b", "cat /etc/a|sh", "cat /etc/a;reboot", "cat /etc/a\nreboot", "cat /etc/$(reboot)", "cat /etc/`reboot`", "cat /etc/a&", "cat /etc/*", "cat a", "cat /dev/ser1", "cat /dev/mem",
                         "cat /dev/screen/command", "cat /dev/screen/requests", "cat /dev/screen/0/ctx-1", "cat /dev/screen/9/str-3/str-4", "cat /dev/screen/9/str-3/str-3-0.bmp", "cat /proc/1/as", "cat /net/x/etc/a",
                         "cat /etc/../dev/mem", "cat /etc/./a", "cat //dev/mem", "cat /etc/", "ls -lR /", "ls -lR /proc", "ls -lR /dev", "ls -lR /dev/", "ls -lR /net/", "pidin -p 1 kill", "pidin arm", "cp /a /b", "dd if=/a of=/b",

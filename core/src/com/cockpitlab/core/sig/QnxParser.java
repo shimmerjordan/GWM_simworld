@@ -88,7 +88,7 @@ public final class QnxParser {
     // ------------------------------------------------------------ 取字
 
     /** 第四段是程序名：月 日 时刻 程序 */
-    private static int proc(String s) {
+    static int proc(String s) {
         int i = 0, n = s.length();
         for (int k = 0; k < 3; k++) {
             while (i < n && s.charAt(i) != ' ') i++;

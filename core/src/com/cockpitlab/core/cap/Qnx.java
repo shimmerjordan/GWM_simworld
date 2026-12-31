@@ -38,7 +38,7 @@ public final class Qnx implements Closeable {
     // ------------------------------------------------------------ 只读名单
 
     private static final String PATH = "/[A-Za-z0-9._/+@=,-]*";
-    private static final Pattern OK = Pattern.compile("uname -a|date|mount|df -k|ifconfig -a|netstat -(?:rn|an)|slog2info(?: -W| -l)?"
+    private static final Pattern OK = Pattern.compile("uname -a|date|mount|df -k|ifconfig -a|netstat -(?:rn|an)|slog2info(?: -W| -b [A-Za-z0-9_]+(?:,[A-Za-z0-9_]+)*)?"
             + "|pidin(?: (?:ar|channels|env|extsched|family|fds|flags|info|irqs|libs|mem|net|pmem|sched|syspage|threads|timers|ttimes))?"
             // 后面几个把图片、字库这类二进制文件转成文字打出来，补采时用。车上有哪个就用哪个
             + "|use " + PATH + "|ls -l[Rd]? " + PATH + "|(?:cat|od -An -v -tx1|hd -v|xxd -p|base64|openssl base64 -in) " + PATH);
@@ -297,37 +297,53 @@ public final class Qnx implements Closeable {
         StringBuilder head = new StringBuilder();
         while (true) {
             String l = line(250);
-            boolean late = System.nanoTime() > to;
             if (l != null) {
                 // 命令回显里写的是 CK""BEG，这里等的是 echo 真的打出来的那一行
                 if (!on) { if (l.endsWith(begin)) on = true; }
                 else {
                     int k = l.lastIndexOf(stop);
                     String body = k < 0 ? l : l.substring(0, k);
-                    if (cut == null && (k < 0 || k > 0)) {
+                    if (k != 0) {
                         lines++;
                         bytes += body.length() + 1;
                         if (head.length() < 300) head.append(body).append('\n');
                         if (sink != null && !sink.line(body)) cut = "够了";
                         else if (bytes > maxBytes) cut = "太长，只留前面 " + (maxBytes >> 10) + " KB";
-                        if (cut != null && k < 0) { interrupt(); to = System.nanoTime() + 5000000000L; continue; }
                     }
                     if (k >= 0) return new Done(num(l.substring(k + stop.length())), lines, bytes, cut, head.toString().trim());
                 }
             }
-            if (late || !keep.on()) {
-                if (cut != null || closed) { close(); throw new IOException("QNX 叫不停，已断开"); }
-                cut = keep.on() ? "超过 " + ms / 1000 + " 秒，没读完" : "已停止";
-                interrupt();
-                // 命令还没开始就被叫停的话，开头标记可能不会再来
-                on = true;
-                keep = ALWAYS;
-                to = System.nanoTime() + 5000000000L;
-            }
+            if (cut == null && !keep.on()) cut = "已停止";
+            else if (cut == null && System.nanoTime() > to) cut = "超过 " + ms / 1000 + " 秒，没读完";
+            if (cut != null) return new Done(halt(stop, keep.on() ? 15000 : 5000, null), lines, bytes, cut, head.toString().trim());
         }
     }
 
-    private static final Keep ALWAYS = new Keep() { @Override public boolean on() { return true; } };
+    /**
+     * 按 Ctrl+C 叫停，等到收尾记号为止，返回命令的返回值。
+     * 记号是紧跟着 Ctrl+C 敲进去的，车上有时会把它当成没敲完的字一起清掉：命令停了，记号却不来。所以隔一会儿再要一次。
+     * 5 秒没有新日志、记号也不来，才算断了。日志一直在来，说明它不理 Ctrl+C，等它自己写完，最多等 max 毫秒。
+     */
+    private int halt(String stop, long max, Sink rest) throws IOException {
+        long from = System.nanoTime(), heard = from, ask = from;
+        for (int i = 0; ; ) {
+            if (System.nanoTime() >= ask) {
+                if (i % 2 == 0) out.write(3);
+                out.write(("\necho CK\"\"END_" + n + "_130\n").getBytes(LATIN));
+                out.flush();
+                ask = System.nanoTime() + (i++ == 0 ? 400000000L : 1000000000L);
+            }
+            String l = line(100);
+            long now = System.nanoTime();
+            if (l != null) {
+                int k = l.lastIndexOf(stop);
+                if (k >= 0) return num(l.substring(k + stop.length()));
+                // 叫停以后屏幕上还有提示符和 ^C，只留真的日志
+                if (STAMP.matcher(l).lookingAt()) { heard = now; if (rest != null) rest.line(l); }
+            }
+            if (now - heard > 5000000000L || now - from > max * 1000000) { close(); throw new IOException("QNX 叫不停，已断开"); }
+        }
+    }
 
     private static int num(String t) {
         int e = 0;
@@ -349,12 +365,10 @@ public final class Qnx implements Closeable {
         return "CKBEG_" + n;
     }
 
-    private void interrupt() throws IOException {
-        out.write(3);
-        // 有的终端按下 Ctrl+C 后整行作废，再补一个收尾记号
-        out.write(("\necho CK\"\"END_" + n + "_130\n").getBytes(LATIN));
-        out.flush();
-    }
+    private volatile boolean anew;
+
+    /** 跟着读的时候，请它马上重新接一次 */
+    public void again() { anew = true; }
 
     /**
      * 一直跟着日志往下读，直到 keep 说停。每 renew 毫秒重新接一次：slog2info 只跟着它启动时已经在的程序，后起的程序要重接才看得到。
@@ -365,6 +379,7 @@ public final class Qnx implements Closeable {
             String begin = send("slog2info -W"), stop = "CKEND_" + n + "_";
             long from = System.nanoTime(), last = from;
             boolean on = false;
+            anew = false;
             while (true) {
                 String l = line(200);
                 long now = System.nanoTime();
@@ -375,17 +390,9 @@ public final class Qnx implements Closeable {
                     if (!sink.line(l)) return;
                 }
                 if (now - last > quiet * 1000000) throw new IOException(quiet / 1000 + " 秒没有新日志");
-                if (!keep.on() || now - from > renew * 1000000) break;
+                if (!keep.on() || anew || now - from > renew * 1000000) break;
             }
-            interrupt();
-            long to = System.nanoTime() + 5000000000L;
-            while (true) {
-                String l = line(200);
-                if (l != null && l.contains(stop)) break;
-                // 叫停以后屏幕上还有提示符和 ^C，只留真的日志
-                if (l != null && STAMP.matcher(l).lookingAt()) sink.line(l);
-                if (System.nanoTime() > to) throw new IOException("QNX 叫不停，已断开");
-            }
+            halt(stop, 5000, sink);
         }
     }
 

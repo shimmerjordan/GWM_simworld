@@ -319,7 +319,11 @@ public final class HttpServer {
             linger(c, in);
             return false;
         } catch (IOException e) {
-            throw e;
+            // 不一定是对方走了，也可能是盘满了、文件读不出来。还没回过话就说一声；对方真走了，这句话自己会写不出去
+            if (r.sent) throw e;
+            fail(r, 500, "车机上没办成：" + e.getMessage(), null);
+            linger(c, in);
+            return false;
         } catch (Exception e) {
             return fail(r, 500, e.getClass().getSimpleName() + ": " + e.getMessage(), null);
         }

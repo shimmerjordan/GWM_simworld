@@ -686,7 +686,7 @@ public final class Capture {
 
     private static final String[] BASIC = {"uname|QNX 版本|uname -a", "date|QNX 的时间|date", "pidin-info|QNX 概况|pidin info", "pidin-ar|QNX 进程和参数|pidin ar", "mount|QNX 挂载|mount",
             "df|QNX 磁盘|df -k", "pidin-fds|QNX 打开的文件|pidin fds", "pidin-env|QNX 环境变量|pidin env", "pidin-mem|QNX 内存|pidin mem", "ifconfig|QNX 网络|ifconfig -a",
-            "netstat|QNX 端口|netstat -an", "netstat-r|QNX 路由|netstat -rn", "slog-list|QNX 日志清单|slog2info -l"};
+            "netstat|QNX 端口|netstat -an", "netstat-r|QNX 路由|netstat -rn", "slog-list|QNX 日志清单|ls -l /dev/shmem/slogger2"};
 
     private static List<String> lines(File f) throws IOException {
         java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new FileInputStream(f), Qnx.LATIN));

@@ -131,7 +131,8 @@ public final class Cockpit {
         files.root("themes", "主题", new File(pf.dir(), "themes"), true);
         files.root("images", "主题图片", themes.images(), true);
         files.root("logs", "日志", new File(pf.dir(), "logs"), false);
-        refreshShared();
+        files.root("shared", "车机下载目录", pf.shared(), true);
+        files.look = new Runnable() { @Override public void run() { if (Thread.currentThread() != uiThread) files.disks(Cockpit.this.pf.disks()); } };
         desk = new FileDesk(this);
         cap = new Capture(this);
         qnxFeed = new QnxFeed(this);
@@ -603,17 +604,18 @@ public final class Cockpit {
         synchronized (sources) { return new LinkedHashMap<String, Src>(sources); }
     }
 
-    /** 拿到存储权限后重新登记公共下载目录 */
+    /** 重新登记公共下载目录和 U 盘。坏了的 U 盘问一句能卡好几秒，所以不在界面线程上问 */
     public void refreshShared() {
-        files.root("shared", "车机下载目录", pf.shared(), true);
-        files.disks(pf.disks());
         disksAt = pf.up();
+        files.root("shared", "车机下载目录", pf.shared(), true);
+        Runnable r = new Runnable() { @Override public void run() { files.disks(pf.disks()); } };
+        if (Thread.currentThread() == uiThread) spawn("cockpit-usb", r); else r.run();
     }
 
     /** U 盘随时会插上、拔掉。有人在看的时候隔几秒认一次 */
     public void lookDisks() { if (pf.up() - disksAt > 4000) refreshShared(); }
 
-    private long disksAt;
+    private volatile long disksAt = -100000;
 
     /** 实车数据说停好了：P 挡，车没在动。停着的车半分钟才报一次车速，还没报不算在动 */
     public boolean heatingParked() {
