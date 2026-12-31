@@ -18,18 +18,17 @@ function Car3D(canvas, opt) {
     open: {doorFL: 0, doorFR: 0, doorRL: 0, doorRR: 0, tail: 0, hood: 0},
     lamp: {drl: 0, low: 0, high: 0, turnL: 0, turnR: 0, tail: 0, brake: 0, back: 0},
     lock: {F: 0, C: 0, R: 0}, drive: {F: 0, R: 0, engine: 0, motor: 0}, wheelTint: {}, partGlow: {},
-    steer: 0, spin: 0, run: 0, pitch: 0, roll: 0, heave: 0, tiltX: 0, tiltZ: 0, xray: 0, curve: 0, laneL: 1, laneR: 1, laneW: 3.6, others: [],
+    steer: 0, spin: 0, run: 0, pitch: 0, roll: 0, heave: 0, tiltX: 0, tiltZ: 0, steep: 0, lift: 0, xray: 0, curve: 0, laneL: 1, laneR: 1, laneW: 3.6, others: [],
     cam: {yaw: .6, pitch: .16, dist: 7.6, at: [0, .85, 0], fov: .5, sx: 0, sy: 0},
     look: {style: 'real', sky: '#8fa6bd', hor: '#d9e2ea', gnd: '#4a4d50', key: '#ffffff', keyDir: [-.45, .75, .35], box: 1.5, exposure: 1, ground: 1, g: [0, 0, 1, 0], c0: '#22262b', c1: '#ffffff', c2: '#33383e', fade: [6, 16, 1, 1], shadow: 1, reflect: 0, line: '#58e0ff', fill: 1, stripe: null, paint: null, mats: {}, outline: 0, glow: 1, beam: '#fff1da', bg: null},
     view: null
   };
   function compile() {
-    const car = (n, d) => G.prog(n, GLSL.carV, GLSL.env + GLSL.carF, d), holo = G.deriv ? ['HOLO', 'EDGE'] : ['HOLO'];
-    P.real = car('real'); P.realT = car('realT', ['SKIN', 'INNER']); P.toonT = car('toonT', ['SKIN', 'TOON']); P.holoT = car('holoT', ['SKIN'].concat(holo)); P.glass = G.prog('glass', GLSL.carV, GLSL.env + GLSL.carF, ['GLASS']);
-    P.toon = G.prog('toon', GLSL.carV, GLSL.env + GLSL.carF, ['TOON']); P.holo = G.prog('holo', GLSL.carV, GLSL.env + GLSL.carF, G.deriv ? ['HOLO', 'EDGE'] : ['HOLO']);
+    const w = dress ? ['WRAP'] : [], car = (n, d) => G.prog(n + w, GLSL.carV, GLSL.env + GLSL.carF, d.concat(w)), holo = G.deriv ? ['HOLO', 'EDGE'] : ['HOLO'];
+    P.real = car('real', []); P.realT = car('realT', ['SKIN', 'INNER']); P.toon = car('toon', ['TOON']); P.toonT = car('toonT', ['SKIN', 'TOON']); P.holo = car('holo', holo); P.holoT = car('holoT', ['SKIN'].concat(holo)); P.glass = G.prog('glass', GLSL.carV, GLSL.env + GLSL.carF, ['GLASS']);
     P.gnd = G.prog('gnd', GLSL.gndV, GLSL.gndF); P.glow = G.prog('glow', GLSL.glowV, GLSL.glowF); P.prop = G.prog('prop', GLSL.propV, GLSL.propF);
   }
-  let meshes = [], jam = [], jamAt = {}, meta = null, data = null, skin = null, attrMask = -1;
+  let meshes = [], jam = [], jamAt = {}, meta = null, data = null, skin = null, attrMask = -1, dress = null;
   let buckets = {op0: [], op1: [], op0NoIn: [], op1NoIn: [], gl0: [], gl1: [], ch0: [], ch1: []};
   function setMask(want) {
     if (want === attrMask) return;
@@ -77,10 +76,27 @@ function Car3D(canvas, opt) {
     const t = meta.tex[0], im = new Image(), u = URL.createObjectURL(new Blob([new Uint8Array(ab, i, t.size)], {type: 'image/webp'}));
     im.onload = () => {
       skin = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, skin); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4)); URL.revokeObjectURL(u); done();
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); sharp(); URL.revokeObjectURL(u); done();
     };
     im.src = u;
   };
+  /* 车漆占的范围，单位米：左右各多宽、上下、前后。车衣照它铺 */
+  me.extent = function () {
+    if (meta.extent) return meta.extent; const e = {x: 0, y0: 0, y1: 0, z0: 9, z1: -9}, k = 3.2767 / 32767; let v = 8 + new DataView(data).getUint32(4, true);
+    for (const m of meta.mesh) { const st = m.uv ? 16 : 12, p = meta.pivot[m.part] || [0, 0, 0]; if (m.part !== 'wheel' && (m.mat === 'paint' || m.mat === 'skin')) { const a = new Int16Array(data.slice(v, v + m.v * st)); for (let i = 0; i < a.length; i += st / 2) { const z = a[i + 2] * k + p[2]; e.x = Math.max(e.x, Math.abs(a[i] * k + p[0])); e.y1 = Math.max(e.y1, a[i + 1] * k + p[1]); e.z0 = Math.min(e.z0, z); e.z1 = Math.max(e.z1, z); } } v += m.v * st; }
+    e.y0 = e.y1 * .1; return meta.extent = e;
+  };
+  /* 车衣：一张拼好的展开图，见 wrap.js。传 null 就揭掉 */
+  me.wrap = function (sheet, e) {
+    if (!sheet && !dress) return; if (dress) gl.deleteTexture(dress.tex); dress = null;
+    if (sheet) {
+      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); sharp();
+      dress = {tex, a: [e.x, .5 / e.x, 1 / (e.y1 - e.y0), e.y1], b: [e.z0, 1 / (e.z1 - e.z0), 0, 0]};
+    }
+    compile();
+  };
+  function sharp() { const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4)); }
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); me.ready = false; me.lost = true; });
   canvas.addEventListener('webglcontextrestored', () => { me.lost = false; if (data) location.reload(); });
   compile();
@@ -111,6 +127,7 @@ function Car3D(canvas, opt) {
     if (u.uSky) { gl.uniform3fv(u.uSky, lin(L.sky)); gl.uniform3fv(u.uHor, lin(L.hor)); gl.uniform3fv(u.uGnd, lin(L.gnd)); gl.uniform3fv(u.uKeyC, lin(L.key).map(x => x * L.exposure)); }
     if (u.uKey) gl.uniform3fv(u.uKey, V3.unit(L.keyDir)); if (u.uBox) gl.uniform4f(u.uBox, L.box, 0, 0, 0); if (u.uTime) gl.uniform1f(u.uTime, t % 1000); if (u.uXc) gl.uniform3fv(u.uXc, lin(L.line));
     if (u.uGrow) gl.uniform2f(u.uGrow, 0, 0);
+    if (u.uWrap) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, dress.tex); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(u.uWrap, 1); gl.uniform4fv(u.uWa, dress.a); gl.uniform4fv(u.uWb, dress.b); gl.uniform1f(u.uWon, 0); }
     if (u.uStripe) { const s = L.stripe; gl.uniform4f(u.uStripe, s ? s.x || 0 : 0, s ? s.w : 0, s ? s.gap : 0, 0); if (s && u.uStripeC) gl.uniform3fv(u.uStripeC, lin(s.color)); }
   }
   function mat(L, k) { const b = LOOKS[k], o = L.mats[k]; return o ? [o[0] || b[0], o[1] == null ? b[1] : o[1], o[2] == null ? b[2] : o[2], o[3] == null ? b[3] : o[3], b[4]] : b; }
@@ -142,6 +159,7 @@ function Car3D(canvas, opt) {
       if (u.uBase) gl.uniform3fv(u.uBase, lin(m.mat === 'paint' && L.paint ? L.paint : q[0]));
       if (u.uMat) gl.uniform4f(u.uMat, q[1], q[2], q[3], q[4]);
       if (u.uEmit) gl.uniform3fv(u.uEmit, e);
+      if (u.uWon) { const v = meta.pivot[m.part]; gl.uniform1f(u.uWon, !m.wheel && (m.mat === 'paint' || m.mat === 'skin') ? 1 : 0); gl.uniform3f(u.uPv, v ? v[0] : 0, v ? v[1] : 0, v ? v[2] : 0); }
       if (u.uStripe && st) gl.uniform4f(u.uStripe, st.x || 0, st.w, st.gap, m.stripeOk && (m.part !== 'tail' || st.tail) ? 1 : 0);
       const two = q[4] || m.two; if (two !== last) { last = two; if (last) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE); }
       if (m.wheel) {
@@ -154,14 +172,20 @@ function Car3D(canvas, opt) {
       }
     }
   }
-  me.camera = function () {
-    const c = me.cam, asp = canvas.width / canvas.height, cp = Math.cos(c.pitch);
-    const eye = [c.at[0] + c.dist * cp * Math.sin(c.yaw), c.at[1] + c.dist * Math.sin(c.pitch), c.at[2] + c.dist * cp * Math.cos(c.yaw)];
+  /* 车身姿态。车身在轮子上面歪，坡连地面一起歪。go：跑着，路照样铺到远处；停下来看车时地面只留车边一圈，坡再陡也不挡住背景，车再抬一点，低的那头不出画面 */
+  me.pose = function (D, go) {
+    const k = Math.PI / 180, p = (go ? D.hill.p : D.pitchF) * k, r = (go ? D.hill.r : D.rollF) * k; me.pitch = D.sway.p * k; me.roll = -D.sway.r * k; me.tiltX = p; me.tiltZ = -r;
+    me.steep = go ? 0 : Math.sqrt(p * p + r * r); me.lift = go ? 0 : Math.abs(Math.sin(p)) * 1.4 + Math.abs(Math.sin(r)) * .8;
+  };
+  me.camera = function (flat) {
+    /* 坡朝镜头这边高起来时，镜头跟着抬，不然会钻到地面下面。flat：当坡不存在 */
+    const c = me.cam, asp = canvas.width / canvas.height, up = Math.asin(Math.cos(me.tiltX) * Math.sin(me.tiltZ) * Math.sin(c.yaw) - Math.sin(me.tiltX) * Math.cos(c.yaw)), pt = c.pitch + (flat ? 0 : Math.max(0, up)), cp = Math.cos(pt);
+    const eye = [c.at[0] + c.dist * cp * Math.sin(c.yaw), c.at[1] + c.dist * Math.sin(pt), c.at[2] + c.dist * cp * Math.cos(c.yaw)];
     const sy = c.hor == null ? c.sy : 1 - 2 * c.hor - Math.tan(c.pitch) / Math.tan(c.fov / 2), p = M4.persp(c.fov, asp, .3, 160); p[8] = -c.sx; p[9] = -sy;
     return {eye, vp: M4.mul(p, M4.look(eye, c.at))};
   };
   me.project = function (q) {
-    if (!me.view) return null; const p = M4.at(me.view.vp, q); if (p[3] <= 0) return null;
+    if (!me.view) return null; const p = M4.at(me.view.vp, M4.at(me.view.tilt, q)); if (p[3] <= 0) return null;
     return [(p[0] / p[3] * .5 + .5) * (canvas.clientWidth || canvas.width), (.5 - p[1] / p[3] * .5) * (canvas.clientHeight || canvas.height), p[3]];
   };
   me.draw = function (t) {
@@ -170,14 +194,15 @@ function Car3D(canvas, opt) {
     gl.viewport(0, 0, canvas.width, canvas.height);
     const bg = L.bg ? lin(L.bg).map(x => Math.pow(x, 1 / 2.2)) : null; gl.clearColor(bg ? bg[0] : 0, bg ? bg[1] : 0, bg ? bg[2] : 0, bg ? 1 : 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(true);
-    const tilt = M4.all(M4.rx(me.tiltX), M4.rz(me.tiltZ)), ms = parts(tilt), main = L.style === 'toon' ? P.toon : L.style === 'holo' ? P.holo : P.real;
+    const tilt = cam.tilt = M4.all(M4.move(0, me.lift, 0), M4.rx(me.tiltX), M4.rz(me.tiltZ)), ms = parts(tilt), main = L.style === 'toon' ? P.toon : L.style === 'holo' ? P.holo : P.real;
     /* 倒影 */
     if (L.reflect > 0 && L.style === 'real') {
-      const rm = parts(M4.mul(M4.scale(1, -1, 1), tilt)); gl.cullFace(gl.FRONT); common(P.real, L, vp, eye, t); meshesOf(P.real, L, rm, buckets.op0NoIn, buckets.op1NoIn, 0, L.reflect); gl.cullFace(gl.BACK); gl.enable(gl.CULL_FACE); gl.clear(gl.DEPTH_BUFFER_BIT);
+      const rm = parts(M4.mul(tilt, M4.scale(1, -1, 1))); gl.cullFace(gl.FRONT); common(P.real, L, vp, eye, t); meshesOf(P.real, L, rm, buckets.op0NoIn, buckets.op1NoIn, 0, L.reflect); gl.cullFace(gl.BACK); gl.enable(gl.CULL_FACE); gl.clear(gl.DEPTH_BUFFER_BIT);
     }
-    if (L.ground) ground(L, vp, t);
-    if (props) scenery(L, vp, eye);
-    if (me.others.length) others(L, vp, eye, t, main);
+    if (L.ground) ground(L, M4.mul(vp, tilt), t);
+    /* 停着看坡时，远处的景物是背景的一部分，不跟着坡走，不然会飘在天上 */
+    if (props) { const f = me.steep > 0 ? me.camera(true) : cam; scenery(L, f.vp, f.eye, me.steep > 0 ? I : tilt); }
+    if (me.others.length) others(L, vp, eye, t, main, tilt);
     if (me.xray > .01 || L.style === 'holo' && L.fill < 1) {
       common(P.real, L, vp, eye, t); if (me.xray > .01) meshesOf(P.real, L, ms, buckets.ch0, buckets.ch1, 0);
       gl.depthMask(false); const p = L.style === 'holo' ? P.holo : P.real; common(p, L, vp, eye, t);
@@ -198,10 +223,10 @@ function Car3D(canvas, opt) {
     const u = p.u; gl.disable(gl.CULL_FACE); gl.uniform3fv(u.uBase, ZERO3); gl.uniform3fv(u.uEmit, lin(L.outlineColor || '#2b2140')); gl.uniform4f(u.uMat, 0, 0, 1, 0); gl.uniform1f(u.uAlpha, 1); gl.uniform1f(u.uX, 0); if (u.uHor) gl.uniform3fv(u.uHor, ZERO3);
     for (const grp of [buckets.op0NoIn, buckets.op1NoIn]) for (const m of grp) { attr(p, m); if (m.wheel) for (let i = 0; i < 4; i++) { gl.uniformMatrix4fv(u.uM, false, ms.wheels[i]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++; } else { gl.uniformMatrix4fv(u.uM, false, ms[m.part]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++; } } gl.enable(gl.CULL_FACE);
   }
-  function others(L, vp, eye, t, p) {
+  function others(L, vp, eye, t, p, tilt) {
     const u = p.u; common(p, L, vp, eye, t);
     for (const c of me.others) {
-      const part = c.truck ? 'truck' : 'other', k = (c.s || 1) * (jamAt[part] || 1), M = M4.all(M4.move(c.x, 0, c.z), M4.ry(c.yaw || 0), M4.scale(k, k, k));
+      const part = c.truck ? 'truck' : 'other', k = (c.s || 1) * (jamAt[part] || 1), M = M4.all(tilt, M4.move(c.x, 0, c.z), M4.ry(c.yaw || 0), M4.scale(k, k, k));
       for (const m of jam) {
         if (m.part !== part) continue; const q = mat(L, m.mat); attr(p, m);
         gl.uniform3fv(u.uBase, lin(m.mat === 'paint' ? c.color || L.other || '#8a9199' : q[0])); if (u.uMat) gl.uniform4f(u.uMat, q[1], q[2] * .5, Math.max(q[3], .3), 0);
@@ -218,7 +243,7 @@ function Car3D(canvas, opt) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); props = {cfg, tex, W: img.width, H: img.height};
   };
   const rnd = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
-  function scenery(L, vp, eye) {
+  function scenery(L, vp, eye, tilt) {
     const p = P.prop, u = p.u, c = props.cfg, gap = c.gap || 7, far = c.far || 90, n0 = Math.floor((me.run - 8) / gap), f = V3.unit(V3.sub(me.cam.at, eye)), rt = V3.unit(V3.cross(f, [0, 1, 0]));
     gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); setMask(1 << p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(u.uVP, false, vp); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, props.tex); gl.uniform1i(u.uTex, 0); gl.disable(gl.CULL_FACE); gl.depthMask(false); const fog = lin(c.fog || L.hor).map(x => Math.pow(x, 1 / 2.2));
@@ -227,15 +252,15 @@ function Car3D(canvas, opt) {
       const z = i * gap + rnd(id + .5) * gap * .6 - me.run, x = sd * (it.x[0] + (it.x[1] - it.x[0]) * rnd(id + .71)) + me.curve * z * z, a = Math.min(1, Math.max(0, (far - z) / (far * .35))) * Math.min(1, Math.max(0, (z + 7) / 4)); if (a <= 0) continue;
       if (me.clear) { const dx = x - eye[0], dz = -z - eye[2], dd = dx * f[0] + dz * f[2]; if (dd < me.cam.dist + 6 && Math.abs(dx * rt[0] + dz * rt[2]) < dd * .7 + 5) continue; }
       const sc = it.m * (.85 + .3 * rnd(id + .13)), fl = it.flip && rnd(id + .9) > .5 ? -1 : 1, fo = Math.min(.92, Math.max(0, z - 10) / far * (c.haze == null ? 1 : c.haze));
-      gl.uniform4f(u.uAt, x, -.02, -z, sc * it.w / it.h * fl); gl.uniform4f(u.uRt, rt[0], rt[1], rt[2], sc); gl.uniform4f(u.uUv, it.u / props.W, (it.v + it.h) / props.H, it.w / props.W, -it.h / props.H); gl.uniform4f(u.uFog, fog[0], fog[1], fog[2], fo); gl.uniform1f(u.uTexA, a); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); me.calls++;
+      const at = M4.at(tilt, [x, -.02, -z]); gl.uniform4f(u.uAt, at[0], at[1], at[2], sc * it.w / it.h * fl); gl.uniform4f(u.uRt, rt[0], rt[1], rt[2], sc); gl.uniform4f(u.uUv, it.u / props.W, (it.v + it.h) / props.H, it.w / props.W, -it.h / props.H); gl.uniform4f(u.uFog, fog[0], fog[1], fog[2], fo); gl.uniform1f(u.uTexA, a); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); me.calls++;
     }
     gl.depthMask(true); gl.enable(gl.CULL_FACE);
   }
   const CARS = new Float32Array(24);
   function ground(L, vp, t) {
     const p = P.gnd, u = p.u, l = me.lamp; gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); setMask(1 << p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
-    gl.uniformMatrix4fv(u.uVP, false, vp); const R = L.fade[1] * 1.05; gl.uniform4f(u.uRect, 0, L.fade[1] > 30 ? -R * .35 : 0, L.fade[1] > 30 ? R * .5 : R, R);
-    gl.uniform4fv(u.uG, L.g); gl.uniform4fv(u.uFade, L.fade); gl.uniform3fv(u.uC0, lin(L.c0)); gl.uniform3fv(u.uC1, lin(L.c1)); gl.uniform3fv(u.uC2, lin(L.c2));
+    gl.uniformMatrix4fv(u.uVP, false, vp); const F = L.fade.slice(); if (me.steep > .02) { F[1] = Math.max(Math.min(F[1], 9), F[1] / (1 + me.steep * 7)); F[0] = Math.min(F[0], F[1] * .45); F[2] = 1; } const R = F[1] * 1.05; gl.uniform4f(u.uRect, 0, F[1] > 30 ? -R * .35 : 0, F[1] > 30 ? R * .5 : R, R);
+    gl.uniform4fv(u.uG, L.g); gl.uniform4fv(u.uFade, F); gl.uniform3fv(u.uC0, lin(L.c0)); gl.uniform3fv(u.uC1, lin(L.c1)); gl.uniform3fv(u.uC2, lin(L.c2));
     gl.uniform1f(u.uCurve, me.curve); gl.uniform1f(u.uRun, me.run % 9000); if (u.uTime) gl.uniform1f(u.uTime, t % 1000); gl.uniform1f(u.uShadow, L.shadow); gl.uniform4f(u.uLane, me.laneL, me.laneR, me.laneW, me.laneW * 1.62);
     gl.uniform4f(u.uLamp, l.low, l.high, l.brake, l.tail); gl.uniform4f(u.uTurn, l.turnL, l.turnR, 0, 0); gl.uniform3fv(u.uBeam, lin(L.beam)); gl.uniform1f(u.uYaw, 0);
     CARS.fill(0); me.others.slice(0, 6).forEach((c, i) => { CARS[i * 4] = c.x; CARS[i * 4 + 1] = c.z; CARS[i * 4 + 3] = c.a == null ? 1 : c.a; }); gl.uniform4fv(u.uCars, CARS);

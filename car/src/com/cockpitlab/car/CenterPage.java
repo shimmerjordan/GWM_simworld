@@ -6,7 +6,6 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
@@ -25,6 +24,7 @@ import com.cockpitlab.core.net.Garage;
 import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.net.PageApi;
 import com.cockpitlab.core.theme.MediaBox;
+import com.cockpitlab.droid.Pics;
 import com.cockpitlab.droid.Self;
 
 import java.io.File;
@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
 
 /** 中控页：网页画界面，要办的事交给核心。 */
 final class CenterPage extends FrameLayout {
-    static final int PHOTO = 5, MEDIA = 6;
+    static final int PHOTO = 5, MEDIA = 6, WRAP = 7;
     private static final int W = 1920, H = 720, MEDIA_W = 1920, MEDIA_H = 1080;
 
     private final MainActivity a;
@@ -130,13 +130,13 @@ final class CenterPage extends FrameLayout {
             case "mapStop": return c.onUi(() -> { p.cast.stop(); return Json.map("ok", true); });
             case "pickPhoto": return c.onUi(() -> {
                 Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
-                try { if (i.resolveActivity(a.getPackageManager()) != null) { a.startActivityForResult(i, PHOTO); return Json.map("ok", true); } }
+                try { if (i.resolveActivity(a.getPackageManager()) != null) { a.startActivityForResult(i, Json.bool(m, "wrap", false) ? WRAP : PHOTO); return Json.map("ok", true); } }
                 catch (ActivityNotFoundException | SecurityException e) { /* 和没有一样 */ }
                 return Json.map("files", photos());
             });
             case "takePhoto": {
                 String f = Json.str(m, "path", "");
-                for (Object o : photos()) if (f.equals(Json.str(Json.obj(o), "path", ""))) { photo(Uri.fromFile(new File(f))); return Json.map("ok", true); }
+                for (Object o : photos()) if (f.equals(Json.str(Json.obj(o), "path", ""))) { take(Uri.fromFile(new File(f)), Json.bool(m, "wrap", false)); return Json.map("ok", true); }
                 throw new HttpServer.Halt(404, "没有这张图片");
             }
             case "pickMedia": return c.onUi(() -> {
@@ -171,35 +171,30 @@ final class CenterPage extends FrameLayout {
         return l;
     }
 
-    void picked(int result, Intent data) {
+    void picked(int result, Intent data, boolean wrap) {
         final Uri u = result == Activity.RESULT_OK && data != null ? data.getData() : null;
         if (u == null) return;
         hands.execute(() -> {
-            try { photo(u); }
-            catch (Exception e) { c.box.crash("自选背景", e); post(() -> { if (web != null) web.evaluateJavascript("say('这张图片打不开')", null); }); }
+            try { take(u, wrap); }
+            catch (Exception e) { c.box.crash(wrap ? "车衣" : "自选背景", e); post(() -> { if (web != null) web.evaluateJavascript("say('这张图片打不开')", null); }); }
         });
     }
 
-    /** 缩到仪表那么大、铺满裁掉多余的，再存。原图动辄几千万像素，直接用会占很多内存 */
-    private void photo(Uri u) throws Exception {
-        BitmapFactory.Options o = new BitmapFactory.Options();
-        o.inJustDecodeBounds = true;
-        try (InputStream in = open(u)) { BitmapFactory.decodeStream(in, null, o); }
-        if (o.outWidth < 1) throw new HttpServer.Halt(400, "这张图片打不开");
-        o.inJustDecodeBounds = false;
-        o.inSampleSize = 1;
-        while (o.outWidth / o.inSampleSize >= W * 2 && o.outHeight / o.inSampleSize >= H * 2) o.inSampleSize *= 2;
-        Bitmap b;
-        try (InputStream in = open(u)) { b = BitmapFactory.decodeStream(in, null, o); }
-        if (b == null) throw new HttpServer.Halt(400, "这张图片打不开");
-        Bitmap z = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
-        float k = Math.max(W / (float) b.getWidth(), H / (float) b.getHeight()), w = b.getWidth() * k, h = b.getHeight() * k;
-        new Canvas(z).drawBitmap(b, null, new RectF((W - w) / 2, (H - h) / 2, (W + w) / 2, (H + h) / 2), new Paint(Paint.FILTER_BITMAP_FLAG));
-        File f = new File(Garage.dir(c), "photo"), part = new File(f.getPath() + ".part");
+    /** 换自选背景或者车衣。背景缩到仪表那么大、铺满裁掉多余的；车衣整张留着，透明的地方也留着 */
+    private void take(Uri u, boolean wrap) throws Exception {
+        Bitmap z = Pics.open(a.getContentResolver(), u, wrap ? 2048 : W * 3 / 2, wrap ? 2048 : W * 3 / 2);
+        if (!wrap) {
+            Bitmap b = z;
+            z = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+            float k = Math.max(W / (float) b.getWidth(), H / (float) b.getHeight()), w = b.getWidth() * k, h = b.getHeight() * k;
+            new Canvas(z).drawBitmap(b, null, new RectF((W - w) / 2, (H - h) / 2, (W + w) / 2, (H + h) / 2), new Paint(Paint.FILTER_BITMAP_FLAG));
+        }
+        String name = wrap ? "wrap" : "photo";
+        File f = new File(Garage.dir(c), name), part = new File(f.getPath() + ".part");
         if (!f.getParentFile().isDirectory() && !f.getParentFile().mkdirs()) throw new IOException("建不了文件夹");
-        try (FileOutputStream s = new FileOutputStream(part)) { z.compress(Bitmap.CompressFormat.JPEG, 90, s); s.getFD().sync(); }
+        try (FileOutputStream s = new FileOutputStream(part)) { z.compress(wrap ? Bitmap.CompressFormat.WEBP : Bitmap.CompressFormat.JPEG, 90, s); s.getFD().sync(); }
         if (f.exists() && !f.delete() || !part.renameTo(f)) throw new IOException("图片存不进去");
-        c.web(Json.map("photo", Long.toString(System.currentTimeMillis())));
+        c.web(Json.map(name, Long.toString(System.currentTimeMillis())));
     }
 
     /** 车机没有选图/选视频界面时，从 Download 和收件箱里列出候选静态图片和短视频 */
@@ -261,23 +256,7 @@ final class CenterPage extends FrameLayout {
         File dst = new File(c.media.dir(), name), part = new File(dst.getPath() + ".part");
         if (!dst.getParentFile().isDirectory() && !dst.getParentFile().mkdirs()) throw new IOException("建不了媒体目录");
         if (staticImg) {
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            try (InputStream in = open(u)) { BitmapFactory.decodeStream(in, null, o); }
-            if (o.outWidth < 1 || o.outHeight < 1) throw new HttpServer.Halt(400, "这张图片打不开");
-            o.inJustDecodeBounds = false;
-            o.inSampleSize = 1;
-            while (o.outWidth / o.inSampleSize > MEDIA_W * 2 || o.outHeight / o.inSampleSize > MEDIA_H * 2) o.inSampleSize *= 2;
-            Bitmap b;
-            try (InputStream in = open(u)) { b = BitmapFactory.decodeStream(in, null, o); }
-            if (b == null) throw new HttpServer.Halt(400, "这张图片打不开");
-            float k = Math.min(1f, Math.min(MEDIA_W / (float) b.getWidth(), MEDIA_H / (float) b.getHeight()));
-            Bitmap out = b;
-            if (k < 0.99f) {
-                int nw = Math.max(1, Math.round(b.getWidth() * k)), nh = Math.max(1, Math.round(b.getHeight() * k));
-                out = Bitmap.createScaledBitmap(b, nw, nh, true);
-                b.recycle();
-            }
+            Bitmap out = Pics.open(a.getContentResolver(), u, MEDIA_W, MEDIA_H);
             try (FileOutputStream s = new FileOutputStream(part)) {
                 boolean png = saveExt.equals("png") && out.hasAlpha();
                 if (!png && saveExt.equals("png")) {

@@ -42,9 +42,15 @@ varying vec3 vN, vW, vL; varying float vA;
 #ifdef SKIN
 attribute vec2 aT; varying vec2 vT;
 #endif
+#ifdef WRAP
+uniform vec3 uPv; varying vec3 vC, vO;
+#endif
 void main(){
 #ifdef SKIN
   vT = aT;
+#endif
+#ifdef WRAP
+  vC = aP * 3.2767 + uPv; vO = aN;
 #endif
   vec3 n = normalize(mat3(uM[0].xyz, uM[1].xyz, uM[2].xyz) * aN);
   vec4 w = uM * vec4(aP * 3.2767, 1.);
@@ -64,15 +70,28 @@ varying vec3 vN, vW, vL; varying float vA;
 #ifdef SKIN
 varying vec2 vT; uniform sampler2D uTex; uniform vec3 uPaint; uniform float uLit;
 #endif
+#ifdef WRAP
+/* 车衣的展开图。按车漆朝哪边，取左、右、上、前、后五块里的一块，位置和 wrap.js 里一样。uWa：半宽、1/宽、1/高、顶；uWb：最前、1/长；uWon：这一块是不是车漆 */
+varying vec3 vC, vO; uniform sampler2D uWrap; uniform vec4 uWa, uWb; uniform float uWon;
+vec3 wrapAt(vec3 p){
+  if (uWon < .5) return p;
+  vec3 q = vec3((vC.x + uWa.x) * uWa.y, clamp((uWa.w - vC.y) * uWa.z, 0., 1.), clamp((vC.z - uWb.x) * uWb.y, 0., 1.)), o = normalize(vO), a = abs(o);
+  /* 翼子板的肩部朝上也算侧面，不然机盖那一面的图会漏到两边 */
+  float k = .26 * smoothstep(.72, .90, abs(vC.x) / uWa.x), t = smoothstep(.50 + k, .64 + k, o.y), z = (1. - t) * smoothstep(-.07, .07, a.z - a.x * 1.2);
+  vec4 s = texture2D(uWrap, o.x < 0. ? vec2(q.z, q.y * .28) : vec2(1. - q.z, .28 + q.y * .28)), u = texture2D(uWrap, vec2(q.z, .56 + q.x * .28)), e = texture2D(uWrap, o.z < 0. ? vec2((1. - q.x) * .5, .84 + q.y * .16) : vec2(.5 + q.x * .5, .84 + q.y * .16));
+  vec4 c = mix(mix(s, e, z), u, t); return mix(p, pow(c.rgb / max(c.a, .004), vec3(2.2)), c.a); }
+#else
+#define wrapAt(p) (p)
+#endif
 vec3 tone(vec3 c){ c *= .92; return pow(clamp(c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14), 0., 1.), vec3(1. / 2.2)); }
 void main(){
   vec3 v = normalize(uEye - vW), n = normalize(vN); if (dot(n, v) < 0. && uMat.w > .5) n = -n;
   float nv = clamp(dot(n, v), 0., 1.), ao = vA * vA * (1.6 - .6 * vA);
-  vec3 bas = uBase, emi = uEmit; float metal = uMat.x, coat = uMat.y, rough = uMat.z;
+  vec3 bas = wrapAt(uBase), emi = uEmit; float metal = uMat.x, coat = uMat.y, rough = uMat.z;
 #ifdef SKIN
   /* 贴图里纯绿的地方是车漆，绿的深浅是细节，换成选的颜色 */
   vec3 tx = texture2D(uTex, vT).rgb; float pm = smoothstep(.10, .32, tx.g - max(tx.r, tx.b)); vec3 raw = pow(mix(tx, vec3(min(tx.r, tx.b)), step(.03, tx.g - max(tx.r, tx.b)) * (1. - pm)), vec3(2.2));
-  bas = mix(raw, uPaint * mix(.45, 1., tx.g), pm); coat = mix(.32, 1., pm); rough = mix(.48, .22, pm); emi *= mix(1., clamp(max(tx.r, max(tx.g, tx.b)) * 1.9 - .25, .04, 1.), uLit);
+  bas = mix(raw, wrapAt(uPaint) * mix(.45, 1., tx.g), pm); coat = mix(.32, 1., pm); rough = mix(.48, .22, pm); emi *= mix(1., clamp(max(tx.r, max(tx.g, tx.b)) * 1.9 - .25, .04, 1.), uLit);
 #endif
 #ifdef INNER
   if (!gl_FrontFacing) { bas = vec3(.012, .013, .015); coat = 0.; rough = 1.; metal = 0.; n = -n; nv = clamp(dot(n, v), 0., 1.); emi = vec3(0.); }

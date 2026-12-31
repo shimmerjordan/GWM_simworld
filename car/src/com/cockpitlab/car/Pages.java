@@ -97,7 +97,7 @@ final class Pages {
                     return new WebResourceResponse(MediaBox.mimeOf(f.getName()), null, 200, "OK", new HashMap<String, String>(), new FileInputStream(f));
                 }
                 File dir = new File(app.getFilesDir(), "cockpit/garage");
-                if (p.equals("/photo") || p.matches("/cars/[a-z0-9-]{1,32}/model\\.bin")) return ok(p, new FileInputStream(new File(dir, p)));
+                if (p.equals("/photo") || p.equals("/wrap") || p.matches("/cars/[a-z0-9-]{1,32}/model\\.bin")) return ok(p, new FileInputStream(new File(dir, p)));
                 if (p.startsWith("/media/")) {
                     String name = p.substring(7);
                     if (MediaBox.okName(name)) {
@@ -181,7 +181,7 @@ final class Pages {
         h.put("Cache-Control", "no-store");
         String e = path.substring(path.lastIndexOf('.') + 1);
         String t = e.equals("html") ? "text/html" : e.equals("js") ? "text/javascript" : e.equals("css") ? "text/css" : e.equals("json") ? "application/json" : e.equals("webp") ? "image/webp"
-                : e.equals("woff2") ? "font/woff2" : path.equals("/photo") ? "image/jpeg" : "application/octet-stream";
+                : e.equals("woff2") ? "font/woff2" : path.equals("/photo") ? "image/jpeg" : path.equals("/wrap") ? "image/webp" : "application/octet-stream";
         boolean text = t.startsWith("text") || t.endsWith("json");
         return new WebResourceResponse(t, text ? "utf-8" : null, 200, "OK", h, in);
     }

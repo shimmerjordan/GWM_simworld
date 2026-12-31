@@ -14,7 +14,7 @@ function Stage(host, which, opt) {
   wallV.style.width = W + 'px'; wallV.style.height = H + 'px'; wallV.style.display = 'none';
   const deck = window.MediaDeck ? MediaDeck(mediaEl, which, base) : null;
   if (deck && document.addEventListener) document.addEventListener('visibilitychange', () => deck.pause(document.hidden || !!window.held));
-  const gb = baseEl.getContext('2d'), gs = slowEl.getContext('2d'), gf = fastEl.getContext('2d'); let car = null, th = null, slowKey = '', slowAt = 0, unit = '', ok = false, model = '', q = 1, frames = 0, ft = 0, busy = 0, cam = null, propsOk = false; const imgs = {};
+  const gb = baseEl.getContext('2d'), gs = slowEl.getContext('2d'), gf = fastEl.getContext('2d'); let car = null, dress = null, th = null, slowKey = '', slowAt = 0, unit = '', ok = false, model = '', q = 1, frames = 0, ft = 0, busy = 0, cam = null, propsOk = false; const imgs = {};
   me.canvas = {base: baseEl, slow: slowEl, fast: fastEl, gl: glEl};
   const img = (src, f) => { if (imgs[src]) { if (imgs[src].ok) f(imgs[src]); else imgs[src].wait.push(f); return; } const i = new Image(); i.wait = [f]; imgs[src] = i; i.onload = () => { i.ok = true; i.wait.forEach(g => g(i)); }; i.onerror = () => { if (window.Bridge && Bridge.log) Bridge.log('图片打不开 ' + src); i.wait.forEach(g => g(null)); }; i.src = base + src; };
 
@@ -52,7 +52,7 @@ function Stage(host, which, opt) {
   /* ---- 三维车 */
   function carOn(box) {
     if (!box) { glV.style.display = 'none'; me.box = null; return; } glV.style.display = ''; glV.style.left = box[0] + 'px'; glV.style.top = box[1] + 'px'; glV.style.width = box[2] + 'px'; glV.style.height = box[3] + 'px'; glV.style.borderRadius = (customCluster() ? (me.set.zoneFrame ? 16 : 0) : th.car && th.car.radius || 0) + 'px'; me.box = box; size();
-    if (!car) { try { car = me.car = Car3D(glEl, {gl: opt.gl}); fetch(base + 'web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; if (window.Bridge && Bridge.log) Bridge.log('三维画面打不开：' + e.message); me.glError = e.message; } } load();
+    if (!car) { try { car = me.car = Car3D(glEl, {gl: opt.gl}); if (car) { dress = Wrap(car, base); car.onready = () => dress(me.set); } fetch(base + 'web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; if (window.Bridge && Bridge.log) Bridge.log('三维画面打不开：' + e.message); me.glError = e.message; } } load();
   }
   function size() { if (!me.box) return; const k = Soft.three ? (q < 1 ? .5 : 1) : q * (me.set.sharp || 1), w = Math.round(me.box[2] * k), h = Math.round(me.box[3] * k); if (glEl.width !== w || glEl.height !== h) { glEl.width = w; glEl.height = h; } }
   function load() { const id = me.set.car || 'tank400'; if (!car || model === id) return; model = id; const at = base + (id.slice(0, 3) === 'my.' ? 'cars/' + id.slice(3) + '/' : 'web/models/' + id + '/'); Promise.all([fetch(at + 'model.bin').then(r => r.arrayBuffer()), id.slice(0, 3) === 'my.' ? {} : fetch(at + 'template.json').then(r => r.json()).catch(() => ({}))]).then(r => { if (model === id) { car.load(r[0], r[1]); me.tpl = r[1]; } }).catch(e => { if (window.Bridge && Bridge.log) Bridge.log('车模打不开 ' + id + '：' + e.message); }); }
@@ -90,7 +90,7 @@ function Stage(host, which, opt) {
   /* 字体用到了才装。装好以前写的字是系统字体，装好后重画一遍 */
   if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { P2.flush(); slowKey = ''; if (ok) me.repaint(); });
   const LOOK0 = car => 0; const base0 = {style: 'real', sky: '#8fa6bd', hor: '#d9e2ea', gnd: '#4a4d50', key: '#ffffff', keyDir: [-.45, .75, .35], box: 1.5, exposure: 1, ground: 1, g: [0, 0, 1, 0], c0: '#22262b', c1: '#ffffff', c2: '#33383e', fade: [6, 16, 1, 1], shadow: 1, reflect: 0, line: '#58e0ff', fill: 1, stripe: null, paint: null, outline: 0, glow: 1, beam: '#fff1da', bg: null, other: null}; Object.assign(LOOK0, base0);
-  me.config = function (s) { const p = JSON.stringify(me.set), n = JSON.stringify(s); if (p === n) return; if (me.set.motion === false) tired = false; me.set = s; if (which === 'hud') { host.style.transformOrigin = '50% 50%'; host.style.transform = 'translate(' + (s.hudX || 0) + 'px,' + (s.hudY || 0) + 'px) scale(' + (s.hudZoom || 1) + ')'; light(); } const id = which === 'hud' ? s.hud : s.theme; if (id && id !== me.id || !th) me.use(id); else if (th) me.use(th.id); };
+  me.config = function (s) { const p = JSON.stringify(me.set), n = JSON.stringify(s); if (p === n) return; if (me.set.motion === false) tired = false; me.set = s; if (dress) dress(s); if (which === 'hud') { host.style.transformOrigin = '50% 50%'; host.style.transform = 'translate(' + (s.hudX || 0) + 'px,' + (s.hudY || 0) + 'px) scale(' + (s.hudZoom || 1) + ')'; light(); } const id = which === 'hud' ? s.hud : s.theme; if (id && id !== me.id || !th) me.use(id); else if (th) me.use(th.id); };
 
   /* ---- 镜头：行驶时跟在车后，停下来绕着看，开了哪扇门就转到哪边 */
   const SIDE = {doorFL: -2.25, doorRL: -.95, doorFR: 2.25, doorRR: .95, tail: .5, hood: 2.75};
@@ -107,7 +107,7 @@ function Stage(host, which, opt) {
   }
   function drive3d(dt) {
     for (const k in D.open) car.open[k] = D.open[k]; for (const k in D.lamp) car.lamp[k] = D.lamp[k]; car.steer = -D.steerF / 15.5 * RAD; car.run = D.run; car.spin = D.run / .405; car.curve = D.lane.curve; car.laneL = me.view === 'drive' ? D.lane.l : 0; car.laneR = me.view === 'drive' ? D.lane.r : 0; car.clear = me.view !== 'drive'; car.others = me.view === 'drive' ? D.cars.map(c => ({x: c.x + D.lane.curve * c.z * c.z, z: -c.z - (c.kind === 1 ? 2.1 : 0), a: c.a, truck: c.kind === 1, brake: 0, yaw: -Math.atan(2 * D.lane.curve * c.z)})) : [];
-    car.pitch = me.view === 'trail' ? 0 : D.g[0] * -.10; car.roll = me.view === 'trail' ? 0 : D.steerF * D.real * -.0000042; car.tiltX = me.view === 'drive' ? 0 : D.pitchF * RAD; car.tiltZ = me.view === 'drive' ? 0 : -D.rollF * RAD; car.heave = D.real > 1 ? Math.sin(D.t * 9) * .003 * Math.min(1, D.real / 60) + (D.off ? Math.sin(D.t * 5.3) * .012 * Math.min(1, D.real / 15) : 0) : 0;
+    car.pose(D, me.view === 'drive'); car.heave = D.real > 1 ? Math.sin(D.t * 9) * .003 * Math.min(1, D.real / 60) + (D.off ? Math.sin(D.t * 5.3) * .012 * Math.min(1, D.real / 15) : 0) : 0;
     car.lock.F = D.lockF ? 1 : 0; car.lock.C = D.lockC ? 1 : 0; car.lock.R = D.lockR ? 1 : 0; car.drive.engine = D.engOn ? .8 + .2 * Math.sin(D.t * 12) : 0; car.drive.motor = D.pwr != null ? Math.min(1, Math.abs(D.pwr) / 60) : 0;
     car.wheelTint = [0, 1, 2, 3].map(i => D.tyre[i].bad ? [1.4 * (.6 + .4 * Math.sin(D.t * 6)), .08, .04] : null); shoot(dt); if (!customCluster() && th.car && th.car.each) th.car.each(car, D, me); car.draw(D.t);
   }

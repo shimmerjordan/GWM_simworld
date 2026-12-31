@@ -115,7 +115,7 @@ public final class WebSim implements HttpServer.Handler {
             case "GET /sim/hello" -> r.json(Json.map("sim", "tank400"));
             case "POST /call" -> r.bytes(200, "application/json; charset=utf-8", api().call(new String(q.bytes(), "UTF-8")).getBytes("UTF-8"));
             case "POST /sim/do" -> r.json(act(q.json()));
-            case "GET /photo" -> file(r, new File(Garage.dir(app()), "photo"));
+            case "GET /photo", "GET /wrap" -> file(r, new File(Garage.dir(app()), q.path.substring(1)));
             default -> {
                 if (!q.method.equals("GET")) return;
                 if (q.path.startsWith("/web/")) asset(r, q.path.substring(5));

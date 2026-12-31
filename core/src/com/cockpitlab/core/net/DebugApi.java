@@ -54,7 +54,7 @@ public final class DebugApi implements HttpServer.Handler {
         else if (at.equals("POST /api/files")) r.json(c.desk.act(q.json(), who));
         else if (at.equals("GET /api/stat")) {
             if (q.query.containsKey("need")) accept(q.q("root", ""), q.q("path", ""), q.qn("need", 0));
-            r.json(c.files.stat(q.q("root", ""), q.q("path", "")));
+            r.json(q.q("root", "").equals("wrap") ? Json.map("exists", false) : c.files.stat(q.q("root", ""), q.q("path", "")));
         }
         else if (at.equals("GET /api/file")) c.files.send(c.files.resolve(q.q("root", ""), q.q("path", ""), false), q, r);
         else if (at.equals("PUT /api/file")) put(q, r, who);
@@ -120,6 +120,10 @@ public final class DebugApi implements HttpServer.Handler {
 
     /** 发内容之前就能判断的拒绝理由都在这里 */
     private void accept(String root, String path, long size) throws Exception {
+        if (root.equals("wrap")) {
+            if (size > Garage.WRAP_MAX) throw new Halt(413, "图片太大，最多 " + (Garage.WRAP_MAX >> 20) + " MB");
+            return;
+        }
         if (root.equals("images") && !ThemeStore.okImage(path)) throw new Halt(400, "主题图片只收 png、jpg，文件名不能带路径");
         if (root.equals("media")) {
             if (!MediaBox.okName(path)) throw new Halt(400, "轮播只收 jpg、png、webp、gif 图片或 mp4、webm 短视频，文件名不能带路径");
@@ -154,6 +158,14 @@ public final class DebugApi implements HttpServer.Handler {
             });
             c.box.step("主题", who + " 传来主题 " + t.name);
             r.json(Json.map("done", true, "id", t.id));
+            return;
+        }
+        // 车衣不算文件，只有一张，直接换上
+        if (root.equals("wrap")) {
+            if (q.length > Garage.WRAP_MAX) throw new Halt(413, "图片太大");
+            Garage.wrap(c, q.bytes());
+            c.box.step("车衣", who + " 换了车衣");
+            r.json(Json.map("done", true));
             return;
         }
         Map<String, Object> m = c.files.put(root, path, q.qn("offset", 0), q.qn("total", -1), q.q("sha", ""), "1".equals(q.q("replace", "0")), q.body, q.length);

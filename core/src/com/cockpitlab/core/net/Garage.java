@@ -14,10 +14,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-/** 车主自己的东西：导入的车模、自选的底图。页面分块送来，存在应用自己的文件夹里。 */
+/** 车主自己的东西：导入的车模、自选的底图、车衣。页面分块送来，存在应用自己的文件夹里。 */
 public final class Garage {
     /** 一个车模连模板最多这么大 */
     private static final long MAX = 60L << 20;
+    /** 车衣的图片先缩到 2048 以内才送来，用不了这么大 */
+    static final long WRAP_MAX = 12L << 20;
 
     private final Cockpit c;
 
@@ -38,6 +40,7 @@ public final class Garage {
             String kind = Json.str(m, "kind", "");
             File f;
             if (kind.equals("photo")) f = new File(dir, "photo");
+            else if (kind.equals("wrap")) return save(new File(dir, "wrap"), m, WRAP_MAX);
             else if (kind.equals("media")) {
                 String name = Json.str(m, "name", "");
                 if (!MediaBox.okName(name)) throw new Halt(400, "只收 jpg、png、webp、gif 图片或 mp4、webm 短视频");
@@ -67,6 +70,20 @@ public final class Garage {
             return cars(dir);
         }
         return null;
+    }
+
+    /** 手机送来的车衣图片，手机上已经缩好了。认得出是图片才换上 */
+    static void wrap(final Cockpit c, byte[] b) throws Exception {
+        boolean jpg = b.length > 3 && b[0] == (byte) 0xff && b[1] == (byte) 0xd8, png = b.length > 8 && b[0] == (byte) 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G', webp = b.length > 12 && b[0] == 'R' && b[1] == 'I' && b[8] == 'W' && b[9] == 'E';
+        if (!jpg && !png && !webp) throw new Halt(400, "这不是图片");
+        File f = new File(dir(c), "wrap"), part = new File(f.getPath() + ".part");
+        if (!f.getParentFile().isDirectory() && !f.getParentFile().mkdirs()) throw new IOException("建不了文件夹");
+        FileOutputStream o = new FileOutputStream(part);
+        try { o.write(b); o.getFD().sync(); } finally { o.close(); }
+        if (f.exists() && !f.delete() || !part.renameTo(f)) throw new IOException("图片存不进去");
+        c.onUi(new java.util.concurrent.Callable<Object>() {
+            @Override public Object call() { return c.web(Json.map("wrap", Long.toString(c.pf.wall()))); }
+        });
     }
 
     private static Object cars(File dir) {

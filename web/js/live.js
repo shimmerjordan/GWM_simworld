@@ -36,7 +36,7 @@ const Live = (function () {
 
   /* ---------------------------------------------------------------- 每一帧的状态 */
   const D = me.D = {t: 0, dt: 0, spd: null, spdF: 0, real: 0, pwr: null, pwrF: 0, pw: {on: false, v: 0, p: 0, k: 0}, gear: null, gearN: 0, run: 0, bend: 0, steerF: 0, doors: {doorFL: 0, doorFR: 0, doorRL: 0, doorRR: 0, tail: 0, hood: 0}, open: {doorFL: 0, doorFR: 0, doorRL: 0, doorRR: 0, tail: 0, hood: 0},
-    lamp: {drl: 0, low: 0, high: 0, turnL: 0, turnR: 0, tail: 0, brake: 0, back: 0}, tyre: [{}, {}, {}, {}], cars: [], lane: {l: 1, r: 1, curve: 0, w: 3.6}, nav: {}, acc: {}, pitchF: 0, rollF: 0, g: [0, 0], blink: 0, warn: [],
+    lamp: {drl: 0, low: 0, high: 0, turnL: 0, turnR: 0, tail: 0, brake: 0, back: 0}, tyre: [{}, {}, {}, {}], cars: [], lane: {l: 1, r: 1, curve: 0, w: 3.6}, nav: {}, acc: {}, pitchF: 0, rollF: 0, sway: {p: 0, r: 0}, hill: {p: 0, r: 0}, g: [0, 0], blink: 0, warn: [],
     rpmEst: null, rpmReal: false, steerHeat: false, acOn: false, acFan: null, acAuto: false, acComp: false, acRearOn: false, acRearFan: null, acKw: null, avmOn: false, avmView: null, evLamp: null};
   const MODES = {std: '标准', '4h': '标准四驱', eco: '经济', sport: '运动', snow: '雪地', mud: '泥地', sand: '沙地', all: '全地形', low: '4L 低速', rock: '岩石', tow: '拖挂'}, HYB = ['混动', '纯电', '智能'], FOUR = {2: '2H', 3: '4H', 4: '4L'};
   let last = 0, est = 0, acc = 0, estAt = 0, seenAt = 0, seenV = 0, hd = null, rpmF = 0, rpmValid = false;
@@ -76,6 +76,13 @@ const Live = (function () {
     }
     M.on = (id === 'power' ? D.pwr : v) != null; M.v = id === 'power' ? D.pwrF : outF; M.p = M.pos(M.v); M.k = Math.max(-1, Math.min(1, M.p < 0 ? M.p / 60 : M.p / M.full)); M.text = M.on ? '' + (Math.round(M.v) || 0) : '--';
   }
+  /* 车身怎么歪，单位度，抬头和右侧低为正。sway：加速抬头、刹车点头、转弯往外倒，像弹簧那样晃半下才稳。hill：跑着时的上下坡和左右斜，滤掉颠簸再减半，坡度突然变也不晃眼 */
+  const spring = {p: 0, r: 0}, lim = (v, a, b) => Math.max(a, Math.min(b, v));
+  function sway(dt) {
+    const g = me.fix && me.fix.g || D.g, to = {p: lim(g[0] * 10, -4, 3.2), r: lim(g[1] * 10, -4.5, 4.5)};
+    for (let n = Math.ceil(dt / .02), h = dt / n; n > 0; n--) for (const k in to) { spring[k] += ((to[k] - D.sway[k]) * 70 - spring[k] * 9) * h; D.sway[k] += spring[k] * h; }
+    D.hill.p = near(D.hill.p, lim(D.pitchF, -12, 12) * .5, .9, dt); D.hill.r = near(D.hill.r, lim(D.rollF, -12, 12) * .5, .9, dt);
+  }
   me.frame = function () {
     if (me.pull) me.pull(); if (me.demoOn) demo();
     const t = performance.now() / 1000, dt = me.step || Math.min(.1, last ? t - last : .016), g = me.get, o = me.old; last = t; D.t = t; D.dt = dt; const now = clock();
@@ -108,7 +115,7 @@ const Live = (function () {
     const tn = g('turn') || 0; D.turnL = (tn & 2) > 0; D.turnR = (tn & 1) > 0; if (D.turnL || D.turnR) { if (!D.blink0) D.blink0 = t; } else D.blink0 = 0; const bl = raw.blink; D.blink = !D.blink0 ? 0 : bl && now - bl[1] < 600 ? bl[0] : (t - D.blink0) % .71 < .355 ? 1 : 0;
     const L = D.lamp, pos = g('pos') > 0, on = D.live && g('ignition') !== 2, to = {drl: on ? 1 : 0, low: g('low') > 0 ? 1 : 0, high: g('high') > 0 ? 1 : 0, turnL: D.turnL ? D.blink : 0, turnR: D.turnR ? D.blink : 0, tail: pos || g('low') > 0 ? 1 : 0, brake: g('brake') > 0 ? 1 : 0, back: D.revs ? 1 : 0};
     for (const k in to) L[k] = near(L[k], to[k], k[0] === 't' && k[1] === 'u' ? .035 : .06, dt); D.pos = pos; D.braking = g('brake') > 0;
-    D.steer = g('steer'); D.steerF = near(D.steerF, D.steer == null ? 0 : D.steer, .10, dt); const pi = g('pitch'), ro = g('roll'); D.pitch = pi; D.roll = ro; D.pitchF = near(D.pitchF, pi || 0, .25, dt); D.rollF = near(D.rollF, ro || 0, .25, dt); D.tilt = pi != null;
+    D.steer = g('steer'); D.steerF = near(D.steerF, D.steer == null ? 0 : D.steer, .10, dt); const pi = g('pitch'), ro = g('roll'); D.pitch = pi; D.roll = ro; D.pitchF = near(D.pitchF, pi || 0, .25, dt); D.rollF = near(D.rollF, ro || 0, .25, dt); D.tilt = pi != null; sway(dt);
     const h = g('heading'); if (h != null) { if (hd == null) hd = h; let e = ((h - hd + 540) % 360) - 180; hd = (hd + e * (1 - Math.exp(-dt / .3)) + 360) % 360; } D.heading = h == null ? null : hd; D.alt = g('altitude');
     /* 辅助驾驶：车道线、周围的车 */
     const la = g('lane'), k = D.lane; if (la) { k.curve = near(k.curve, la.c || 0, .35, dt); k.l = la.l; k.r = la.r; k.live = true; } else { const c = D.real > 3 ? -Math.tan(D.steerF / 15.5 * Math.PI / 180) / 2.85 / 2 : 0; k.curve = near(k.curve, Math.max(-.012, Math.min(.012, c)), .4, dt); k.l = k.r = 1; k.live = false; }

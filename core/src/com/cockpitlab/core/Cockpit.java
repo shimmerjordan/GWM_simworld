@@ -829,7 +829,8 @@ public final class Cockpit {
             "mapPart", "mid", "meter", "output", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false,
             "hudCustom", false, "hudZones", HudZones.DEFAULT, "clusterCustom", false, "clusterZones", ClusterZones.DEFAULT,
             "zoneFrame", false, "mediaSec", 8, "mediaFit", "cover", "mediaVer", "", "sharp", true,
-            "motion", true, "wallDim", 0, "photoSkin", "dial", "photoSrc", "one", "photoFx", "dust");
+            "motion", true, "wallDim", 0, "photoSkin", "dial", "photoSrc", "one", "photoFx", "dust",
+            "wrap", "", "wrapHow", "full", "wrapSize", 1, "wrapX", 0, "wrapY", 0, "wrapFlip", false);
 
     private long mediaSeq;
 
