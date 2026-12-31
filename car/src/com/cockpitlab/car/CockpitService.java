@@ -40,9 +40,11 @@ public final class CockpitService extends Service {
     @Override public int onStartCommand(Intent i, int flags, int id) {
         String a = i == null ? null : i.getAction();
         if (QUIT.equals(a)) { finish(); return START_NOT_STICKY; }
-        if (AUTO.equals(a) && !autoPending) {
+        // 没有带话的，是系统把被收走的服务重新拉了起来，画面也要跟着回来
+        boolean back = i == null && c.autoEnabled();
+        if ((AUTO.equals(a) || back) && !autoPending) {
             autoPending = true;
-            c.box.step("自动投屏", "车机刚开机，" + AUTO_DELAY / 1000 + " 秒后投");
+            c.box.step("自动投屏", (back ? "应用被系统重新拉起，" : "车机刚开机，") + AUTO_DELAY / 1000 + " 秒后投");
             h.postDelayed(() -> { autoPending = false; c.autoProject(); }, AUTO_DELAY);
         }
         return START_STICKY;

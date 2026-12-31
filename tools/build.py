@@ -36,7 +36,7 @@ FORBIDDEN = [b'com.gwm.android.adapter', b'gwm_adapter', b'IGwmAdapterService']
 # 应用去哪里查新版：接口的地址、网页的地址、国内镜像的地址
 SITE = ('https://api.github.com/repos/shimmerjordan/GWM_simworld', 'https://github.com/shimmerjordan/GWM_simworld', 'https://cnb.cool/shimmerjordan/GWM_simworld/-')
 # 只在电脑上用的网页，不进安装包
-PC_PAGES = {'sim.html', 'garage.html', 'js/sim.js', 'js/factory.js', 'js/garage.js', 'js/glb.js'}
+PC_PAGES = {'sim.html', 'garage.html', 'js/sim.js', 'js/garage.js', 'js/glb.js'}
 # 车机自带的浏览器内核是 66 版，这些新写法它不认识，页面会整个打不开或者排乱
 TOO_NEW = [r'\?\.(?!\d)', r'\?\?', r'\.flat(Map)?\(', r'(?<!M4)\.at\(', r'\b(replaceAll|matchAll|fromEntries|roundRect|getTransform|allSettled|replaceChildren|structuredClone)\(',
            r'\b(createConicGradient|OffscreenCanvas|queueMicrotask|globalThis)\b', r'\|\|=|&&=', r'\d_\d{3}\b', r'\b(conic-gradient|backdrop-filter|accent-color|color-mix|dvh)\b',

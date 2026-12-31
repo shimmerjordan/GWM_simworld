@@ -75,7 +75,7 @@ final class AndroidPlatform implements Platform {
     volatile Activity activity;
 
     private final DisplayManager.DisplayListener listener = new DisplayManager.DisplayListener() {
-        @Override public void onDisplayAdded(int id) { note("接入", id); }
+        @Override public void onDisplayAdded(int id) { note("接入", id); if (cockpit != null) cockpit.screenBack(); }
         @Override public void onDisplayRemoved(int id) { note("断开", id); }
         @Override public void onDisplayChanged(int id) { screens = null; }
 
@@ -187,7 +187,7 @@ final class AndroidPlatform implements Platform {
         return ok ? "先在打开的页面里允许“显示在其他应用上层”，再回来投" : "没有悬浮窗权限，车机上也打不开设置页。用普通方式，或用 ADB 授权";
     }
 
-    @Override public void open(final String out, Screen s, boolean overlay) {
+    @Override public void open(final String out, final Screen s, boolean overlay) {
         Display d = dm.getDisplay(s.id);
         if (d == null) throw new IllegalStateException("显示屏 " + s.id + " 已经不在了");
         Shown old = windows.remove(out);
@@ -199,10 +199,12 @@ final class AndroidPlatform implements Platform {
             @Override public void gone() {
                 Shown w = windows.get(out);
                 String why = w == null ? null : w.trouble();
+                if (dm.getDisplay(s.id) == null) { cockpit.lostScreen(out); return; }
                 cockpit.stopOut(out, why != null ? why : "系统关掉了窗口");
                 cockpit.ui.toast(why != null ? why : up() - at < 2000 ? "窗口刚打开就被系统关掉，换“悬浮窗方式”再试" : "系统关掉了窗口");
             }
         };
+        if (Cockpit.usesMap(cockpit.web())) cast.quiet();
         if (!web()) { windows.put(out, new OutWindow(app, d, out, cockpit, overlay, gone)); return; }
         WebOut w = new WebOut(app, cockpit, cast, d, out, overlay, draw().equals("soft"), gone), last = pages.put(out, w);
         windows.put(out, w);

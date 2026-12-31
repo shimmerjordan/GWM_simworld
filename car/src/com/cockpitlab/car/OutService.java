@@ -55,6 +55,7 @@ public abstract class OutService extends Service {
     private WebView web;
     private TextureView map;
     private ZoneLayer mapLayer;
+    private String mapKey = "";
     private VideoSlot video;
     private boolean leaving;
 
@@ -158,13 +159,17 @@ public abstract class OutService extends Service {
 
     private void dig(String json) {
         if (leaving || root == null) return;
-        if (map != null) { root.removeView(mapLayer); mapLayer = null; map = null; Wire.tell(hub, Wire.SURFACE, p -> p.writeInt(0)); }
         List<Object> a = json == null || json.isEmpty() ? null : Json.arr(Json.parse(json));
-        if (a == null || a.size() < 5) return;
         // 页面的一个点是屏上的几个点
         float k = root.getWidth() / (out.equals("hud") ? 480f : 1920f);
-        final int x = Math.round(num(a.get(0)) * k), y = Math.round(num(a.get(1)) * k), w = Math.round(num(a.get(2)) * k), h = Math.round(num(a.get(3)) * k);
-        if (w < 16 || h < 16) return;
+        boolean on = a != null && a.size() > 8;
+        final int x = on ? Math.round(num(a.get(0)) * k) : 0, y = on ? Math.round(num(a.get(1)) * k) : 0, w = on ? Math.round(num(a.get(2)) * k) : 0, h = on ? Math.round(num(a.get(3)) * k) : 0;
+        String key = w < 16 || h < 16 ? "" : w + "×" + h + " " + a.get(4);
+        // 大小没变就只挪位置，画面不断
+        if (map != null && !key.equals(mapKey)) { root.removeView(mapLayer); mapLayer = null; map = null; Wire.tell(hub, Wire.SURFACE, p -> p.writeInt(0)); }
+        mapKey = key;
+        if (key.isEmpty()) return;
+        if (map != null) { lay(a, x, y, w, h); return; }
         final Cut c = new Cut(((DisplayManager) getSystemService(Context.DISPLAY_SERVICE)).getDisplay(Display.DEFAULT_DISPLAY), String.valueOf(a.get(4)), w, h);
         final TextureView t = new TextureView(pres.getContext());
         t.setOpaque(false);
@@ -181,12 +186,15 @@ public abstract class OutService extends Service {
             @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture x) { if (s != null) s.release(); return true; }
             @Override public void onSurfaceTextureUpdated(SurfaceTexture x) { }
         });
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h);
-        lp.leftMargin = x;
-        lp.topMargin = y;
-        mapLayer = new ZoneLayer(pres.getContext(), a.size() > 5 ? num(a.get(5)) : 100, a.size() > 6 ? num(a.get(6)) : 0);
+        mapLayer = new ZoneLayer(pres.getContext());
         mapLayer.addView(map = t, new FrameLayout.LayoutParams(-1, -1));
-        root.addView(mapLayer, video != null && root.getChildCount() > 1 ? 1 : 0, lp);
+        lay(a, x, y, w, h);
+    }
+
+    /** 页面给的是 [x, y, 宽, 高, 取哪块, 透明度, 淡化, 次序, 哪几边] */
+    private void lay(List<Object> a, int x, int y, int w, int h) {
+        mapLayer.look(num(a.get(5)), num(a.get(6)), String.valueOf(a.get(8)));
+        ZoneLayer.put(root, mapLayer, (int) num(a.get(7)), x, y, w, h);
     }
 
     /** 风挡上黑色等于透明，白底的地图会是一块刺眼的白。深色地图压暗底色、提亮线条；浅色地图先反色，颜色的种类不变 */

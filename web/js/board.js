@@ -26,11 +26,11 @@ function Board(host, S) {
   const me = {items: [], layout: null}, layer = document.createElement('div'); let was = '', all = [], cutKey = '', slow = 0; layer.className = 'board'; host.appendChild(layer);
   const css = (el, q, i) => { el.style.cssText = 'position:absolute;left:' + q.x + 'px;top:' + q.y + 'px;width:' + q.w + 'px;height:' + q.h + 'px;z-index:' + (10 + i) + ';pointer-events:none'; };
   me.set = function (L) {
-    const now = L ? JSON.stringify([L.skin, L.c, L.items]) : ''; me.layout = L; if (now === was) return false; was = now; const old = {}; all.forEach(o => { (old[o.kind] = old[o.kind] || []).push(o); }); all = []; me.items = [];
+    const now = L ? JSON.stringify([L.skin, L.c, L.items]) : ''; me.layout = L; if (now === was) return false; was = now; const old = {}; const same = o => o.kind === 'live' ? o.q.k : 'draw'; all.forEach(o => { const k = same(o); (old[k] = old[k] || []).push(o); }); all = []; me.items = [];
     (L ? L.items : []).forEach((q, i) => {
-      const d = Parts.all[q.k]; if (!d || q.hide) return; const o = {q, i, d, kind: LIVE[q.k] ? 'live' : 'draw', key: null}, r = old[o.kind] && old[o.kind].shift(); q.i = i;
-      /* 画布能留就留，拖着改大小时不闪 */
-      if (r) { o.box = r.box; o.cv = r.cv; o.view = r.view; if (o.kind === 'live') o.box.innerHTML = ''; } else { if (o.kind === 'live') { o.box = document.createElement('div'); layer.appendChild(o.box); } o.cv = document.createElement('canvas'); layer.appendChild(o.cv); o.view = null; }
+      const d = Parts.all[q.k]; if (!d || q.hide) return; const o = {q, i, d, kind: LIVE[q.k] ? 'live' : 'draw', key: null}, k = same(o), r = old[k] && old[k].shift(); q.i = i;
+      /* 画布和里面的图片、视频能留就留，拖着改大小时不闪 */
+      if (r) { o.box = r.box; o.cv = r.cv; o.view = r.view; } else { if (o.kind === 'live') { o.box = document.createElement('div'); layer.appendChild(o.box); } o.cv = document.createElement('canvas'); layer.appendChild(o.cv); o.view = null; }
       if (o.box) { css(o.box, q, i); o.box.style.overflow = 'hidden'; Fade.css(o.box, q); }
       if (o.cv.width !== q.w) o.cv.width = q.w; if (o.cv.height !== q.h) o.cv.height = q.h; css(o.cv, q, i); if (!o.view) o.view = Soft.view(o.cv); if (o.view !== o.cv) css(o.view, q, i); o.view.style.opacity = q.a == null ? '' : '' + q.a / 100; o.view.style.overflow = 'hidden'; all.push(o); me.items.push(o);
     });

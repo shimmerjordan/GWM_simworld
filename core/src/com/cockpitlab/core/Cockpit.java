@@ -291,6 +291,7 @@ public final class Cockpit {
     private void second() {
         qnxFeed.tick();
         amap.tick(pf.up());
+        if (backAt > 0 && pf.up() - backAt > BACK_WAIT) { backAt = 0; comeBack(); }
         for (String name : guard.tick()) {
             stopOut(name, "试投时间到，没有确认，已自动收回");
             ui.toast(Theme.join(Theme.screenName(name), "没有确认，已自动收回"));
@@ -301,8 +302,7 @@ public final class Cockpit {
             boolean there = false;
             for (Platform.Screen s : now) if (s.sign().equals(o.sign)) there = true;
             if (!there) {
-                stopOut(o.name, "显示屏 " + o.display + " 不见了");
-                ui.toast(Theme.join(Theme.screenName(o.name), "那块屏断开了，已停止"));
+                lostScreen(o.name);
                 continue;
             }
             // 停在旧车速上的画面比没有画面更危险。只收这一路，别的照常
@@ -784,6 +784,7 @@ public final class Cockpit {
         try { state = guard.begin(out, s.id, s.sign(), truth.parked(pf.up()), saidParked); }
         catch (Guard.Refused r) { box.warn("投屏", who + "：没有投。" + r.getMessage()); throw r; }
         showing = true;
+        lost.remove(out);
         try { pf.open(out, s, overlay); }
         catch (Exception e) { throw openFailed(out, who, e); }
         catch (LinkageError e) { throw openFailed(out, who, e); }
@@ -849,6 +850,33 @@ public final class Cockpit {
     public void autoProject() {
         if (!autoEnabled() || guard.safeMode() || cap.busy()) return;
         for (Guard.Out o : guard.all()) again(o);
+    }
+
+    /** 投着的屏断开了：车机休眠时会这样。记下来，它再接上时投回去 */
+    public void lostScreen(String out) {
+        Guard.Out o = guard.out(out);
+        if (o == null || !live(o)) return;
+        boolean sure = o.state.equals(Guard.ON);
+        stopOut(out, "那块屏断开了");
+        if (sure && autoEnabled()) lost.add(out);
+    }
+
+    /** 有屏幕接上了。车机醒来不发开机广播，只能看这个。等屏幕稳了再投 */
+    public void screenBack() { if (!lost.isEmpty()) backAt = pf.up(); }
+
+    private static final long BACK_WAIT = 6000;
+    private final java.util.Set<String> lost = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<String>());
+    private volatile long backAt;
+
+    private void comeBack() {
+        if (!autoEnabled() || guard.safeMode() || cap.busy()) return;
+        for (String out : new ArrayList<String>(lost)) {
+            Guard.Out o = guard.out(out);
+            if (o == null || picked(out) == null) continue;
+            box.step("自动投屏", Theme.screenName(out) + "的屏幕又接上了，投回去");
+            again(o);
+            lost.remove(out);
+        }
     }
 
     /** 不用人确认就投上：只投确认过、没锁住、还在的那块屏 */

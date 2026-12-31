@@ -2,7 +2,6 @@ package com.cockpitlab.car;
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -14,30 +13,25 @@ import android.location.GnssStatus;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
-import android.media.MediaMetadata;
-import android.media.session.MediaController;
-import android.media.session.MediaSessionManager;
-import android.media.session.PlaybackState;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.provider.Settings;
 
 import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.sig.Amap;
 import com.cockpitlab.core.sig.Sig;
 
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 /** 不依赖车辆接口的数据：卫星定位、姿态传感器、高德导航、正在播放的歌。 */
 final class Sources implements LocationListener, SensorEventListener {
     static final int ASK_LOCATION = 1, ASK_STORAGE = 2, ASK_CAR = 3;
-    private static final String GPS = "定位", AMAP = "高德", MEDIA = "音乐", FILES = "存储";
+    private static final String GPS = "定位", AMAP = Amap.SRC, FILES = "存储";
 
     private final App app;
     private final Cockpit c;
     private final LocationManager lm;
     private final SensorManager sm;
-    private final Handler h = new Handler(Looper.getMainLooper());
+    private final Player player;
     private boolean gpsOn, amapOn;
     private String tiltName = "";
 
@@ -46,20 +40,23 @@ final class Sources implements LocationListener, SensorEventListener {
         this.c = c;
         lm = (LocationManager) app.getSystemService(Context.LOCATION_SERVICE);
         sm = (SensorManager) app.getSystemService(Context.SENSOR_SERVICE);
+        player = new Player(app, c);
     }
+
+    Player player() { return player; }
 
     void start() {
         gps();
         tilt();
-        app.registerReceiver(amap, new IntentFilter("AUTONAVI_STANDARD_BROADCAST_SEND"));
+        app.registerReceiver(amap, new IntentFilter(Amap.ACTION));
         amapOn = true;
         c.source(AMAP, "等高德开始导航");
-        h.post(media);
+        player.start();
         files();
     }
 
     void stop() {
-        h.removeCallbacksAndMessages(null);
+        player.stop();
         if (gpsOn) { lm.removeUpdates(this); lm.unregisterGnssStatusCallback(gnss); }
         gpsOn = false;
         sm.unregisterListener(this);
@@ -146,72 +143,21 @@ final class Sources implements LocationListener, SensorEventListener {
 
     // ------------------------------------------------------------ 高德车机版的标准广播
 
-    private static double num(Bundle b, String k) {
-        Object o = b.get(k);
-        if (o instanceof Number) return ((Number) o).doubleValue();
-        if (o instanceof String) try { return Double.parseDouble((String) o); } catch (NumberFormatException e) { return Double.NaN; }
-        return Double.NaN;
-    }
-
-    private void nav(Sig s, double v) { if (!Double.isNaN(v) && v >= 0) c.feed(s, v, AMAP, 5); }
-
     private final BroadcastReceiver amap = new BroadcastReceiver() {
         @Override public void onReceive(Context x, Intent i) {
             try {
                 Bundle b = i.getExtras();
                 if (b == null) return;
-                int type = (int) num(b, "KEY_TYPE");
-                if (type == 10019) {
-                    int st = (int) num(b, "EXTRA_STATE");
-                    // 2 退出，9 结束导航，12 结束模拟导航
-                    if (st == 2 || st == 9 || st == 12) { c.dropSource(AMAP); c.source(AMAP, "导航结束"); }
-                    return;
+                Map<String, Object> m = new HashMap<String, Object>();
+                for (String k : b.keySet()) {
+                    Object o = b.get(k);
+                    if (o instanceof Number || o instanceof Boolean) m.put(k, o);
+                    else if (o instanceof CharSequence && ((CharSequence) o).length() <= 65536) m.put(k, o.toString());
                 }
-                if (type != 10001) return;
-                double icon = num(b, "NEW_ICON");
-                if (Double.isNaN(icon) || icon <= 0) icon = num(b, "ICON");
-                if (Double.isNaN(icon) || icon <= 0) { c.dropSource(AMAP); c.source(AMAP, "没有在导航"); return; }
-                c.source(AMAP, "正在导航");
-                nav(Sig.NAV_ICON, icon);
-                nav(Sig.NAV_DIST, num(b, "SEG_REMAIN_DIS"));
-                nav(Sig.NAV_LEFT_M, num(b, "ROUTE_REMAIN_DIS"));
-                nav(Sig.NAV_LEFT_S, num(b, "ROUTE_REMAIN_TIME"));
-                nav(Sig.LIMIT, num(b, "LIMITED_SPEED"));
-                nav(Sig.CAM_DIST, num(b, "CAMERA_DIST"));
-                String next = b.getString("NEXT_ROAD_NAME"), cur = b.getString("CUR_ROAD_NAME");
-                if (next != null) c.feedText(Sig.NAV_ROAD, next, AMAP, 5);
-                if (cur != null) c.feedText(Sig.NAV_CUR, cur, AMAP, 5);
+                c.amap.got(m, c.pf.up());
             } catch (RuntimeException e) {
                 // 任何应用都能发这个广播，内容不可信，坏的直接丢
                 c.source(AMAP, "收到看不懂的内容");
-            }
-        }
-    };
-
-    // ------------------------------------------------------------ 音乐
-
-    private final Runnable media = new Runnable() {
-        @Override public void run() {
-            h.postDelayed(this, 2000);
-            MediaSessionManager m = (MediaSessionManager) app.getSystemService(Context.MEDIA_SESSION_SERVICE);
-            try {
-                List<MediaController> l = m.getActiveSessions(new ComponentName(app, MediaListener.class));
-                for (MediaController x : l) {
-                    PlaybackState p = x.getPlaybackState();
-                    MediaMetadata d = x.getMetadata();
-                    if (p == null || p.getState() != PlaybackState.STATE_PLAYING || d == null || d.getString(MediaMetadata.METADATA_KEY_TITLE) == null) continue;
-                    c.feedText(Sig.TITLE, d.getString(MediaMetadata.METADATA_KEY_TITLE), MEDIA, 5);
-                    String a = d.getString(MediaMetadata.METADATA_KEY_ARTIST);
-                    c.feedText(Sig.ARTIST, a == null ? "" : a, MEDIA, 5);
-                    c.source(MEDIA, "正在播放");
-                    return;
-                }
-                c.dropSource(MEDIA);
-                c.source(MEDIA, "没有在播放");
-            } catch (SecurityException e) {
-                c.source(MEDIA, "要允许“读取通知”才知道歌名", "去允许", () -> {
-                    if (!app.platform().open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) c.ui.toast("车机上没有这个设置页，要用 ADB 授权");
-                });
             }
         }
     };

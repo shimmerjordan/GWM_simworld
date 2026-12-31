@@ -10,36 +10,65 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.Shader;
 import android.widget.FrameLayout;
 
-/** 只对这一层做透明和羽化，下面的原厂内容和邻近区域保持原样。 */
+/** 网页底下的一块原生画面（地图、视频、摄像头）：自己的透明度、边缘淡化和上下次序。只影响这一块，不碰底下的原厂画面。 */
 final class ZoneLayer extends FrameLayout {
-    private final float edge;
+    /** 越大越靠上，和网页里组件的次序一致 */
+    private int z;
+    private float edge;
+    private boolean across, down;
     private final Paint mask = new Paint();
-    private Shader across, down;
+    private Shader wide, tall;
 
-    ZoneLayer(Context context, float opacity, float feather) {
+    ZoneLayer(Context context) {
         super(context);
+        mask.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+    }
+
+    /** opacity 0–100，feather 是短边的百分之几（0–50），sides：lr 只淡左右，tb 只淡上下，空的四边都淡 */
+    void look(float opacity, float feather, String sides) {
         setAlpha(Math.max(0, Math.min(100, opacity)) / 100f);
         edge = Math.max(0, Math.min(50, feather)) / 100f;
-        mask.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+        across = !"tb".equals(sides);
+        down = !"lr".equals(sides);
+        shade(getWidth(), getHeight());
+        invalidate();
+    }
+
+    /** 放进 root，或者换个位置、换个次序。网页总在最上面 */
+    static void put(FrameLayout root, ZoneLayer l, int z, int x, int y, int w, int h) {
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(w, h);
+        p.leftMargin = x;
+        p.topMargin = y;
+        if (l.getParent() == root && l.z == z) { l.setLayoutParams(p); return; }
+        if (l.getParent() == root) root.removeView(l);
+        l.z = z;
+        int i = 0;
+        while (i < root.getChildCount() && root.getChildAt(i) instanceof ZoneLayer && ((ZoneLayer) root.getChildAt(i)).z <= z) i++;
+        root.addView(l, i, p);
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
-        if (edge <= 0 || w == 0 || h == 0) return;
+        shade(w, h);
+    }
+
+    private void shade(int w, int h) {
+        wide = tall = null;
+        if (edge <= 0 || w <= 0 || h <= 0) return;
         float d = Math.min(w, h) * edge;
-        int[] colors = {Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT};
-        across = new LinearGradient(0, 0, w, 0, colors, new float[]{0, d / w, 1 - d / w, 1}, Shader.TileMode.CLAMP);
-        down = new LinearGradient(0, 0, 0, h, colors, new float[]{0, d / h, 1 - d / h, 1}, Shader.TileMode.CLAMP);
+        if (across) wide = ramp(w, 0, d / w);
+        if (down) tall = ramp(0, h, d / h);
+    }
+
+    private static Shader ramp(int x, int y, float k) {
+        return new LinearGradient(0, 0, x, y, new int[]{Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT}, new float[]{0, k, 1 - k, 1}, Shader.TileMode.CLAMP);
     }
 
     @Override protected void dispatchDraw(Canvas canvas) {
-        if (across == null) { super.dispatchDraw(canvas); return; }
+        if (wide == null && tall == null) { super.dispatchDraw(canvas); return; }
         int w = getWidth(), h = getHeight(), count = canvas.saveLayer(0, 0, w, h, null);
         super.dispatchDraw(canvas);
-        mask.setShader(across);
-        canvas.drawRect(0, 0, w, h, mask);
-        mask.setShader(down);
-        canvas.drawRect(0, 0, w, h, mask);
+        for (Shader s : new Shader[]{wide, tall}) if (s != null) { mask.setShader(s); canvas.drawRect(0, 0, w, h, mask); }
         canvas.restoreToCount(count);
     }
 }

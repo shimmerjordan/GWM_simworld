@@ -49,12 +49,15 @@ final class VideoSlot implements TextureView.SurfaceTextureListener {
         dir = new File(root.getContext().getFilesDir(), "cockpit/garage/media");
     }
 
+    /** 编号没变，就只是挪了位置、换了透明度，接着放 */
     void show(String json) {
-        close();
-        if (json == null || json.isEmpty()) return;
+        if (json == null || json.isEmpty()) { close(); return; }
         try {
             Map<String, Object> args = Json.obj(Json.parse(json));
-            seq = (int) Json.num(args, "seq", 0);
+            int next = (int) Json.num(args, "seq", 0);
+            if (layer != null && next == seq) { place(args); return; }
+            close();
+            seq = next;
             String name = Json.str(args, "name", "");
             if (!MediaBox.okName(name) || !MediaBox.mimeOf(name).startsWith("video/")) {
                 finish("轮播文件格式不支持"); return;
@@ -65,24 +68,24 @@ final class VideoSlot implements TextureView.SurfaceTextureListener {
             }
             loop = Json.bool(args, "loop", false);
             contain = Json.bool(args, "contain", false);
-            float k = root.getWidth() / (float) width;
-            int w = Math.round((float) Json.num(args, "w", 0) * k);
-            int h = Math.round((float) Json.num(args, "h", 0) * k);
-            if (w < 1 || h < 1 || w > root.getWidth() * 3 || h > root.getHeight() * 3) {
-                finish("视频区域尺寸无效"); return;
-            }
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h);
-            lp.leftMargin = Math.round((float) Json.num(args, "x", 0) * k);
-            lp.topMargin = Math.round((float) Json.num(args, "y", 0) * k);
-            layer = new ZoneLayer(root.getContext(), (float) Json.num(args, "opacity", 100), (float) Json.num(args, "feather", 0));
+            layer = new ZoneLayer(root.getContext());
             view = new TextureView(root.getContext());
             view.setOpaque(false);
             view.setSurfaceTextureListener(this);
             layer.addView(view, new FrameLayout.LayoutParams(-1, -1));
             lastFrame = 0;
             root.postDelayed(timeout, STALL_MS);
-            root.addView(layer, 0, lp);
+            if (!place(args)) finish("视频区域尺寸无效");
         } catch (IOException | RuntimeException e) { finish("视频初始化失败 " + e.getClass().getSimpleName()); }
+    }
+
+    private boolean place(Map<String, Object> args) {
+        float k = root.getWidth() / (float) width;
+        int w = Math.round((float) Json.num(args, "w", 0) * k), h = Math.round((float) Json.num(args, "h", 0) * k);
+        if (w < 1 || h < 1 || w > root.getWidth() * 3 || h > root.getHeight() * 3) return false;
+        layer.look((float) Json.num(args, "opacity", 100), (float) Json.num(args, "feather", 0), Json.str(args, "sides", ""));
+        ZoneLayer.put(root, layer, (int) Json.num(args, "z", 0), Math.round((float) Json.num(args, "x", 0) * k), Math.round((float) Json.num(args, "y", 0) * k), w, h);
+        return true;
     }
 
     @Override public void onSurfaceTextureAvailable(SurfaceTexture tex, int w, int h) {
@@ -119,7 +122,7 @@ final class VideoSlot implements TextureView.SurfaceTextureListener {
         view.setTransform(m);
     }
 
-    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture tex, int w, int h) { }
+    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture tex, int w, int h) { if (player != null) try { fit(player.getVideoWidth(), player.getVideoHeight()); } catch (IllegalStateException e) { /* 还没准备好 */ } }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture tex) { lastFrame = SystemClock.uptimeMillis(); }
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture tex) { release(); return true; }
 

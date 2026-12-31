@@ -125,8 +125,8 @@ final class CenterPage extends FrameLayout {
             case "mapAsk": return c.onUi(() -> {
                 try { p.cast.ask(a); }
                 catch (ActivityNotFoundException | SecurityException e) {
-                    p.cast.failed("无法打开录屏授权页面，地图画面用不了", e);
-                    throw new HttpServer.Halt(409, "无法打开录屏授权页面");
+                    p.cast.failed("这台车机没有截屏确认框，地图画面用不了", e);
+                    throw new HttpServer.Halt(409, "这台车机没有截屏确认框");
                 }
                 return Json.map("ok", true);
             });

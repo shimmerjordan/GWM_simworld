@@ -32,7 +32,7 @@ public final class Song {
     private static final long AGAIN = 7 * 24 * 3600 * 1000L, STEP = 4000;
 
     private final Cockpit c;
-    private final File kept;
+    private final File kept, art;
     private String key = "", id = "", title = "", artist = "", album = "";
     private long dur, told, waitUntil, changed;
     /** after：前面还放过别的歌 */
@@ -41,7 +41,10 @@ public final class Song {
     private byte[] pic;
     private String picId = "";
 
-    public Song(Cockpit c, File dir) { this.c = c; kept = new File(dir, "lyrics"); }
+    public Song(Cockpit c, File dir) { this.c = c; kept = new File(dir, "lyrics"); art = coverFile(dir); }
+
+    /** 画面在别的进程里，封面要存成文件它才拿得到 */
+    public static File coverFile(File dir) { return new File(dir, "cover.jpg"); }
 
     /** 播放器报的一份状况 */
     public static final class Now {
@@ -115,6 +118,7 @@ public final class Song {
             for (String x : new String[]{"lyrics", "lyric", "mPos", "mDur", "mPlay", "mPic"}) c.live.drop(x);
             c.dropSource(SRC);
             pic = null;
+            art.delete();
         }
         c.source(SRC, why);
     }
@@ -123,8 +127,13 @@ public final class Song {
 
     /** 封面，JPEG。没有就传 null */
     public synchronized void cover(byte[] jpeg) {
-        if (jpeg == null || key.isEmpty()) { if (pic != null) { pic = null; c.live.drop("mPic"); } return; }
+        if (jpeg == null || key.isEmpty()) { if (pic != null) { pic = null; art.delete(); c.live.drop("mPic"); } return; }
+        if (java.util.Arrays.equals(pic, jpeg)) return;
         pic = jpeg;
+        File t = new File(art.getPath() + ".new");
+        try (FileOutputStream o = new FileOutputStream(t)) { o.write(jpeg); } catch (IOException e) { return; }
+        art.delete();
+        if (!t.renameTo(art)) return;
         picId = Integer.toString(java.util.Arrays.hashCode(jpeg), 36).replace("-", "n");
         c.live.text("mPic", picId, c.pf.up());
     }

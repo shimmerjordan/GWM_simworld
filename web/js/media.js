@@ -2,7 +2,7 @@
    一块屏同时只放一个视频，车机的解码器就那几路。车机上用系统播放器（H.265 也能放），电脑和手机上用网页的 <video>。 */
 'use strict';
 function MediaDeck(which, base, opt) {
-  opt = opt || {}; const me = {}, native = !opt.edit && !!(window.Bridge && typeof Bridge.video === 'function'); let slots = [], key = '', paused = false, set = {}, serial = 0, playing = null, active = 0;
+  opt = opt || {}; const me = {}, native = !opt.edit && !!(window.Bridge && typeof Bridge.video === 'function'); let slots = [], key = '', what = '', paused = false, set = {}, serial = 0, playing = null, active = 0;
   const url = q => base + 'media/' + encodeURIComponent(q.n) + (set.ver ? '?v=' + encodeURIComponent(set.ver) : ''), log = t => { if (window.Bridge && Bridge.log) Bridge.log(t); }, tell = () => { if (opt.changed) opt.changed(); };
   if (native) window.mediaEnded = function (seq, why) { if (seq !== active || !seq) return; const s = playing; active = 0; playing = null; tell(); if (!s) return; if (why) broken(s); else if (s.list.length > 1) next(s); };
   const rest = s => { if (s.timer) clearTimeout(s.timer); s.timer = 0; };
@@ -10,7 +10,7 @@ function MediaDeck(which, base, opt) {
     if (playing !== s) return; playing = null; if (native) { if (active) { active = 0; Bridge.video(''); } tell(); return; }
     const v = s.vid; s.vid = null; if (!v) return; v.onended = v.onerror = null; try { v.pause(); } catch (e) { /* 已经停了 */ } try { v.removeAttribute('src'); v.load(); } catch (e) { /* 同上 */ } if (v.parentNode) v.parentNode.removeChild(v);
   }
-  function note(s, t) { s.host.innerHTML = ''; s.img = null; const d = document.createElement('div'), hud = which === 'hud'; d.style.cssText = 'position:absolute;left:0;right:0;top:50%;margin-top:-1em;text-align:center;color:rgba(255,255,255,.8);font:' + (hud ? 12 : 22) + 'px sans-serif'; d.textContent = t; s.host.appendChild(d); }
+  function note(s, t) { s.host.innerHTML = ''; s.img = null; const d = document.createElement('div'), hud = which === 'hud'; d.style.cssText = 'position:absolute;left:0;right:0;top:50%;margin-top:-1em;text-align:center;color:rgba(255,255,255,.8);font:' + (hud ? 12 : 22) + 'px ' + F.sys; d.textContent = t; s.host.appendChild(d); }
   /* 放不了：写一句，过一会儿放下一个 */
   function broken(s) { rest(s); quit(s); note(s, opt.edit ? '视频，投上以后播放' : '这个视频放不了'); if (s.list.length > 1 && !paused) s.timer = setTimeout(() => next(s), 3000); }
   function image(s, q) {
@@ -19,7 +19,7 @@ function MediaDeck(which, base, opt) {
   }
   function video(s, q, loop) {
     if (playing && playing !== s) return; quit(s); s.host.innerHTML = ''; s.img = null; playing = s; if (paused) return;
-    if (native) { const r = opt.place ? opt.place(s) : [s.x, s.y, s.w, s.h]; active = ++serial; Bridge.video(JSON.stringify({name: q.n, seq: active, loop: loop, contain: s.fit === 'contain', x: r[0], y: r[1], w: r[2], h: r[3], opacity: s.solid ? 100 : (s.a == null ? 100 : s.a) * (set.dim || 1), feather: s.solid ? 0 : s.f || 0, sides: s.fs || '', z: s.z || 0})); tell(); return; }
+    if (native) { active = ++serial; s.now = [q.n, loop]; tellPlace(s, q.n, loop); tell(); return; }
     const v = document.createElement('video'); v.muted = v.defaultMuted = v.autoplay = v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.loop = loop; v.preload = 'auto'; v.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;object-fit:' + s.fit + ';background:#000';
     v.onended = () => { if (s.vid === v && !loop) next(s); }; v.onerror = () => { if (s.vid === v) { log('视频放不了 ' + (v.error && v.error.code)); broken(s); } }; v.src = url(q); s.vid = v; s.host.appendChild(v); play(s);
   }
@@ -30,10 +30,14 @@ function MediaDeck(which, base, opt) {
     if (q.k === 'v') video(s, q, l.length === 1); else { quit(s); image(s, q); } if (l.length > 1 && !paused) s.timer = setTimeout(() => next(s), q.k === 'v' ? 6e5 : (set.sec || 8) * 1000);
   }
   function next(s) { if (paused || s.list.length < 2) return; s.idx = (s.idx + 1) % s.list.length; show(s); }
-  me.stop = function () { slots.forEach(s => { rest(s); quit(s); s.host.innerHTML = ''; }); slots = []; key = ''; };
+  me.stop = function () { slots.forEach(s => { rest(s); quit(s); s.host.innerHTML = ''; }); slots = []; key = what = ''; };
+  const tellPlace = (s, name, loop) => { const r = opt.place ? opt.place(s) : [s.x, s.y, s.w, s.h]; Bridge.video(JSON.stringify({name, seq: active, loop, contain: s.fit === 'contain', x: r[0], y: r[1], w: r[2], h: r[3], opacity: s.solid ? 100 : (s.a == null ? 100 : s.a) * (set.dim || 1), feather: s.solid ? 0 : s.f || 0, sides: s.fs || '', z: s.z || 0})); };
   /* list 是 [{host 放在哪个元素里, x, y, w, h, a, f, fs, z, solid 底下是不透明的网页, p {file 指定文件, fit}}] */
   me.sync = function (list, media, o) {
-    me.pause(!!o.paused); const k = JSON.stringify([list.map(s => [s.x, s.y, s.w, s.h, s.a, s.f, s.fs, s.z, s.solid, s.p]), media, o.sec, o.ver, o.dim, o.at]); if (k === key && list.every((s, i) => slots[i] && slots[i].host === s.host)) return; const old = slots; me.stop(); key = k; set = {sec: Math.max(3, Math.min(60, +o.sec || 8)), ver: o.ver || '', dim: o.dim || 1};
+    me.pause(!!o.paused); const k = JSON.stringify([list.map(s => [s.x, s.y, s.w, s.h, s.a, s.f, s.fs, s.z, s.solid, s.p]), media, o.sec, o.ver, o.dim, o.at]); const stay = list.length === slots.length && list.every((s, i) => slots[i].host === s.host); if (k === key && stay) return;
+    /* 只是挪了位置、改了透明度：接着放，不从头来 */
+    const w = JSON.stringify([list.map(s => [s.solid, s.p]), media, o.sec, o.ver]); if (w === what && stay) { key = k; set.dim = o.dim || 1; list.forEach((s, i) => { for (const n of ['x', 'y', 'w', 'h', 'a', 'f', 'fs', 'z']) slots[i][n] = s[n]; }); if (native && playing && active) tellPlace(playing, playing.now[0], playing.now[1]); return; }
+    const old = slots; me.stop(); key = k; what = w; set = {sec: Math.max(3, Math.min(60, +o.sec || 8)), ver: o.ver || '', dim: o.dim || 1};
     slots = list.map((s, i) => { const p = s.p || {}, one = media.filter(q => q.n === p.file), l = one.length ? one : media; return Object.assign({}, s, {fit: p.fit === 'contain' ? 'contain' : 'cover', list: l, idx: old[i] && old[i].list.length === l.length ? old[i].idx : l.length ? i % l.length : 0, timer: 0, img: null, vid: null}); }); slots.forEach(show);
   };
   /* 现在用系统播放器放着的是第几个，没有就是 −1 */

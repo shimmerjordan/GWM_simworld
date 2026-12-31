@@ -14,6 +14,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import com.cockpitlab.core.sig.Song;
 import com.cockpitlab.core.theme.MediaBox;
 import com.cockpitlab.droid.Pack;
 
@@ -100,6 +101,7 @@ final class Pages {
                 }
                 File dir = new File(app.getFilesDir(), "cockpit/garage");
                 if (p.equals("/photo") || p.equals("/wrap") || p.matches("/cars/[a-z0-9-]{1,32}/model\\.bin")) return ok(p, new FileInputStream(new File(dir, p)));
+                if (p.equals("/cover")) return ok(p, new FileInputStream(Song.coverFile(new File(app.getFilesDir(), "cockpit"))));
                 if (p.startsWith("/media/")) {
                     String name = p.substring(7);
                     if (MediaBox.okName(name)) {
@@ -183,7 +185,7 @@ final class Pages {
         h.put("Cache-Control", "no-store");
         String e = path.substring(path.lastIndexOf('.') + 1);
         String t = e.equals("html") ? "text/html" : e.equals("js") ? "text/javascript" : e.equals("css") ? "text/css" : e.equals("json") ? "application/json" : e.equals("webp") ? "image/webp"
-                : e.equals("woff2") ? "font/woff2" : path.equals("/photo") ? "image/jpeg" : path.equals("/wrap") ? "image/webp" : "application/octet-stream";
+                : e.equals("woff2") ? "font/woff2" : path.equals("/photo") || path.equals("/cover") ? "image/jpeg" : path.equals("/wrap") ? "image/webp" : "application/octet-stream";
         boolean text = t.startsWith("text") || t.endsWith("json");
         return new WebResourceResponse(t, text ? "utf-8" : null, 200, "OK", h, in);
     }
