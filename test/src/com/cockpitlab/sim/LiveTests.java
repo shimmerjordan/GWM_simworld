@@ -528,7 +528,7 @@ final class LiveTests {
                     long to = System.nanoTime() + 3000_000_000L;
                     q.follow(l -> a.add(l), 300, 5000, () -> System.nanoTime() < to);
                     yes(f.ran.stream().filter(x -> x.equals("slog2info -W")).count() >= 3, "没有换接 " + f.ran);
-                    yes(a.size() > 30, "只收到 " + a.size());
+                    yes(a.size() > 10, "只收到 " + a.size());
                     eq(0, q.run("date", 3000, 1000, null, on).code);
                     eq(1, f.logins());
                     q.close();

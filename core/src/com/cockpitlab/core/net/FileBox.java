@@ -39,7 +39,7 @@ public final class FileBox {
     }
 
     private final Map<String, Root> roots = new ConcurrentHashMap<String, Root>();
-    /** 有人要一个没登记的地方时先做这件事：也许是应用刚启动还没认过 U 盘，也许刚插上 */
+    /** 有人要的地方没登记、或者登记过却不在了，先做这件事：也许应用刚启动还没认过 U 盘，也许刚插上、刚拔掉 */
     public volatile Runnable look;
 
     public void root(String id, String label, File dir, boolean writable) {
@@ -92,7 +92,7 @@ public final class FileBox {
     public File resolve(String root, String path, boolean write) throws Halt, IOException {
         Root r = roots.get(root);
         Runnable k = look;
-        if (r == null && k != null) { k.run(); r = roots.get(root); }
+        if (k != null && (r == null || r.disk && !r.dir.isDirectory())) { k.run(); r = roots.get(root); }
         if (r == null) throw new Halt(404, root.startsWith("usb") ? "U 盘已经拔掉了" : "没有这个文件夹：" + root);
         if (write && !r.writable) throw new Halt(403, r.label + "是只读的");
         if (write && r.disk) {
