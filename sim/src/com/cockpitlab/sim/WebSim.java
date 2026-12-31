@@ -9,6 +9,7 @@ import com.cockpitlab.core.net.HttpServer.Req;
 import com.cockpitlab.core.net.HttpServer.Res;
 import com.cockpitlab.core.net.PageApi;
 import com.cockpitlab.core.sig.Live;
+import com.cockpitlab.core.sig.BusFeed;
 import com.cockpitlab.core.sig.Song;
 import com.cockpitlab.core.theme.MediaBox;
 
@@ -69,7 +70,7 @@ public final class WebSim implements HttpServer.Handler {
                 last = now;
                 try {
                     Cockpit c = sim.app();
-                    if (replay == null) { car.step(dt); if (c != null) car.android(c); }
+                    synchronized (car) { if (replay == null) { car.step(dt); if (c != null) car.android(c); } }
                     sim.pump();
                 } catch (RuntimeException e) { e.printStackTrace(); }
             }
@@ -310,10 +311,13 @@ public final class WebSim implements HttpServer.Handler {
                 // 只认列出来的
                 for (Object o : caps()) if (id.equals(Json.str(Json.obj(o), "id", ""))) f = new File(new File(caps, id), "timeline.txt");
                 if (f == null) throw new Halt(404, "没有这个采集");
-                replay = new Replay(qnx, f, Json.num(m, "from", 0), (k, v, src) -> { Cockpit c = sim.app(); if (c != null) c.feed(k, v, src, 5); });
-                // 定位、导航、音乐都是虚拟车编的，重放时不能混进来
-                Cockpit c = sim.app();
-                if (c != null) for (String s : VirtualCar.PHONE) c.dropSource(s);
+                // 定位、导航、音乐、总线上的数都是虚拟车编的，重放时不能混进来
+                bus("none");
+                synchronized (car) {
+                    replay = new Replay(qnx, f, Json.num(m, "from", 0), (k, v, src) -> { Cockpit c = sim.app(); if (c != null) c.feed(k, v, src, 5); });
+                    Cockpit c = sim.app();
+                    if (c != null) { for (String s : VirtualCar.PHONE) c.dropSource(s); c.dropSource(BusFeed.SRC); }
+                }
             }
             case "stopReplay" -> stopReplay();
             default -> { }
@@ -338,7 +342,12 @@ public final class WebSim implements HttpServer.Handler {
         });
     }
 
-    private void stopReplay() { Replay r = replay; replay = null; if (r != null) r.stop = true; }
+    private void stopReplay() { Replay r = replay; replay = null; if (r != null) { r.stop = true; bus(""); } }
+
+    private void bus(String how) {
+        FakeBus b = sim.bus;
+        if (b != null) b.frames = b.signals = how;
+    }
 
     private List<Object> caps() {
         List<Object> l = new ArrayList<>();
