@@ -87,6 +87,8 @@ public final class Pocket {
             if (mine != null) return Json.write(mine);
             CarClient c = car();
             if (act.equals("state")) return Json.write(state(c, json));
+            // 使用声明、使用引导看没看过，手机记手机的
+            if (act.equals("noticed") || act.equals("guided")) return api.call(json);
             if (c != null) return c.text("/api/page", json, 15000);
             String r = api.call(json);
             note(act, m, Json.parseObj(r));
@@ -117,7 +119,12 @@ public final class Pocket {
         link.put("on", on);
         if (!on && old != null && old == host.car()) link.put("old", true);
         s.put("link", link);
-        s.put("carVersion", on ? s.get("version") : "");
+        if (on) {
+            String v = home.pf.version();
+            s.put("version", v);
+            s.put("notice", !v.equals(home.prefs.str("noticed", "")));
+            s.put("guided", home.prefs.bool("guided", false));
+        }
         s.putAll(host.facts());
         List<Object> l = unsentNames();
         if (!l.isEmpty()) s.put(LATER, l);
@@ -255,42 +262,6 @@ public final class Pocket {
             });
         } catch (CarClient.ApiError e) { if (!Json.bool(e.body, "exists", false)) throw e; }
         keep(MEDIA, NONE, Arrays.asList(name));
-    }
-
-    /** 手机里刚选的一张图、一段视频：连着就送到车上，没连先放在手机里。kind 是 photo、wrap、media；name 只有 media 用 */
-    public void put(String kind, String name, CarClient.Source s, CarClient.Progress p) throws Exception {
-        CarClient c = car();
-        boolean media = kind.equals("media");
-        if (c != null) { if (media) c.upload("media", name, s, true, p); else picture(c, kind, s); }
-        else {
-            String no = media ? home.media.full(name, s.size()) : null;
-            if (no != null) throw new IOException(no);
-            File f = media ? new File(home.media.dir(), name) : new File(Garage.dir(home), kind), part = new File(f.getPath() + ".part");
-            if (!f.getParentFile().isDirectory() && !f.getParentFile().mkdirs()) throw new IOException("建不了文件夹");
-            InputStream in = s.open();
-            try {
-                FileOutputStream o = new FileOutputStream(part);
-                try {
-                    byte[] b = new byte[65536];
-                    long done = 0;
-                    for (int n; (n = in.read(b)) > 0; ) {
-                        o.write(b, 0, n);
-                        done += n;
-                        if (p != null) { if (p.cancelled()) throw new IOException("已取消"); p.at(done, s.size()); }
-                    }
-                } finally { o.close(); }
-            } finally { in.close(); }
-            if (f.exists() && !f.delete() || !part.renameTo(f)) throw new IOException("存不进去");
-            if (media) {
-                home.onUi(new java.util.concurrent.Callable<Object>() { @Override public Object call() { return home.touchMedia(); } });
-                keep(MEDIA, Arrays.asList(name), NONE);
-            }
-        }
-        if (media) return;
-        Map<String, Object> set = Json.map(kind, Long.toString(home.pf.wall()));
-        if (kind.equals("wrap")) set.put("wrapSkin", "");
-        Map<String, Object> r = Json.parseObj(call(Json.write(Json.map("act", "web", "set", set))));
-        if (r.containsKey("error")) throw new IOException(Json.str(r, "error", ""));
     }
 
     /** 核心不能用安卓 8 才有的 java.util.Base64 */

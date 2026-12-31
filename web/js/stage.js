@@ -13,7 +13,7 @@ function Stage(host, which, opt) {
   const underV = Soft.view(underEl, false, true), wallV = Soft.view(wallEl, true, true), glV = Soft.view(glEl, true), baseV = Soft.view(baseEl), slowV = Soft.view(slowEl), fastV = Soft.view(fastEl), put = v => { if (v.push) v.push(); };
   const board = me.board = Board(host, me), TW = hud ? 40 : 104, TH = hud ? 16 : 20, tagEl = cv('tag', TW, TH), tagV = Soft.view(tagEl);
   reelEl.style.cssText = 'position:absolute;left:0;top:0;width:' + W + 'px;height:' + H + 'px;overflow:hidden;display:none'; wallV.style.width = W + 'px'; wallV.style.height = H + 'px'; wallV.style.display = glV.style.display = tagV.style.display = 'none'; tagV.style.zIndex = 60; tagV.style.left = hud ? '170px' : (W - TW) / 2 + 'px'; tagV.style.top = hud ? '58px' : '100px';
-  const gb = baseEl.getContext('2d'), gs = slowEl.getContext('2d'), gf = fastEl.getContext('2d'); let car = null, dress = null, th = null, L = null, bg = 'none', slowKey = '', slowAt = 0, unit = '', ok = false, model = '', q = 1, half = false, cam = null, cuts = [], cutKey = '', themeKey = ''; const imgs = {};
+  const gb = baseEl.getContext('2d'), gs = slowEl.getContext('2d'), gf = fastEl.getContext('2d'); let car = null, dress = null, th = null, L = null, bg = 'none', slowKey = '', slowAt = 0, unit = '', ok = false, file = null, q = 1, half = false, cam = null, cuts = [], cutKey = '', themeKey = ''; const imgs = {};
   me.canvas = {base: baseEl, slow: slowEl, fast: fastEl, gl: glEl};
   const img = (src, f) => { if (imgs[src]) { if (imgs[src].ok) f(imgs[src]); else imgs[src].wait.push(f); return; } const i = new Image(); i.wait = [f]; imgs[src] = i; i.onload = () => { i.ok = true; i.wait.forEach(g => g(i)); }; i.onerror = () => { log('图片打不开 ' + src); i.wait.forEach(g => g(null)); }; i.src = base + src; };
   /* dials：主题自己的表也画；scenic：主题的背景要画 */
@@ -54,10 +54,10 @@ function Stage(host, which, opt) {
   /* ---- 三维车 */
   function carOn(box, item, i) {
     if (!box) { glV.style.display = 'none'; me.box = null; return; } glV.style.display = ''; glV.style.left = box[0] + 'px'; glV.style.top = box[1] + 'px'; glV.style.width = box[2] + 'px'; glV.style.height = box[3] + 'px'; glV.style.borderRadius = (!item && th.car && th.car.radius || 0) + 'px'; glV.style.zIndex = item ? 10 + i : ''; Fade.css(glV, item); me.box = box; size();
-    if (!car) { try { car = me.car = Car3D(glEl, {gl: opt.gl}); if (car) { dress = Wrap(car, base); car.onready = () => dress(me.set); } fetch(base + 'web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; log('三维画面打不开：' + e.message); me.glError = e.message; } } load();
+    if (!car) { try { car = me.car = Car3D(glEl, {gl: opt.gl}); if (car) { dress = Wrap(car, base); car.onready = () => dress(me.set); file = CarFile(base, car, () => 0, (id, e) => log('车模打不开 ' + id + '：' + e.message)); } fetch(base + 'web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; log('三维画面打不开：' + e.message); me.glError = e.message; } } load();
   }
   function size() { if (!me.box) return; const k = Soft.three ? (q < 1 ? .5 : 1) : me.edit ? .5 * me.fine * me.fine : q * (me.set.sharp || 1), w = Math.round(me.box[2] * k), h = Math.round(me.box[3] * k); if (glEl.width !== w || glEl.height !== h) { glEl.width = w; glEl.height = h; } }
-  function load() { const id = me.set.car || 'tank400'; if (!car || model === id) return; model = id; const at = base + (id.slice(0, 3) === 'my.' ? 'cars/' + id.slice(3) + '/' : 'web/models/' + id + '/'); Promise.all([fetch(at + 'model.bin').then(r => r.arrayBuffer()), id.slice(0, 3) === 'my.' ? {} : fetch(at + 'template.json').then(r => r.json()).catch(() => ({}))]).then(r => { if (model === id) { car.load(r[0], r[1]); me.tpl = r[1]; } }).catch(e => log('车模打不开 ' + id + '：' + e.message)); }
+  function load() { if (car) file(me.set.car || 'tank400'); }
 
   /* ---- 最底下一层：黑底、远景图或自选背景 */
   function under() {

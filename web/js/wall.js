@@ -10,9 +10,11 @@ function Wall(canvas, opt) {
   if (!gl) throw new Error('车机的浏览器不支持（没有 WebGL）');
   const VS = 'attribute vec2 aQ;varying vec2 vP;void main(){vP=vec2(aQ.x*.5+.5,.5-aQ.y*.5);gl_Position=vec4(aQ,0.,1.);}';
   /* vP 是屏上的位置，左上角是 (0,0)，右下角是 (1,1)。图里上半张 a：远近、飘动、灯；下半张 b：湿地面、第二组灯、挡在雨前面的东西 */
-  /* 给底下的原生画面（地图、视频、摄像头）让位。uSoft：不透明度、左右和上下各淡多宽、圆角 */
+  /* 给底下的原生画面（地图、视频、摄像头）让位。uSoft：不透明度、左右和上下各淡多宽、圆角。
+     四个窗口一个个写出来，不用循环：老版 Chromium 用软件画时，在景物里循环取数组会丢掉整块画布 */
   const DIG = `uniform highp vec4 uHole[4],uSoft[4];
-highp float dig(highp vec2 p){highp float k=0.;for(int i=0;i<4;i++){if(uHole[i].z<=0.)continue;highp vec2 d=(uHole[i].zw-abs(p-uHole[i].xy))*vec2(1920.,720.);if(d.x<=0.||d.y<=0.)continue;highp float r=uSoft[i].w,m;if(r>0.)m=step(length(max(r-d,0.)),r);else m=clamp(d.x/max(uSoft[i].y,.5),0.,1.)*clamp(d.y/max(uSoft[i].z,.5),0.,1.);k=max(k,m*uSoft[i].x);}return k;}
+highp float dug(highp vec2 p,highp vec4 h,highp vec4 s){highp vec2 d=(h.zw-abs(p-h.xy))*vec2(1920.,720.);return s.x*(s.w>0.?step(length(max(s.w-d,0.)),s.w):clamp(d.x/max(s.y,.5),0.,1.)*clamp(d.y/max(s.z,.5),0.,1.));}
+highp float dig(highp vec2 p){highp float k=0.;if(uHole[0].z>0.){k=dug(p,uHole[0],uSoft[0]);if(uHole[1].z>0.){k=max(k,dug(p,uHole[1],uSoft[1]));if(uHole[2].z>0.)k=max(k,max(dug(p,uHole[2],uSoft[2]),dug(p,uHole[3],uSoft[3])));}}return k;}
 `;
   const HEAD = `precision highp float;varying vec2 vP;uniform sampler2D uPic,uMap,uGlow,uTop;uniform vec2 uPan;uniform vec4 uA,uB,uC,uE;uniform vec2 uZoom;uniform float uT,uWind,uRun,uIn,uFoc,uCut;
 ${DIG}const vec2 AS=vec2(2.6667,1.);
@@ -38,9 +40,9 @@ vec2 z=(p-.5)*uZoom+.5,q=z;vec3 a=mA(q);q=z+uPan*(a.r-uFoc);a=mA(q);q=z+uPan*(a.
 q+=a.g*uWind*.0042*vec2(sin(uT*1.9+q.y*17.+q.x*9.)+.5*sin(uT*3.3+q.y*31.),.45*sin(uT*1.6+q.x*23.));
 vec3 b=mB(q);if(b.r>.01){float w=n2(vec2(q.x*34.,q.y*95.-uT*1.1))-.5;q+=b.r*vec2(w*.0062,w*.0030);}
 vec3 c=fx(p,q,texture2D(uPic,q).rgb,a,b,texture2D(uGlow,q).rgb);` + END;
-  const buf = gl.createBuffer(); let prog = null, U = {}, tex = [], cut = [1, 1], def = null, need = 0, key = '', gone = false, t = Math.random() * 100, run = 0, wind = .3, sx = 0, sy = 0, th = 0, br = 0, turn = 0;
+  let buf = gl.createBuffer(), prog = null, U = {}, tex = [], cut = [1, 1], def = null, need = 0, key = '', gone = false, t = Math.random() * 100, run = 0, wind = .3, sx = 0, sy = 0, th = 0, br = 0, turn = 0;
   const near = (a, b, s, dt) => b + (a - b) * Math.exp(-dt / s);
-  function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error('背景着色器：' + gl.getShaderInfoLog(s)); return s; }
+  function sh(type, src) { const s = gl.createShader(type); if (!s) throw new Error('显卡的画布丢了，等它回来'); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error('背景着色器：' + gl.getShaderInfoLog(s)); return s; }
   function link(vs, fs, attr) {
     const p = gl.createProgram(), v = sh(gl.VERTEX_SHADER, vs), f = sh(gl.FRAGMENT_SHADER, fs); gl.attachShader(p, v); gl.attachShader(p, f); attr.forEach((n, i) => gl.bindAttribLocation(p, i, n)); gl.linkProgram(p); gl.deleteShader(v); gl.deleteShader(f);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('背景着色器：' + gl.getProgramInfoLog(p)); return p;
@@ -137,7 +139,7 @@ vec4 c=texture2D(uAt,vT.xy);TINTc.rgb=mix(c.rgb,FOG*c.a,vT.z);if(uIn<1.)c.rgb*=s
   };
   /* 换到不用它的主题时把图放掉 */
   me.drop = function () { endWorld(); key = ''; me.ready = false; def = null; for (const x of tex) if (x) gl.deleteTexture(x); tex = []; for (const p of [prog, mp, ep]) if (p) gl.deleteProgram(p); prog = mp = ep = null; me.size(16, 16); };
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); gone = true; me.ready = false; key = ''; tex = []; prog = mp = ep = mb = mi = null; }); canvas.addEventListener('webglcontextrestored', () => { gone = false; if (me.back) me.back(); });
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); gone = true; me.ready = false; key = ''; tex = []; prog = mp = ep = mb = mi = null; }); canvas.addEventListener('webglcontextrestored', () => { gone = false; buf = gl.createBuffer(); if (me.back) me.back(); });
   me.clock = x => { t = x; }; me.count = () => nq; me.gl = gl; return me;
 }
 /* 没有专门画遮罩的画（比如自己的照片）：只慢慢推移，再加一样小东西。uC.x：0 没有，1 光点，2 雨，3 雪 */

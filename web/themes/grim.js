@@ -58,7 +58,9 @@ return c*mix(.30,1.,smoothstep(56.,158.,s.y));}`,
       P2.drum(g, D.odo, L.x, 457, 6, 17, 20, {col: '#efe0bd', edge: '#120a05', f: F.cond});
       /* 液柱：左边电，右边油 */
       const tube = (x, k, c, r) => { const W = 172, q = Math.max(0, Math.min(1, (k || 0) / 100)) * W; if (q > 2) { P2.rr(g, r ? x + W - q : x, 603, q, 18, 8); g.fillStyle = P2.lg(g, 0, 603, 0, 621, [P2.mix(c, '#000000', .35), c, P2.mix(c, '#ffffff', .45), c, P2.mix(c, '#000000', .45)]); g.shadowColor = c; g.shadowBlur = 12; g.fill(); g.shadowBlur = 0; } g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(x, 605, W, 2); g.fillStyle = 'rgba(0,0,0,.4)'; for (let i = 1; i < 4; i++) g.fillRect(x + W * i / 4 - .7, 603, 1.4, 18); };
-      tube(326, e, low(e) ? '#ff3a26' : '#34e6a0'); tube(1422, f, low(f) ? '#ff3a26' : '#ff9a2c', 1); P2.t(g, P2.n(e) + '%', 587, 602, 22, low(e) ? RD : INK); P2.t(g, P2.n(D.ev) + ' km', 587, 621, 18, INK); P2.t(g, P2.n(f) + '%', 1333, 602, 22, low(f) ? RD : INK); P2.t(g, P2.n(D.dte) + ' km', 1333, 621, 18, INK);
+      tube(326, e, low(e) ? '#ff3a26' : '#34e6a0'); tube(1422, f, low(f) ? '#ff3a26' : '#ff9a2c', 1); P2.t(g, P2.n(e) + '%', 587, 602, 22, low(e) ? RD : INK); P2.t(g, P2.n(D.ev) + ' km', 587, 621, 18, INK); 
+      /* 方向盘加热的小牌子盖住油量牌的上半截，开着时两行并成一行 */
+      if (D.steerHeat) P2.t(g, P2.n(f) + '%  ' + P2.n(D.dte) + ' km', 1333, 618, 19, low(f) ? RD : INK, {max: 122}); else { P2.t(g, P2.n(f) + '%', 1333, 602, 22, low(f) ? RD : INK); P2.t(g, P2.n(D.dte) + ' km', 1333, 621, 18, INK); }
       /* 四驱和三把锁 */
       const on = (y, h) => { P2.rr(g, 1285, y - h / 2, 32, h, 4); g.fillStyle = '#1a0d05'; g.fill(); g.strokeStyle = AM; g.lineWidth = 1.6; g.stroke(); }; const i4 = ['2H', '4H', '4L'].indexOf(D.four); if (i4 >= 0) { on(262 + i4 * 46, 32); P2.t(g, D.four, 1301, 263 + i4 * 46, 23, AM, {glow: ['#ff7a10', 10]}); } [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((q, i) => { if (q[1]) { on(408 + i * 42, 28); P2.t(g, q[0], 1301, 409 + i * 42, 19, AM, {glow: ['#ff7a10', 10]}); } });
       /* 底下的荧光屏：左边怎么走（没有就写歌），右边模式和钟 */

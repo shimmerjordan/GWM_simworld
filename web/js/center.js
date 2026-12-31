@@ -24,9 +24,11 @@ const back = t => '<div class=back data-do=up>' + t + '</div>', names = k => (PI
 const TINT = {titan: '#7fe9ff', rouge: '#ff5a72', rider: '#25d8ff', coast: '#ff9ec7', suit: '#7fd4ff', grim: '#e0b050', kart: '#ffc928', block: '#8fd14f', photo: '#7cd4ff', offroad: '#ff9a2e', cat: '#ff9fb6', race: '#ff5a48', jade: '#53c096', stock: '#4aa8ff'};
 const TABS = [['cluster', '仪表'], ['hud', 'HUD'], ['car', '车辆'], ['eyes', '影像'], ['set', '设置'], ['debug', '调试']], big = {}, rig = Rig($('#rig')), scr = () => tab === 'cluster' || tab === 'hud' ? tab : '';
 rig.name = () => S ? carName(S.set.car) : '';
+/* 盖着一整页文字时，后面的车和大图先停，省下来的给弹窗 */
+const still = () => ['notice', 'guide', 'faq', 'tell', 'thanks', 'update'].some(Sheet.is); let stood = false;
 function stage() {
   const w = scr(); $('#see').style.display = w ? '' : 'none'; rig.show(!w && (!PHONE || tab === 'car') && !Editor.on); $('#left').style.display = PHONE && !w && tab !== 'car' ? 'none' : '';
-  for (const k in big) { const on = k === w && !Editor.on; big[k].el.style.display = k === w ? '' : 'none'; big[k].hold(!on || document.hidden); }
+  for (const k in big) { const on = k === w && !Editor.on && !still(); big[k].el.style.display = k === w ? '' : 'none'; big[k].hold(!on || document.hidden); }
   if (w && S && !big[w]) { big[w] = View(w); $('#eyes').appendChild(big[w].el); } if (w && S) { big[w].set(S.set); fit(); }
 }
 function fit() { const w = scr(); if (!w || !big[w]) return; const r = parseFloat(document.documentElement.style.fontSize), L = $('#left'), v = big[w], a = PHONE ? L.clientWidth - .4 * r : L.clientWidth - 1.1 * r, b = PHONE ? 3.4 * r : L.clientHeight - 3.1 * r, z = Math.floor(Math.min(a, b * v.W / v.H)); if (v.k !== z / v.W) v.size(z); const n = PHONE ? '' : Math.max(z, 9 * r) + 'px'; $('#see>header').style.width = $('#act').style.width = n; }
@@ -38,7 +40,7 @@ function title(w) {
 }
 function actBar() {
   const w = scr(); if (!w) return; const o = out(w), n = o.name, p = $('#see header p'), nm = title(w), ed = btn('编辑', 'edit', w); let st = '', c = '', b = '';
-  if (away()) { st = '没有连车机，先存在手机上'; b = ed; }
+  if (away()) { st = '演示数据'; b = ed; }
   else if (o.state === 'on') { st = '正在显示'; c = 'on'; b = ed + btn('收回', 'stop', w); }
   else if (o.state === 'trial') { st = '画面正常吗？' + Math.max(0, Math.ceil(o.left / 1000)) + ' 秒后自动收回'; c = 'ask'; b = btn('不正常', 'stop', w) + btn('正常，保留', 'confirm', w, 'go'); }
   else if (o.state === 'locked') { st = '已锁住：' + o.lock; c = 'no'; b = ed + btn('解锁', 'unlock', w, 'go'); }
@@ -62,6 +64,21 @@ function templates(w) {
     + (own && !kept || mine.length ? '<div class=cap>我的</div><div class="grid ' + (w === 'hud' ? 'hud' : '') + '">' + (own && !kept ? card('tpl', 'own', own.name || '自己拼的', mini(w, own), id === 'own', '<span class=none></span>') : '') + mine.map(q => card('mine', q.id, q.name, mini(w, q.layout) || thumb('blank'), same(q), cutB('mineDrop', q.id))).join('') + '</div>' : '')
     + (id === 'own' && own && Templates.get(w, own.base) ? '<div class=box>' + row('恢复模板', '改动不要了，换回“' + Templates.get(w, own.base).name + '”', btn('恢复', 'reset', w)) + '</div>' : '');
 }
+const demoBox = s => '<div class=box><h3>演示数据</h3>' + seg('demo', s.demo, (away() ? [] : [['', '关']]).concat([['drive', '行驶'], ['trail', '越野'], ['park', '停车']])) + '<p>' + (away() ? '没连车机时，画面上放的都是演示数据' : '离开应用或者开动以后自己关') + '</p></div>';
+/* 手机上：连的是哪台车，车机应用要不要更新 */
+function linkBox() {
+  const L = S.link || {}, u = S.carUp || {}, st = u.step || '', n = st === 'get' ? '正在下载 ' + u.ver : st === 'use' ? '正在传到车机' : st === 'hold' || st === 'told' ? u.ver + ' 已下载' : u.can ? '有新版 ' + u.ver : '';
+  return '<div class=box>' + row(L.on || L.old ? L.name : '连接车机', L.text, '', 'nLink') + (L.on ? row('传文件', '放进车机，也能看、删、改名', '', 'nFiles') + row('遥控中控屏', '看着车上的画面点', '', 'nRemote') : '')
+    + (u.now ? row('车机应用 ' + u.now, n, n ? btn('更新', 'carUp', '', u.skip ? '' : 'go') : '') : '') + '</div>';
+}
+/* 手机最上面那一条：连没连、有没有还没送过去的。返回 [样子, HTML] */
+function linkBar() {
+  const L = S.link || {}, u = S.unsent, g = S.sending, t = (b, s) => '<div class=x>' + (b ? '<b>' + esc(b) + '</b>　' : '') + esc(s) + '</div>';
+  if (g) return g.bad ? ['no', t(g.text, '')] : ['', '<div class=x>' + esc(g.text) + '<div class=bar><i style="width:' + Math.max(3, g.pct || 0) + '%"></i></div></div>'];
+  if (L.on && u) return ['no', t('手机上改过', u.join('、')) + btn('不要', 'unDrop', '', 'sm') + btn('送到车上', 'unSend', '', 'sm go')];
+  if (L.old) return ['no', t('车机应用太旧', '更新以后才能一起改') + btn('去更新', 'carUp', '', 'sm go')];
+  return L.on ? ['', t(L.name, '改了直接到车上')] : ['no', t(L.text || '没有连车机', u ? '改过的先存在手机上' : '先改好，连上再送过去') + btn('连接', 'nLink', '', 'sm')];
+}
 const MAPS = [['all', '整个屏'], ['left', '左边一半'], ['mid', '中间'], ['right', '右边一半']];
 const PAGE = {
   cluster(s) {
@@ -78,24 +95,24 @@ const PAGE = {
     return '<div class=box><h3>车身颜色</h3><div class=dots>' + names('paint').map(q => '<i data-do=paint data-v="' + q[0] + '" title="' + q[1] + '"' + ((s.paint || '') === q[0] ? ' class=on' : '') + ' style="background:' + (q[0] || 'linear-gradient(135deg,#f1f2f3 50%,#33383d 50%)') + '"></i>').join('') + '</div></div>'
       + '<div class=box><h3>车衣</h3><div class=grid>' + card('skin', '', '不贴', '', !on, '<span class=none>原色</span>') + sk.map(q => card('skin', q[0], q[1], skinPic(q[0]), skin === q[0])).join('') + card('skin', 'my', '自己的图片', s.wrap ? '/wrap?v=' + s.wrap : '', !skin && !!s.wrap, s.wrap ? '' : '<span class=none>选图片</span>') + '</div>'
       + (on ? line('贴在哪', seg('wrapHow', h, names('wrapHow'))) + rng('wrapSize', '大小', .3, 3, .05, s.wrapSize || 1) + (h === 'tile' ? '' : rng('wrapX', h === 'hood' ? '左右' : '前后', -1, 1, .02, s.wrapX || 0) + rng('wrapY', h === 'hood' ? '前后' : '上下', -1, 1, .02, s.wrapY || 0)) + (h === 'full' || h === 'door' ? row('两边对称', '图里有字就别开，右边的字会反', sw('wrapFlip', !!s.wrapFlip)) : '') + (!skin && s.wrap ? row('换一张图片', '', '', 'wrapPic') : '') : '') + '</div>'
-      + '<div class=box><h3>方向盘加热</h3>' + row(heat.busy ? '正在切换' : heat.on === true ? '开着' : heat.on === false ? '关着' : '不知道开没开', heat.service ? heat.msg || (heat.on == null ? '连上实车数据才知道' : 'P 挡停稳时能用') : '先在车机的无障碍设置里打开“座舱工坊”', heat.service ? btn(heat.on ? '关掉' : '打开', 'heat', heat.on ? '' : '1', heat.on ? '' : 'go', heat.busy || heat.on == null) : btn('去打开', 'heatSet', '', 'go')) + '</div>'
+      + (away() ? '' : '<div class=box><h3>方向盘加热</h3>' + row(heat.busy ? '正在切换' : heat.on === true ? '开着' : heat.on === false ? '关着' : '不知道开没开', heat.service ? heat.msg || (heat.on == null ? '连上实车数据才知道' : 'P 挡停稳时能用') : '先在车机的无障碍设置里打开“座舱工坊”', heat.service ? btn(heat.on ? '关掉' : '打开', 'heat', heat.on ? '' : '1', heat.on ? '' : 'go', heat.busy || heat.on == null) : btn('去打开', 'heatSet', '', 'go')) + '</div>')
       + '<div class=box><h3>车型</h3>' + CARS.concat(MINE.map(c => 'my.' + c.id)).map(id => row(carName(id), (tplOf[id] || {}).credit || (id.slice(0, 3) === 'my.' ? '自己导入的' : ''), (id.slice(0, 3) === 'my.' ? btn('删除', 'dropCar', id.slice(3), 'bad') : '') + (s.car === id ? '<span class=note>正在用</span>' : btn('使用', 'useCar', id)))).join('') + (PHONE ? '' : row('导入车型', '在电脑仿真器里做好，放进车机的 Download', btn('查找', 'carFiles'))) + '</div>'
-      + '<div class=box>' + row('坡度和侧倾', pose ? pose.state : '没有收到姿态数据', pose && pose.action ? btn(pose.action, 'source', '姿态') : '') + '</div>';
+      + (away() ? '' : '<div class=box>' + row('坡度和侧倾', pose ? pose.state : '没有收到姿态数据', pose && pose.action ? btn(pose.action, 'source', '姿态') : '') + '</div>');
   },
-  eyes: s => camPage() + mediaBox(s),
+  eyes: s => (away() ? '<div class=box>' + row('摄像头', '连上车机才能看', btn('连接', 'nLink')) + '</div>' : (PHONE ? '<div class=box>' + row('看摄像头', '一路一路大图看，也能四路一起看', '', 'nCams') + '</div>' : '') + camPage()) + mediaBox(s),
   set(s) {
-    if (deep === 'files') return back('文件') + filesPage(); const q = source('QNX 实车'), am = source('高德'), mu = source('音乐'), g = S.song || {}, L = S.link;
-    return (PHONE ? '<div class=box>' + row(L && L.on ? L.name : '车机', L ? L.text : '', '', 'nLink') + row('传文件', '', '', 'nFiles') + row('看车上的屏幕和数据', '', '', 'nMore') + '</div>' : '')
-      + '<div class=box><h3>数据和投屏</h3>' + (S.qnx ? row('实车数据', q ? q.state : '') : row('实车数据', '没有连接，画面上没有车速', btn('连接', 'qnx', '', 'go'))) + row('开机自动投屏', '只投点过“正常，保留”的屏', sw('auto', S.auto)) + row('离开应用时收回画面', S.fgOnly ? '回到应用再投上' : '切到别的应用，画面也留着', sw('fgOnly', S.fgOnly)) + '</div>'
-      + '<div class=box><h3>导航和音乐</h3>' + row('地图画面', s.mapOk ? s.mapMessage || '已允许' : s.mapMessage || '把中控屏上的地图放到仪表和 HUD', PHONE && !s.mapOk ? '' : s.mapOk ? btn('停止', 'mapStop') : btn('允许', 'mapAsk', '', 'go')) + row('转向、红绿灯、车道', am ? am.state : '等高德开始导航', btn('说明', 'navInfo', '', 'sm')) + row('歌名和歌词', mu ? mu.state : '还没有播放', mu && mu.action ? btn(mu.action, 'source', '音乐', 'go') : '') + row('联网找歌词', '播放器不给歌词时，按歌名去 lrclib.net 找', sw('lrc', g.online)) + '</div>'
+    if (deep === 'files') return back('文件') + filesPage(); const q = source('QNX 实车'), am = source('高德'), mu = source('音乐'), g = S.song || {}, lone = away();
+    return (PHONE ? linkBox() : '')
+      + (lone ? '' : '<div class=box><h3>数据和投屏</h3>' + (S.qnx ? row('实车数据', q ? q.state : '') : row('实车数据', '没有连接，画面上没有车速', btn('连接', 'qnx', '', 'go'))) + row('开机自动投屏', '只投点过“正常，保留”的屏', sw('auto', S.auto)) + row('离开应用时收回画面', S.fgOnly ? '回到应用再投上' : '切到别的应用，画面也留着', sw('fgOnly', S.fgOnly)) + '</div>'
+      + '<div class=box><h3>导航和音乐</h3>' + row('地图画面', s.mapOk ? s.mapMessage || '已允许' : s.mapMessage || '把中控屏上的地图放到仪表和 HUD', PHONE && !s.mapOk ? '' : s.mapOk ? btn('停止', 'mapStop') : btn('允许', 'mapAsk', '', 'go')) + row('转向、红绿灯、车道', am ? am.state : '等高德开始导航', btn('说明', 'navInfo', '', 'sm')) + row('歌名和歌词', mu ? mu.state : '还没有播放', mu && mu.action ? btn(mu.action, 'source', '音乐', 'go') : '') + row('联网找歌词', '播放器不给歌词时，按歌名去 lrclib.net 找', sw('lrc', g.online)) + '</div>')
       + '<div class=box>' + (PHONE ? '' : row('连接手机', '', '', 'pair') + row('文件', '看、删、移动车机里的文件', '', 'files')) + Tips.rows().map(r => '<div class="row tap" data-do=tip data-v=' + r.id + '><div class=x><b>' + esc(r.title) + '</b></div><small class="note' + (r.hot ? ' hot' : '') + '">' + esc(r.note || '') + '</small><i class=arr></i></div>').join('') + '</div>'
-      + '<div class=box>' + row('恢复原厂画面', '收回仪表和 HUD，清掉残影', btn('恢复', 'restoreAll', '', 'bad')) + (PHONE ? row('调试', '', '', 'dbg') : '') + '</div>';
+      + (lone ? demoBox(s) : '<div class=box>' + row('恢复原厂画面', '收回仪表和 HUD，清掉残影', btn('恢复', 'restoreAll', '', 'bad')) + (PHONE ? row('调试', '', '', 'dbg') : '') + '</div>');
   },
   debug(s) {
-    const heat = S.steerHeat || {}, pick = o => { const p = out(o).pick, q = (S.screens || []).filter(x => x.id === p)[0]; return row(out(o).name, q ? '屏 ' + q.id + '，' + q.w + '×' + q.h : '没有找到', btn('清残影', 'restore', o, 'sm') + btn('换一块', 'pick', o, 'sm')); };
-    return (PHONE ? back('调试') : '') + '<div class=box><h3>演示数据</h3>' + seg('demo', s.demo, [['', '关'], ['drive', '行驶'], ['trail', '越野'], ['park', '停车']]) + '<p>离开应用或者开动以后自己关</p></div><div class=box><h3>投到哪块屏</h3>' + pick('cluster') + pick('hud') + '</div>'
+    if (away()) return back('调试') + demoBox(s); const heat = S.steerHeat || {}, pick = o => { const p = out(o).pick, q = (S.screens || []).filter(x => x.id === p)[0]; return row(out(o).name, q ? '屏 ' + q.id + '，' + q.w + '×' + q.h : '没有找到', btn('清残影', 'restore', o, 'sm') + btn('换一块', 'pick', o, 'sm')); };
+    return (PHONE ? back('调试') : '') + demoBox(s) + '<div class=box><h3>投到哪块屏</h3>' + pick('cluster') + pick('hud') + '</div>'
       + (S.draw != null ? '<div class=box><h3>画法</h3>' + seg('draw', S.draw, [['', '自动'], ['soft', '兼容'], ['old', '旧版']]) + '<p>画面不正常才换，下次投屏生效</p></div>' : '') + '<div class=box><h3>数据来源</h3>' + (S.sources || []).map(q => row(q.name, q.state, q.action ? btn(q.action, 'source', q.name, 'sm') : '')).join('') + '</div>'
-      + '<div class=box><h3>方向盘加热的按钮</h3>' + row(heat.learned > 0 ? '已记下 ' + heat.learned + ' 步' : '自动找', heat.msg || '找不到按钮时，点“标定”，再去空调里手动按一次', (heat.learned > 0 ? btn('清除', 'heatClear', '', 'sm') : '') + btn(heat.learning ? '取消' : '标定', 'heatLearn', '', 'sm', !heat.service || heat.busy) + btn('控件', 'heatDump', '', 'sm', !heat.service || heat.busy)) + '</div>' + (PHONE ? '' : '<div class=box>' + row('采集、日志、信号', '', '', 'tools') + '</div>');
+      + '<div class=box><h3>方向盘加热的按钮</h3>' + row(heat.learned > 0 ? '已记下 ' + heat.learned + ' 步' : '自动找', heat.msg || '找不到按钮时，点“标定”，再去空调里手动按一次', (heat.learned > 0 ? btn('清除', 'heatClear', '', 'sm') : '') + btn(heat.learning ? '取消' : '标定', 'heatLearn', '', 'sm', !heat.service || heat.busy) + btn('控件', 'heatDump', '', 'sm', !heat.service || heat.busy)) + '</div><div class=box>' + (PHONE ? row('采集', '把车上的数据打成一个包，存到手机', '', 'nCapture') + row('车机记录', '', '', 'nLog') + row('信号', '', '', 'nData') : row('采集、日志、信号', '', '', 'tools')) + '</div>';
   }
 };
 
@@ -146,10 +163,10 @@ function needs(w) {
   const mu = source('音乐'), g = S.song || {}; if (!has('lyric') && !has('music')) return; if (mu && mu.action) return ask('要允许“读取通知”', '歌名、封面和歌词从播放器的通知里来。在打开的设置页里，把“座舱工坊”打开。', [['去允许', () => run({act: 'source', name: '音乐'}), 'go']], '先不用');
   if (has('lyric') && !g.asked) ask('联网找歌词？', '播放器自己不给歌词时，按歌名到 lrclib.net 找。歌名和歌手会发过去。', [['打开', () => run({act: 'lrc', on: true}), 'go']], '不用');
 }
-const NAV = '用高德地图车机版 9.5（公版），开始导航就有，不用另外设置。\n车上自带的高德不往外发这些数据，只能用“地图画面”。', openTab = t => { tab = t; deep = ''; $('#body').scrollTop = 0; if (t === 'car') carList(); draw(); };
+const NAV = '用高德地图车机版 9.5（公版），开始导航就有，不用另外设置。\n车上自带的高德不往外发这些数据，只能用“地图画面”。', openTab = t => { tab = t; deep = ''; try { history.replaceState(null, '', '?' + (PHONE ? 'phone=1&' : '') + 'tab=' + t); } catch (e) { /* 只是为了重新打开时还在这一页 */ } $('#body').scrollTop = 0; if (t === 'car') carList(); draw(); };
 const DO = Object.assign({
   tab: openTab, sub: v => { sub[tab] = v; $('#body').scrollTop = 0; draw(); }, up: () => { deep = ''; if (tab === 'debug') tab = 'set'; draw(); }, dbg: () => openTab('debug'), files: () => { deep = 'files'; $('#body').scrollTop = 0; draw(); filesIn(); }, media: () => Sheet.open({id: 'media', title: '图片和视频', on: DO, html: () => mediaBox(S.set, true)}), tip: v => Tips.open(v), navInfo: () => ask('转向、红绿灯、车道', NAV, [['知道了', null, 'go']], null),
-  set(v, el) { const k = el.dataset.k; if (k === 'demo') return run({act: 'demo', on: !!v, scene: v || 'drive'}); if (k === 'draw') return run({act: 'draw', v}); if (k === 'wrapHow') { web({wrapHow: v, wrapX: 0, wrapY: 0, wrapSize: 1}); return rig.wrapSee(v); } web({[k]: k === 'mediaSec' ? +v : v}); if (k === 'clusterNav' && v === 'map') mapAsk(); Sheet.paint(); },
+  set(v, el) { const k = el.dataset.k; if (k === 'demo') return run({act: 'demo', on: !!v, scene: v || 'drive'}); if (k === 'draw') return run({act: 'draw', v}); if (k === 'wrapHow') { web({wrapHow: v, wrapX: 0, wrapY: 0, wrapSize: 1}); return rig.wrapSee(v); } web({[k]: k === 'mediaSec' ? +v : v}); if (k === 'clusterNav' && v === 'map' && !away()) mapAsk(); Sheet.paint(); },
   sw(v) { if (v === 'auto') return run({act: 'auto', on: !S.auto}); if (v === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (v === 'lrc') return run({act: 'lrc', on: !(S.song || {}).online}); web({[v]: v === 'motion' ? S.set[v] === false : !S.set[v]}); },
   theme(v) { const again = S.set.theme === v && themed(); web(themed() && S.set.cluster ? {theme: v} : {theme: v, cluster: ''}); if (v === 'photo' && (again || !S.set.photo && !(S.media || []).length)) photoSet(); }, tpl(v) { web({[tab]: v}); needs(tab); }, mine(v) { const q = saved(tab).filter(x => x.id === v)[0]; if (q) { web({[tab]: 'own', [tab + 'Layout']: q.layout}); needs(tab); } },
   mineDrop: v => { const q = saved(tab).filter(x => x.id === v)[0]; if (q) ask('删除“' + q.name + '”？', '', [['删除', () => run({act: 'layoutDrop', id: v}), 'bad']]); }, reset: w => { const l = S.set[w + 'Layout'], b = l && l.base; if (b) ask('恢复成“' + Templates.get(w, b).name + '”？', '自己改过的就没有了。要留着，先在“编辑”里存成模板。', [['恢复', () => web({[w]: b, [w + 'Layout']: null}), 'go']]); }, hudReset: () => web({hudX: 0, hudY: 0, hudZoom: 1, hudDim: 1}),
@@ -162,7 +179,8 @@ const DO = Object.assign({
   heat: v => run({act: 'steerHeat', on: !!v}), heatSet: () => run({act: 'steerHeatSettings'}), heatLearn: () => run({act: 'steerHeatLearn', on: !(S.steerHeat && S.steerHeat.learning)}), heatClear: () => run({act: 'steerHeatClear'}), heatDump: () => run({act: 'steerHeatDump'}),
   useCar: v => web({car: v}), dropCar: v => ask('删除这个车型？', carName('my.' + v), [['删除', () => call({act: 'dropCar', id: v}).then(() => { carList(); poll(); }, e => say(e.error)), 'bad']]), carFiles: () => call({act: 'carFiles'}).then(r => listed({files: r.files || []}, '把 .car 文件放进车机的 Download 文件夹再来。', path => run({act: 'takeCar', path}, '已导入').then(carList)), e => say(e.error)),
   pickMedia: () => { if (S.pick) return call({act: 'pickMedia'}).then(r => listed(r, '把图片或视频放进车机的 Download 文件夹，或者用手机传过来。', path => run({act: 'takeMedia', path}, '已添加')), e => say(e.error)); chooser('image/jpeg,image/png,image/webp,image/gif,video/*,.mkv', true, addMedia); }, mediaUp: v => run({act: 'mediaMove', name: v, dir: -1}), mediaDrop: v => ask('删除“' + v + '”？', '', [['删除', () => run({act: 'mediaDrop', name: v}), 'bad']]),
-  nLink: () => run({act: 'open', page: 'link'}), nFiles: () => run({act: 'open', page: 'files'}), nMore: () => run({act: 'open', page: 'more'})
+  nLink: () => run({act: 'open', page: 'link'}), nFiles: () => run({act: 'open', page: 'files'}), nCams: () => run({act: 'open', page: 'cams'}), nRemote: () => run({act: 'open', page: 'remote'}), nCapture: () => run({act: 'open', page: 'capture'}), nLog: () => run({act: 'open', page: 'log'}), nData: () => run({act: 'open', page: 'data'}),
+  carUp: () => Tips.open('update', 'car'), unSend: () => run({act: 'unsent', do: 'send'}), unDrop: () => ask('手机上改的不要了？', '手机会换成车上现在的样子。', [['不要了', () => run({act: 'unsent', do: 'drop'}), 'bad']])
 }, FILE_DO, CAM_DO);
 function pairSheet() {
   let p = null, t = 0; const ask = (d, i) => call({act: 'pair', do: d || '', i}).then(r => { p = r; Sheet.paint('pair'); }, e => say(e.error)), tick = () => { clearTimeout(t); t = setTimeout(() => { if (Sheet.is('pair')) ask().then(tick); }, 1000); };
@@ -181,13 +199,13 @@ document.body.addEventListener('input', slide); document.body.addEventListener('
 let shown = '', barred = '', linked = ''; function draw() {
   document.querySelectorAll('#tabs button').forEach(b => { b.className = b.dataset.v === tab || PHONE && tab === 'debug' && b.dataset.v === 'set' ? 'on' : ''; }); if (!S || !PICKS) return; document.documentElement.style.setProperty('--ac', TINT[S.set.theme] || '#ff9a2e'); stage(); actBar(); rig.set(S.set);
   if (!busy) { const h = PAGE[tab](S.set); if (h !== shown) { const e = $('#body'), y = e.scrollTop; e.innerHTML = shown = h; e.scrollTop = y; } } const b = deep === 'files' ? filesBar() : ''; if (b !== barred) { barred = b; $('#bar').innerHTML = b; $('#bar').className = b ? 'on' : ''; }
-  if (PHONE) { const L = S.link || {}, t = '<div class=x>' + (L.on ? '<b>' + esc(L.name) + '</b>　改了直接到车上' : '<b>没有连车机</b>　先改好，连上再送过去') + '</div>' + (L.on ? '' : btn('连接', 'nLink', '', 'sm')); if (t !== linked) { linked = t; $('#link').innerHTML = t; $('#link').className = L.on ? '' : 'no'; } } Sheet.paint();
+  if (PHONE) { const t = linkBar(); if (t[1] !== linked) { linked = t[1]; $('#link').innerHTML = t[1]; $('#link').className = t[0]; } } Sheet.paint();
 }
 let pt = 0, heard = null; function poll() {
-  clearTimeout(pt); return Promise.all([call({act: 'state'}), PICKS || call({act: 'looks'})]).then(a => { const first = !S, r = a[0], q = r.say; PICKS = a[1]; S = r; if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); filesTick(); Tips.tick(); Editor.tick(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#e').textContent = S ? '' : e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.job && !S.job.over || S.tell && S.tell.busy || S.outs.some(o => o.state === 'trial') || S.up && S.up.step || S.steerHeat && (S.steerHeat.busy || S.steerHeat.learning)) ? 300 : 1000); });
+  clearTimeout(pt); return Promise.all([call({act: 'state'}), PICKS || call({act: 'looks'})]).then(a => { const first = !S, r = a[0], q = r.say, was = away(); PICKS = a[1]; S = r; if (!first && was !== away()) carList(); if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); filesTick(); Tips.tick(); Editor.tick(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#e').textContent = S ? '' : e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.sending || S.carUp && S.carUp.step || S.job && !S.job.over || S.tell && S.tell.busy || S.outs.some(o => o.state === 'trial') || S.up && S.up.step || S.steerHeat && (S.steerHeat.busy || S.steerHeat.learning)) ? 300 : 1000); });
 }
 let it = 0; function loop(now) {
-  requestAnimationFrame(loop); if (window.held || document.hidden) return; Live.frame(); const v = big[scr()]; if (v && !Editor.on) v.tick(now, D); if (Editor.on) Editor.frame(now); else rig.frame(now, D);
+  requestAnimationFrame(loop); if (window.held || document.hidden) return; Live.frame(); const v = big[scr()]; if (still() !== stood) { stood = !stood; stage(); } if (v && !Editor.on) v.tick(now, D); if (Editor.on) Editor.frame(now); else if (!stood) rig.frame(now, D);
   /* 手机和车机可能同时在改：那边推来的新设置马上用上 */
   if (S && Live.set && !busy && !fresh && !Editor.on && now - it > 200) { it = now; let diff = false; for (const k in Live.set) if (JSON.stringify(Live.set[k]) !== JSON.stringify(S.set[k])) { diff = true; break; } if (diff) { const ver = S.set.mediaVer; S.set = Object.assign({}, S.set, Live.set); if (ver !== S.set.mediaVer) poll(); else draw(); } }
 }

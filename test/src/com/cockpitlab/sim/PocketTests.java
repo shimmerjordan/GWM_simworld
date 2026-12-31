@@ -11,6 +11,7 @@ import com.cockpitlab.core.sig.Sig;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -88,14 +89,15 @@ final class PocketTests {
                 f.set("photo", "123");
                 byte[] big = NetTests.rnd(600_000);
                 big[0] = 'R'; big[1] = 'I'; big[8] = 'W'; big[9] = 'E';
-                f.p.put("wrap", "", NetTests.src(big), null);
-                f.p.put("media", "路.mp4", NetTests.src(big), null);
+                String b64 = Base64.getEncoder().encodeToString(big);
+                f.ask("save", "kind", "wrap", "at", 0, "last", true, "data", b64);
+                f.set("wrap", "456", "wrapSkin", "");
+                f.ask("save", "kind", "media", "name", "路.mp4", "at", 0, "total", big.length, "last", true, "data", b64);
                 f.ask("layoutSave", "screen", "hud", "name", "家里做的", "layout", layout());
                 f.car = r.cli;
                 Map<String, Object> s = f.ask("state");
                 eq(true, Json.obj(s.get("link")).get("on"));
                 eq("手机的版本", s.get("version"));
-                eq(r.c.pf.version(), s.get("carVersion"));
                 eq("offroad", Json.obj(s.get("set")).get("theme"));
                 yes(Json.arr(s.get("unsent")).size() >= 4, "没说有没送的：" + s.get("unsent"));
                 // 没点之前车上的不动，手机里的也不能被车上的盖掉
@@ -129,7 +131,7 @@ final class PocketTests {
                 eq("77", f.home().web().get("photo"));
                 yes(new File(Garage.dir(f.home()), "photo").length() > 5, "背景没抄下来");
                 eq("车上的", Json.obj(f.home().layouts().get(0)).get("name"));
-                f.p.put("media", "b.jpg", NetTests.src(new byte[]{(byte) 0xff, (byte) 0xd8, 1, 2}), null);
+                f.ask("save", "kind", "media", "name", "b.jpg", "at", 0, "total", 4, "last", true, "data", Base64.getEncoder().encodeToString(new byte[]{(byte) 0xff, (byte) 0xd8, 1, 2}));
                 eq(1, r.c.media.list().size());
                 eq(0, f.home().media.list().size());
                 Pocket.Got x = f.p.file("/media/b.jpg", 2);
@@ -160,6 +162,29 @@ final class PocketTests {
                 eq(401, NetTests.code(() -> no.text("/api/page", "{\"act\":\"state\"}", 5000)));
                 eq(401, NetTests.code(() -> no.open("/api/live?after=0", 3000)));
                 eq(401, NetTests.code(() -> no.part("/api/res?at=/photo", 0)));
+                f.quit();
+                r.stop();
+            });
+            g.test("使用声明、使用引导看没看过，手机和车机各记各的", () -> {
+                NetTests.Rig r = new NetTests.Rig().pair();
+                r.c.prefs.set("noticed", r.c.pf.version());
+                r.c.prefs.set("guided", true);
+                Phone f = new Phone();
+                f.car = r.cli;
+                Map<String, Object> s = f.ask("state");
+                eq(true, s.get("notice"));
+                eq(false, s.get("guided"));
+                f.ask("noticed");
+                f.ask("guided");
+                s = f.ask("state");
+                eq(false, s.get("notice"));
+                eq(true, s.get("guided"));
+                r.c.prefs.set("guided", false);
+                f.car = null;
+                s = f.ask("state");
+                eq(false, s.get("notice"));
+                eq(true, s.get("guided"));
+                eq(false, r.c.prefs.bool("guided", false));
                 f.quit();
                 r.stop();
             });

@@ -9,6 +9,8 @@ const LOOKS = {
   lockF: ['#5b6168', .8, 0, .4, 0], lockC: ['#5b6168', .8, 0, .4, 0], lockR: ['#5b6168', .8, 0, .4, 0], engine: ['#7b828a', .8, 0, .4, 0], motor: ['#3f7fb0', .7, .3, .35, 0], trim: ['#17191b', 0, .15, .62, 0]
 };
 const EMIT = {drl: ['#eaf6ff', 2.6], low: ['#fff4e0', 3.4], high: ['#f2f8ff', 3.6], turnL: ['#ff8a10', 2.8], turnR: ['#ff8a10', 2.8], tail: ['#ff1410', 1.5], brake: ['#ff1812', 3.2], back: ['#ffffff', 2.6]};
+/* 显存被系统收走，画布里的东西全没了：重新打开这一页最省事。十分钟里最多三次，免得一直闪 */
+function glAgain() { const l = (window.name.match(/^gl (.*)$/) || ['', ''])[1].split(' ').filter(t => t && Date.now() - t < 6e5); if (l.length > 2) return; window.name = 'gl ' + l.concat(Date.now()).join(' '); location.reload(); }
 function Car3D(canvas, opt) {
   opt = opt || {};
   const G = Gl(canvas, opt.gl); if (!G) return null;
@@ -97,8 +99,8 @@ function Car3D(canvas, opt) {
     compile();
   };
   function sharp() { const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4)); }
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); me.ready = false; me.lost = true; });
-  canvas.addEventListener('webglcontextrestored', () => { me.lost = false; if (data) location.reload(); });
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); me.ready = false; me.lost = true; setTimeout(() => { if (me.lost && data) glAgain(); }, 4000); });
+  canvas.addEventListener('webglcontextrestored', () => { me.lost = false; if (data) glAgain(); });
   compile();
 
   const I = M4.id();
@@ -281,4 +283,16 @@ function Car3D(canvas, opt) {
     gl.depthMask(true); if (G.keep) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
   return me;
+}
+/* 读车型文件。自己导入的只在车机里，手机没连着时先用坦克 400 顶着，过几秒再去要。
+   CarFile(前缀, 车, 好了(车型的文字), 不行(原因)) 返回 load(编号)，每一帧都可以叫 */
+function CarFile(base, car, done, bad) {
+  let want = '', have = '', t = 0; const mine = id => id.slice(0, 3) === 'my.';
+  const read = id => { const at = base + (mine(id) ? 'cars/' + id.slice(3) : 'web/models/' + id) + '/'; return Promise.all([fetch(at + 'model.bin').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }), mine(id) ? {} : fetch(at + 'template.json').then(r => r.json()).catch(() => ({}))]); };
+  const put = (id, r) => { have = id; car.load(r[0], r[1]); done(r[1]); };
+  const go = id => read(id).then(r => { if (want === id) put(id, r); }, e => {
+    if (want !== id) return; if (!mine(id)) return bad(id, e); t = setTimeout(() => { if (want === id) go(id); }, 8000);
+    if (have !== 'tank400') return read('tank400').then(r => { if (want === id && have !== id) put('tank400', r); });
+  }).catch(e => bad(id, e));
+  return id => { if (want === id) return; want = id; clearTimeout(t); go(id); };
 }

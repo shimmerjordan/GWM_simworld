@@ -51,7 +51,7 @@ c+=vec3(1.,.80,.52)*(exp(-su/15.)*1.15+exp(-su/90.)*.34+exp(-su/330.)*.20)*(1.-.
 float pl=mod(uT*11.,2500.)-200.;c+=vec3(1.,.95,.9)*exp(-dot(s-vec2(pl,70.+pl*.02),s-vec2(pl,70.+pl*.02))*.25)*(.25+step(.86,fract(uT*.7)));
 c*=min(1.,hi/max(c.r,.01));return min(c,vec3(1.,.97,.89));}`,
       move: {
-        src: 'props.webp', f: V.f, h: V.h, x: V.x, y: V.y, far: 250, near: 1.4, thick: 135, haze: .94, 
+        src: 'props.webp', f: V.f, h: V.h, x: V.x, y: V.y, far: 250, near: 1.4, thick: 135, haze: .94,
         tint: 'float e=smoothstep(.66,.95,max(c.r,max(c.g,c.b))/max(c.a,.01));c.rgb*=vT.w*mix(vec3(1.04,.90,.88),vec3(.56,.42,.66),uC.z);c.rgb+=c.rgb*e*vK.y*(.16+1.5*uC.z);',
         rows: []
       }
@@ -69,8 +69,8 @@ c*=min(1.,hi/max(c.r,.01));return min(c,vec3(1.,.97,.89));}`,
       else if (D.off || D.four === '4L') [['前桥', D.lockF], ['中央', D.lockC], ['后桥', D.lockR]].forEach((k, i) => { P2.rr(g, M.x + i * 104, M.y - 42, 98, 34, 6); g.fillStyle = k[1] ? YE : 'rgba(12,10,26,.72)'; g.fill(); P2.t(g, k[0], M.x + 49 + i * 104, M.y - 24, 20, k[1] ? '#231500' : '#d9cfe6'); });
       /* 右上：星级、钟、绿色的总里程 */
       for (let i = 0; i < 5; i++) star(g, 1444 + i * 45, 152, i < st, on); P2.t(g, D.clock, 1682, 204, 44, WH, N({a: 'r', max: 200})); P2.t(g, (D.odo == null ? '-------' : ('0000000' + Math.round(D.odo)).slice(-7)) + ' km', 1708, 250, 36, GN, N({a: 'r', max: 270})); P2.t(g, '本次 ' + P2.n(D.trip, 1), 1708, 288, 21, WH, L({a: 'r'})); P2.t(g, D.air, 1572, 288, 21, '#ffd9c2', L({a: 'r'}));
-      /* 右下：现在的路、挡位、模式 */
-      if (D.nav.cur) P2.t(g, D.nav.cur, 1654, 436, 24, '#ffe2c4', L({a: 'r', max: 300})); P2.t(g, D.pw.name, 1336, 470, 19, '#f3dcea', L({a: 'l'})); P2.t(g, q ? q + (D.gearN || '') : '--', 1336, 552, 62, q === 'R' ? RD : YE, N({a: 'l', max: 92})); P2.t(g, (D.mode || '--') + ' · ' + (D.four || '--') + ' · ' + (D.hyb || '--'), 1336, 610, 21, WH, L({a: 'l', max: 196})); P2.t(g, 'km/h', 1652, 612, 24, WH, N({a: 'r', line: [K, 5]}));
+      /* 右下：现在的路、挡位、模式。中间夹着方向盘加热的小牌子，开着时上下让开一点 */
+      if (D.nav.cur) P2.t(g, D.nav.cur, 1654, 436, 24, '#ffe2c4', L({a: 'r', max: 300})); P2.t(g, D.pw.name, 1336, 470, 19, '#f3dcea', L({a: 'l'})); P2.t(g, q ? q + (D.gearN || '') : '--', 1336, D.steerHeat ? 545 : 552, 62, q === 'R' ? RD : YE, N({a: 'l', max: 92})); P2.t(g, (D.mode || '--') + ' · ' + (D.four || '--') + ' · ' + (D.hyb || '--'), 1336, D.steerHeat ? 615 : 610, 21, WH, L({a: 'l', max: 196})); P2.t(g, 'km/h', 1652, 612, 24, WH, N({a: 'r', line: [K, 5]}));
       /* 底下一句话：提醒最先，其次怎么走 */
       const Y = 618; if (w.length) { P2.icon(g, 'warn', 960 - Math.min(330, P2.w(g, w.slice(0, 3).join('，'), 27, T) / 2) - 26, Y - 1, 28, YE); say(g, [[w.slice(0, 3).join('，'), YE]], 960, Y, 27, 640); }
       else if (q === 'R') say(g, n && n.icon === 'rear' ? [['倒车，后方 ', WH], [n.dist.toFixed(1) + ' m', n.dist < .5 ? RD : YE]] : [['倒车', WH]], 960, Y, 27, 640);

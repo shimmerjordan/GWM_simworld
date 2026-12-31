@@ -6,7 +6,7 @@ function Rig(host) {
   host.classList.add('rig'); const hold = mk('div', 'hold'), cv = document.createElement('canvas'), tags = mk('div', 'tags'), head = mk('div', 'rhead'), spd = mk('div', 'rspd'), foot = mk('div', 'rfoot'); cv.className = 'c'; hold.appendChild(cv);
   foot.innerHTML = '<div class=rview></div><div class=rinfo></div>'; const views = foot.firstChild, info = foot.lastChild;
   const LOOK = {sky: '#667f98', hor: '#dce6f0', gnd: '#1b2026', key: '#fffaf2', keyDir: [-.48, .78, .42], box: 1.55, exposure: 1.06, g: [0, 0, 1, 0], c0: '#191e24', c1: '#eef4fa', c2: '#2d333a', fade: [6, 24, .8, 1], shadow: 1, reflect: 0, other: '#76808a'}, ROAD = {g: [1, .7, 1, 0], c0: '#2b333b', c1: '#eef4f9', fade: [18, 80, 1.12, 1]};
-  let car = null, dress = null, face = cv, model = '', way = 0, q = 1, fr = 0, ft = 0, seen = 0, hand = -1e9, xray = 0, set = null, last = 0, textAt = 0, bad = ''; const cam = {yaw: .7, pitch: .13, dist: 9.6, at: [0, .92, 0], fov: .5, hor: null, sx: 0, sy: .16}, to = Object.assign({}, cam);
+  let car = null, dress = null, load = null, face = cv, way = 0, q = 1, fr = 0, ft = 0, seen = 0, hand = -1e9, xray = 0, set = null, last = 0, textAt = 0, bad = ''; const cam = {yaw: .7, pitch: .13, dist: 9.6, at: [0, .92, 0], fov: .5, hor: null, sx: 0, sy: .16}, to = Object.assign({}, cam);
   const VIEWS = [['auto', '自动'], ['front', '车头'], ['left', '左侧'], ['right', '右侧'], ['back', '车尾'], ['top', '俯视'], ['xray', '底盘']], POSE = {front: [2.75, .1], left: [-1.57, .05], right: [1.57, .05], back: [.42, .12], top: [.0, 1.25], xray: [.8, .42]};
   const near = (a, b) => a + ((b - a + Math.PI) % TAU2 + TAU2) % TAU2 - Math.PI, mark = () => Array.from(views.children).forEach(b => { b.className = b.dataset.v === me.mode ? 'on' : ''; });
   views.innerHTML = VIEWS.map(v => '<button data-v=' + v[0] + '>' + v[1] + '</button>').join(''); views.onclick = e => { if (e.target.dataset.v) me.see(e.target.dataset.v); };
@@ -19,9 +19,8 @@ function Rig(host) {
   hold.addEventListener('pointermove', e => { const p = pts[e.pointerId]; if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1], k = Object.keys(pts), z = 1100 / Math.max(500, hold.clientWidth); p[0] = e.clientX; p[1] = e.clientY; hand = performance.now(); if (k.length === 1) { to.yaw -= dx * .006 * z; vel = -dx * .006 * z; to.pitch = Math.max(.02, Math.min(1.4, to.pitch + dy * .005 * z)); } else { const a = pts[k[0]], b = pts[k[1]], g = Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1])); if (gap) zoom(gap / g); gap = g; } });
   const up = e => { delete pts[e.pointerId]; gap = 0; }; hold.addEventListener('pointerup', up); hold.addEventListener('pointercancel', up); hold.addEventListener('wheel', e => { zoom(e.deltaY > 0 ? 1.08 : .926); hand = performance.now(); free(); e.preventDefault(); }, {passive: false}); hold.addEventListener('dblclick', () => me.see('auto'));
   function open() {
-    if (car || bad) return; try { face = Soft.view(cv, true); face.style.width = face.style.height = ''; car = Car3D(cv); if (!car) throw new Error('这台机器的网页内核不支持三维'); dress = Wrap(car, '/'); fetch('/web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; bad = e.message; hold.innerHTML = '<p class=rbad>三维车显示不了：' + Sheet.esc(e.message) + '</p>'; }
+    if (car || bad) return; try { face = Soft.view(cv, true); face.style.width = face.style.height = ''; car = Car3D(cv); if (!car) throw new Error('这台机器的网页内核不支持三维'); dress = Wrap(car, '/'); load = CarFile('/', car, () => { seen = 0; }, (id, e) => Sheet.say('车模打不开：' + e.message)); fetch('/web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; bad = e.message; hold.innerHTML = '<p class=rbad>三维车显示不了：' + Sheet.esc(e.message) + '</p>'; }
   }
-  function load(id) { if (!car || model === id) return; model = id; const my = id.slice(0, 3) === 'my.', at = my ? '/cars/' + id.slice(3) + '/' : '/web/models/' + id + '/'; Promise.all([fetch(at + 'model.bin').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }), my ? null : fetch(at + 'template.json').then(r => r.json()).catch(() => null)]).then(r => { if (model === id) { car.load(r[0], r[1]); seen = 0; } }).catch(e => Sheet.say('车模打不开：' + e.message)); }
   function size() { if (Soft.three) q = q < 1 ? .5 : 1; const w = Math.round(hold.clientWidth * q), h = Math.round(hold.clientHeight * q); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } }
   const SIDE = {doorFL: -2.25, doorRL: -.95, doorFR: 2.25, doorRR: .95, tail: .5, hood: 2.75};
   function shoot(D, dt, now) {
@@ -50,7 +49,7 @@ function Rig(host) {
   me.set = s => { set = s; }; me.show = on => { me.on = on; host.style.display = on ? '' : 'none'; if (on) { open(); last = 0; } };
   me.frame = function (now, D) {
     if (!me.on || document.hidden) return; const idle = !(D.real > 0) && now - hand > 1500 && !D.anyOpen && me.mode !== 'auto'; if (idle && q < 1) q = 1; if (idle && now - last < 90) return; const dt = Math.min(.1, (now - last) / 1000 || .016); last = now;
-    if (set) { load(set.car || 'tank400'); if (dress) dress(set); } three(D, dt, now); if (now - textAt > 200) { textAt = now; text(D); }
+    if (set && car) { load(set.car || 'tank400'); dress(set); } three(D, dt, now); if (now - textAt > 200) { textAt = now; text(D); }
     fr++; if (now - ft > 1000) { const f = fr * 1000 / (now - ft); fr = 0; ft = now; me.fps = Math.round(f); if (seen++ > 3 && !idle) { if (f < 30 && q > .8) q = Math.max(.8, +(q - .05).toFixed(2)); else if (f > 44 && q < 1) q = Math.min(1, +(q + .05).toFixed(2)); } }
   };
   mark(); host.style.display = 'none'; return me;
