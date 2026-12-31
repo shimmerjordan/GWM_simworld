@@ -263,8 +263,10 @@ def car():
     say(s.get('version') == new and s['up'].get('back') == v and '界面一直没有出来' in s['up'].get('fault', ''), '界面出不来的新版，也自己退了回来', str(s.get('up')))
     c.do('update', do='ok')
 
-    # 清单变了，只能走系统的安装界面
+    # 清单变了，只能走系统的安装界面。那时仪表刚投上，系统把应用收掉不能算出事
     v = site.offer('moved')
+    c.do('project', out='cluster', display=at, parked=True)
+    look(on, 10)
     sh(f'appops set --user {me} {CAR} REQUEST_INSTALL_PACKAGES allow')
     c.do('update', do='look')
     look(lambda s: s['up'].get('ask'), 20)
@@ -276,9 +278,10 @@ def car():
     if press('(?i)install|update|安装|更新|继续', 15, must=False):
         until(lambda: installed(CAR), lambda x: x == v, 60)
         say(installed(CAR) == v, '在安装界面上点了，就装上了', installed(CAR))
+        s = look(lambda s: s['version'] == v and on(s), 40)
+        say(s.get('version') == v, '不用点“打开”，新版自己起来了', str(s.get('version')))
+        say(on(s), '仪表刚投上就换版本，换完自己投回去了', str(s.get('outs')))
         sh('am start -W ' + home)
-        s = look(lambda s: s['version'] == v, 40)
-        say(s.get('version') == v, '装上的就是现在跑的', str(s.get('version')))
         time.sleep(2)
         say(not runas('ls no_backup/run').strip().endswith('.apk'), '以前自己换上的安装包删掉了', runas('ls no_backup/run'))
     clean()

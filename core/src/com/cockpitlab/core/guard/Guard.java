@@ -13,7 +13,9 @@ import java.util.Map;
  * 1. 每次开窗前先把“正要投到哪块屏”落盘。之后车机重启或应用崩溃，下次启动就能看见这个标记，
  *    知道是哪一步出的事，并把那块屏锁住，不会再自动投。
  * 2. 没有确认过的屏只能试投，时间到自动收回。
- * 3. 应用短时间内连续起不来，进入安全模式：不投屏、不连车辆接口，只留日志和调试。主动退出、升级应用不算。
+ * 3. 应用短时间内连续起不来，进入安全模式：不投屏、不连车辆接口，只留日志和调试。
+ *
+ * 主动退出、换版本都不算出事：换版本时系统会先把正在跑的收掉。
  */
 public final class Guard {
     public static final String OFF = "off";
@@ -90,9 +92,11 @@ public final class Guard {
                 double sec = (Json.num(m, "beatUp", 0) - Json.num(m, "openUp", 0)) / 1000.0;
                 // 看门狗退出前写下的原因；空的说明是突然没的
                 String why = Json.str(m, "why", "");
-                if (stable) {
+                boolean swapped = !rebooted && why.isEmpty() && replaced();
+                if (stable || swapped) {
                     String s = label(o.name) + "：上次稳定运行后";
-                    if (why.isEmpty()) notes.add(s + (rebooted ? "随车机关机结束" : "应用退出"));
+                    if (swapped) notes.add(label(o.name) + "：上次用着的时候换了版本");
+                    else if (why.isEmpty()) notes.add(s + (rebooted ? "随车机关机结束" : "应用退出"));
                     else findings.add(s + why + "，应用自己退出了");
                     prefs.set("mark." + o.name, null);
                 } else if (o.name.equals(LINK) && !why.isEmpty()) {
@@ -107,7 +111,7 @@ public final class Guard {
                     boolean link = o.name.equals(LINK);
                     lock = (link ? "上次连接车辆接口，" : "上次投到显示屏 " + d + "，") + (!why.isEmpty() ? why + "，应用自己退出，把原车画面还了回来。"
                             : (sec < 1.5 ? link ? "刚连上" : "刚打开窗口" : "大约 " + Math.round(sec) + " 秒后")
-                            + (rebooted ? "车机就重启了。自己熄火的话" : "应用就退出了。刚更新过应用的话") + "可以直接解除。");
+                            + (rebooted ? "车机就重启了。自己熄火的话，可以直接解除。" : "应用就退出了。"));
                     findings.add(label(o.name) + "：" + lock);
                     prefs.set("mark." + o.name, null, "lock." + o.name, lock, "trust." + o.name, null, "good." + o.name, null, "bad." + o.name, null);
                     if (!link) prefs.set("auto", Boolean.FALSE);
@@ -118,6 +122,13 @@ public final class Guard {
                 o.lockReason = lock;
             }
         }
+    }
+
+    /** 上次启动以后换过版本 */
+    private boolean replaced() {
+        List<Object> l = Json.arr(prefs.raw("starts"));
+        String was = l.isEmpty() ? "" : Json.str(Json.obj(l.get(l.size() - 1)), "app", "");
+        return !was.isEmpty() && !was.equals(clock.installId());
     }
 
     private void noteStart() {

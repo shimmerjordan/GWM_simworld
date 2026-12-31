@@ -439,6 +439,38 @@ final class CoreTests {
                 run(u, c, 5);
                 yes(guard(d, c).out("cluster").lockReason.contains("应用就退出了"), "没分清");
             });
+            g.test("投上不久就换版本：不算出事，不锁，还认得那块屏；换版本前后车机重启过，照旧锁", () -> {
+                File d = tmp();
+                Clk c = new Clk();
+                Guard u = guard(d, c);
+                u.beginLink();
+                u.begin("cluster", 2, S2, true, false);
+                u.confirm("cluster");
+                run(u, c, 14);
+                c.app = "2";
+                Guard v = guard(d, c);
+                eq(Guard.OFF, v.out("cluster").state);
+                yes(v.trusted("cluster", S2), "信任丢了");
+                yes(new Prefs(new File(d, "s.json")).bool("auto", true), "开机自动投被关掉了");
+                eq(List.of(), v.findings());
+                yes(v.notes().contains("仪表：上次用着的时候换了版本") && v.notes().contains("车辆接口：上次用着的时候换了版本"), "" + v.notes());
+                eq(Guard.ON, v.begin("cluster", 2, S2, true, false));
+                run(v, c, 14);
+                c.app = "3";
+                c.reboot();
+                eq(Guard.LOCKED, guard(d, c).out("cluster").state);
+            });
+            g.test("卡住退出以后再换版本，照旧锁", () -> {
+                File d = tmp();
+                Clk c = new Clk();
+                Guard u = guard(d, c);
+                u.begin("cluster", 2, S2, true, false);
+                u.confirm("cluster");
+                run(u, c, 14);
+                u.leaving("界面 9 秒没有响应");
+                c.app = "2";
+                eq(Guard.LOCKED, guard(d, c).out("cluster").state);
+            });
             g.test("稳定两分钟后熄火不算事故", () -> {
                 File d = tmp();
                 Clk c = new Clk();

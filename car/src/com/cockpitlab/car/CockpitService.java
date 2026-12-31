@@ -14,10 +14,10 @@ import com.cockpitlab.core.Cockpit;
 
 /** 前台服务：切到别的应用后，投出去的画面和手机调试还能继续。没事可做就自己退出。 */
 public final class CockpitService extends Service {
-    static final String AUTO = "auto", QUIT = "quit";
+    static final String AUTO = "auto", SWAP = "swap", QUIT = "quit";
     private static final String CH = "run";
     /** 开机后等系统和仪表都稳定了再投 */
-    private static final long AUTO_DELAY = 20000;
+    private static final long AUTO_DELAY = 20000, SWAP_DELAY = 4000;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private Cockpit c;
@@ -41,11 +41,12 @@ public final class CockpitService extends Service {
         String a = i == null ? null : i.getAction();
         if (QUIT.equals(a)) { finish(); return START_NOT_STICKY; }
         // 没有带话的，是系统把被收走的服务重新拉了起来，画面也要跟着回来
-        boolean back = i == null && c.autoEnabled();
-        if ((AUTO.equals(a) || back) && !autoPending) {
+        boolean back = i == null && c.autoEnabled(), swap = SWAP.equals(a);
+        if ((AUTO.equals(a) || swap || back) && !autoPending) {
             autoPending = true;
-            c.box.step("自动投屏", (back ? "应用被系统重新拉起，" : "车机刚开机，") + AUTO_DELAY / 1000 + " 秒后投");
-            h.postDelayed(() -> { autoPending = false; c.autoProject(); }, AUTO_DELAY);
+            long wait = swap ? SWAP_DELAY : AUTO_DELAY;
+            c.box.step("自动投屏", (back ? "应用被系统重新拉起，" : swap ? "刚换好新版，" : "车机刚开机，") + wait / 1000 + " 秒后投");
+            h.postDelayed(() -> { autoPending = false; c.autoProject(); }, wait);
         }
         return START_STICKY;
     }
