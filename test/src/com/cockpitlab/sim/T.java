@@ -63,9 +63,12 @@ final class T {
         throw new AssertionError("应抛 " + type.getSimpleName() + "，却没有出错");
     }
 
+    /** GitHub 的机器时快时慢，卡时间的地方都放宽这么多倍 */
+    static final int SLOW = System.getenv("GITHUB_ACTIONS") == null ? 1 : 3;
+
     /** 等条件成立，最多 ms 毫秒 */
     static void await(String what, long ms, Callable<Boolean> c) throws Exception {
-        long end = System.nanoTime() + ms * 1000000;
+        long end = System.nanoTime() + ms * 1000000 * SLOW;
         while (System.nanoTime() < end) { if (c.call()) return; Thread.sleep(15); }
         throw new AssertionError("等了 " + ms + " 毫秒还没有：" + what);
     }

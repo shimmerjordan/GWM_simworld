@@ -305,7 +305,7 @@ final class CapTests {
                     eq(1, d.asked);
                     long t = System.nanoTime();
                     fails(IOException.class, () -> Adb.open("127.0.0.1", d.port(), k, 60000, () -> System.nanoTime() - t < 500_000_000L, () -> { }));
-                    yes(System.nanoTime() - t < 3_000_000_000L, "叫停后还在等");
+                    yes(System.nanoTime() - t < 3_000_000_000L * SLOW, "叫停后还在等");
                 }
                 yes(fails(IOException.class, () -> Adb.open("127.0.0.1", 1, Peek.key(new File(tmp(), "k")), 1000, ON, () -> { })).getMessage().contains("没有开"), "没说没开");
             });

@@ -263,7 +263,7 @@ final class AroundLive {
                     await("退出登录", 4000, () -> c.q.logins() == 0);
                     Phone b = c.phone(4);
                     b.more(20);
-                    yes(b.first < 500, "后来的等了 " + b.first + " 毫秒");
+                    yes(b.first < 500 * SLOW, "后来的等了 " + b.first + " 毫秒");
                     b.whole();
                     eq(1, c.q.recorded.get());
                     System.out.println("  环视 第一个看的 " + a.first + " 毫秒（录像程序自己要 " + c.q.cam.warm + "），后来的 " + b.first + " 毫秒");
@@ -429,7 +429,7 @@ final class AroundLive {
                     a.more(5);
                     long t = System.nanoTime();
                     c.s.quit();
-                    yes(System.nanoTime() - t < 1500000000L, "退出卡了 " + (System.nanoTime() - t) / 1000000 + " 毫秒");
+                    yes(System.nanoTime() - t < 1500000000L * SLOW, "退出卡了 " + (System.nanoTime() - t) / 1000000 + " 毫秒");
                     await("停掉", 5000, () -> c.q.recording() == 0);
                     await("退出登录", 3000, () -> c.q.logins() == 0);
                 }

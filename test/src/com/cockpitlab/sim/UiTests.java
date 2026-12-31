@@ -106,8 +106,8 @@ final class UiTests {
                 sees(s, "先选一块屏");
                 tap(s, "屏 2");
                 tap(s, "试投 15 秒");
-                // 电脑很忙时，保护标记可能一时存不进去，那就不投。和人一样再点一次
-                for (int i = 0; i < 3 && Guard.OFF.equals(state(s, "cluster")); i++) { Thread.sleep(500); tap(s, "试投 15 秒"); }
+                // 电脑很忙时，保护标记可能一时存不进去，那就不投；车速隔得太久，还会先问停好没有。和人一样再点一次
+                for (int i = 0; i < 3 && Guard.OFF.equals(state(s, "cluster")); i++) { Thread.sleep(500); tap(s, look(s).find("已停好，试投") != null ? "已停好，试投" : "试投 15 秒"); }
                 eq(Guard.TRIAL, state(s, "cluster"));
                 eq(2, s.platform().windows().get("cluster"));
                 sees(s, "秒后自动收回");

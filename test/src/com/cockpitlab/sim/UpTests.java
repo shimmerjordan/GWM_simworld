@@ -196,6 +196,7 @@ final class UpTests {
                     eq(true, m.get("ask"));
                     eq("0.4.1", m.get("ver"));
                     eq("· 第一条\n· 第二条，见说明", m.get("notes"));
+                    await("两边都问了", 3000, () -> new java.util.TreeSet<>(s.asked).size() > 1);
                     eq("[/cdn/o/r/-/releases/latest/download/update.json, /repos/o/r/releases/latest]", new java.util.TreeSet<>(s.asked).toString());
                     eq("app-update", s.heads.get("user-agent"));
                 }

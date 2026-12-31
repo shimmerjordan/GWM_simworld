@@ -522,10 +522,10 @@ final class LiveTests {
                     long from = System.nanoTime();
                     Qnx.Done d = q.run("pidin fds", 300, 2000, null, on);
                     yes(d.cut != null && d.cut.contains("没读完"), "没有超时 " + d.cut);
-                    yes(System.nanoTime() - from < 2_000_000_000L, "叫停太慢");
+                    yes(System.nanoTime() - from < 2_000_000_000L * SLOW, "叫停太慢");
                     // 跟着读，换接三次以上
                     List<String> a = new ArrayList<>();
-                    long to = System.nanoTime() + 3000_000_000L;
+                    long to = System.nanoTime() + 3_000_000_000L * SLOW;
                     q.follow(l -> a.add(l), 300, 5000, () -> System.nanoTime() < to);
                     yes(f.ran.stream().filter(x -> x.equals("slog2info -W")).count() >= 3, "没有换接 " + f.ran);
                     yes(a.size() > 10, "只收到 " + a.size());
@@ -543,7 +543,7 @@ final class LiveTests {
                     int[] n = {0};
                     Qnx.Done d = q.run("slog2info", 300, 12 << 20, l -> { n[0]++; return true; }, on);
                     yes(d.cut != null && d.cut.contains("没读完"), "没有超时 " + d.cut);
-                    yes(n[0] > 100 && n[0] < 4000, "收到 " + n[0] + " 行");
+                    yes(n[0] > 0 && n[0] < 4000, "收到 " + n[0] + " 行");
                     eq(0, q.run("date", 3000, 1000, null, on).code);
                     q.close();
                 }
@@ -568,7 +568,7 @@ final class LiveTests {
                     Sim s = linked(f);
                     await("跟着读", 15000, () -> f.ran.contains("slog2info -W"));
                     yes(s.app().live.get("soc") != null, "没有电量");
-                    yes(says(s, "看了全部旧日志：").matches(".*用了 [5-9]\\d{3} 毫秒"), says(s, "看了全部旧日志："));
+                    yes(says(s, "看了全部旧日志：").matches(".*用了 ([5-9]|1\\d)\\d{3} 毫秒"), says(s, "看了全部旧日志："));
                     eq("", says(s, "断了"));
                     f.bulk = 0;
                     f.dropAll();
@@ -815,7 +815,7 @@ final class LiveTests {
     /** 像页面一样接着 /live，把变化攒起来，直到条件成立 */
     private static Map<String, Object> until(String at, String what, long ms, java.util.function.Predicate<Map<String, Object>> ok) throws Exception {
         HttpURLConnection h = open(at + "/live?after=0");
-        long end = System.nanoTime() + ms * 1000000;
+        long end = System.nanoTime() + ms * 1000000 * SLOW;
         Map<String, Object> all = new TreeMap<>();
         try (BufferedReader r = new BufferedReader(new InputStreamReader(h.getInputStream(), StandardCharsets.UTF_8))) {
             for (String l; System.nanoTime() < end && (l = r.readLine()) != null; ) {

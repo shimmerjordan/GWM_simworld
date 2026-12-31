@@ -62,10 +62,10 @@ public final class Song {
     /** 问过车主没有 */
     public boolean asked() { return c.prefs.raw("lrclib") != null; }
 
-    public void online(boolean on) {
+    public synchronized void online(boolean on) {
         c.prefs.set("lrclib", on);
         c.box.step("歌词", on ? "打开联网找歌词" : "关掉联网找歌词");
-        synchronized (this) { if (on && !key.isEmpty() && c.live.get("lyrics") == null) seek(""); }
+        if (on && !key.isEmpty() && c.live.get("lyrics") == null) seek("");
     }
 
     /** 任何线程可调用。同一首歌反复来没关系 */
@@ -175,7 +175,11 @@ public final class Song {
         if (l != null) return l;
         File f = new File(kept, name(t + "\n" + a + "\n" + d / 5000) + ".lrc");
         if (f.isFile() && (f.length() > 0 || c.pf.wall() - f.lastModified() < AGAIN)) return f.length() == 0 ? null : Lyrics.parse(read(f));
-        if (!online() || c.pf.up() < waitUntil) return null;
+        synchronized (this) {
+            // 又开了新的一轮，这一轮就不去问了
+            if (look != Thread.currentThread()) throw new InterruptedException();
+            if (!online() || c.pf.up() < waitUntil) return null;
+        }
         try {
             String got = ask(t, a, b, d);
             save(f, got);

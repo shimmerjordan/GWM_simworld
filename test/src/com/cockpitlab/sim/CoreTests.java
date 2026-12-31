@@ -71,7 +71,7 @@ final class CoreTests {
         b.run();
         long ms = (System.nanoTime() - t) / 1000000;
         // 真卡住的话要等到放开为止，不会只差这一点
-        yes(ms < 1500, what + " 等了 " + ms + " 毫秒");
+        yes(ms < 1500 * SLOW, what + " 等了 " + ms + " 毫秒");
     }
 
     static final String S2 = "2|HDMI|1920x720";

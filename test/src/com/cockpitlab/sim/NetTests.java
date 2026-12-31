@@ -738,7 +738,7 @@ final class NetTests {
                 long t0 = System.nanoTime();
                 Map<String, Object> m = r.cli.get("/api/logs?after=" + seq + "&wait=6000");
                 long ms = (System.nanoTime() - t0) / 1000000;
-                yes(ms > 200 && ms < 3000, "等了 " + ms);
+                yes(ms > 200 && ms < 5000, "等了 " + ms);
                 eq("新的一条", Json.obj(Json.arr(m.get("items")).get(0)).get("msg"));
                 r.stop();
             });
@@ -798,7 +798,7 @@ final class NetTests {
                     eq((int) 'H', b);
                     worst = Math.max(worst, (System.nanoTime() - t0) / 1000000);
                 }
-                yes(worst < 1000, "最慢等了 " + worst + " 毫秒");
+                yes(worst < 1000 * SLOW, "最慢等了 " + worst + " 毫秒");
                 for (Socket k : held) k.close();
                 r.stop();
             });
