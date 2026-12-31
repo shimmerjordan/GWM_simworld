@@ -1121,15 +1121,7 @@ public final class Cockpit {
             vals.add(v);
         }
         m.put("signals", vals);
-        m.remove("roots");
-        m.remove("job");
-        // 自己的图片视频叫什么名字，不用告诉别人
-        m.put("media", media.list().size());
-        Map<String, Object> w = new LinkedHashMap<String, Object>(web());
-        w.remove("mediaList");
-        m.put("web", w);
-        // 正在看的是哪部手机，和车况无关
-        Json.obj(m.get("cams")).remove("who");
+        Reports.hide(m);
         m.put("settings", env);
         m.put("slowestSaveMs", prefs.slowest());
         m.put("environment", pf.facts());

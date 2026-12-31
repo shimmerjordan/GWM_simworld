@@ -24,7 +24,6 @@ import com.cockpitlab.core.net.Tell;
 import com.cockpitlab.droid.Mail;
 import com.cockpitlab.droid.Self;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -37,8 +36,6 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /** 上报日志：选一类、写几句，连同车机和手机的日志发给作者，换回一个编号。 */
@@ -188,13 +185,8 @@ final class ReportPage extends Page {
             Transfers.pipe(in, o);
             Reports.entry(z, "手机/闪退.txt", BlackBox.clean(o.toString("UTF-8")).getBytes("UTF-8"));
         }
-        if (c != null) try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(c.bytes("/api/report.zip")))) {
-            for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
-                ByteArrayOutputStream o = new ByteArrayOutputStream();
-                Transfers.pipe(in, o);
-                Reports.entry(z, e.getName(), o.toByteArray());
-            }
-        } catch (IOException e) { Reports.entry(z, "车机/没有取到.txt", Link.say(e).getBytes("UTF-8")); }
+        if (c != null) try { Reports.pass(c.bytes("/api/report.zip"), z); }
+        catch (IOException e) { Reports.entry(z, "车机/没有取到.txt", Link.say(e).getBytes("UTF-8")); }
         z.close();
         return b.toByteArray();
     }

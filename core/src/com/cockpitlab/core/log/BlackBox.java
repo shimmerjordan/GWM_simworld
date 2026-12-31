@@ -28,7 +28,10 @@ public final class BlackBox {
     private static final int TAIL_BYTES = 96 * 1024;
 
     /** 局域网和虚拟局域网的地址。车机里面几台机器之间的 193.18 不算 */
-    private static final Pattern LAN = Pattern.compile("(?<![\\d.])(10|100|172|192)(\\.\\d{1,3}){3}(?![\\d.])"), NAME = Pattern.compile("『[^』]*』");
+    private static final Pattern LAN = Pattern.compile("(?<![\\d.])(10|100|172|192)(\\.\\d{1,3}){3}(?![\\d.])"), NAME = Pattern.compile("『[^』]*』"),
+            // 0.4.0 及以前没有把文件名包起来，按当时的三句话认
+            OLD = Pattern.compile(" (传来|删除了|请求安装) (?:[^\"\\\\\n]|\\\\[\"\\\\/])+"),
+            PATH = Pattern.compile("(/storage|/sdcard|content:/)/(?:[^\"\\\\\n:：)]|\\\\[\"\\\\/])+");
 
     public interface Clock { long wall(); }
 
@@ -66,7 +69,10 @@ public final class BlackBox {
     public static String name(String s) { return "『" + s.replace("』", "") + "』"; }
 
     /** 交给别人之前：用户的文件名和局域网地址都去掉 */
-    public static String clean(String s) { return LAN.matcher(NAME.matcher(s).replaceAll("『…』")).replaceAll("局域网地址"); }
+    public static String clean(String s) {
+        s = OLD.matcher(NAME.matcher(s).replaceAll("『…』")).replaceAll(" $1『…』");
+        return LAN.matcher(PATH.matcher(s).replaceAll("$1/…")).replaceAll("局域网地址");
+    }
 
     public BlackBox(File dir, Clock clock) {
         this.dir = dir;

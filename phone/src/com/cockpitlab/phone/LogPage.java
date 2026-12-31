@@ -11,6 +11,7 @@ import android.widget.TextView;
 
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
+import com.cockpitlab.core.net.Reports;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -20,6 +21,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.zip.ZipOutputStream;
 
 /** 车机的黑匣子记录，实时滚动；导出诊断包。 */
 final class LogPage extends Page {
@@ -98,7 +100,7 @@ final class LogPage extends Page {
             File d = new File(a.getCacheDir(), "share");
             d.mkdirs();
             File f = new File(d, "座舱诊断_" + new SimpleDateFormat("MMdd_HHmm", Locale.CHINA).format(new Date()) + ".zip");
-            try (FileOutputStream o = new FileOutputStream(f)) { o.write(b); }
+            try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(f))) { Reports.pass(b, z); }
             return f;
         }, f -> { ready(); ShareProvider.share(a, ShareProvider.uri(f), f.getName()); }, e -> { ready(); link.toast(Link.say(e)); });
     }

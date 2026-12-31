@@ -9,6 +9,7 @@ import com.cockpitlab.core.sig.Sig;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -23,6 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.function.Function;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 import static com.cockpitlab.sim.T.*;
 
@@ -169,13 +171,36 @@ final class TellTests {
                 r.cli.delete("/api/file?root=inbox&path=" + com.cockpitlab.core.net.CarClient.enc("我家门口.jpg"));
                 r.cli.upload("media", "我家门口.png", NetTests.src(new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0, 0, 0, 0, 0}), true, null);
                 c.box.info("测试", "192.168.31.7：连上了，仪表在 193.18.1.200");
+                // 0.4.0 及以前留下的日志，文件名没有包起来
+                c.box.info("文件", "小米 14 传来 我家门口.jpg，9 B");
+                c.box.info("文件", "小米 14 删除了 旅行/\"夏天\" 我家门口.jpg");
+                c.box.info("安装", "小米 14 请求安装 我家门口.apk：已打开安装界面");
+                c.box.warn("画面", "读不出 /storage/emulated/0/Download/看 我家门口.jpg: open failed\n  at a.b(C.java:1)");
                 Map<String, String> z = unzip(c.reports.zip(null));
                 yes(z.values().stream().anyMatch(v -> v.contains("局域网地址：连上了，仪表在 193.18.1.200")) && z.values().stream().anyMatch(v -> v.contains("传来『…』")), "日志不对");
+                for (String keep : new String[]{"小米 14 传来『…』", "小米 14 删除了『…』", "小米 14 请求安装『…』", "读不出 /storage/…: open failed\\n  at a.b(C.java:1)"})
+                    yes(z.values().stream().anyMatch(v -> v.contains(keep)), "日志里少了“" + keep + "”");
                 for (Map.Entry<String, String> e : z.entrySet()) for (String bad : new String[]{"45678", "123.4", "987.6", "192.168.31.7", "我家门口"})
                     yes(!e.getValue().contains(bad), e.getKey() + " 里有“" + bad + "”：" + e.getValue().substring(Math.max(0, e.getValue().indexOf(bad) - 80), Math.min(e.getValue().length(), e.getValue().indexOf(bad) + 40)));
                 r.stop();
             });
         });
+        SUITES.put("转交旧版日志", g -> g.test("车机还是 0.4.0，手机转交它的诊断包时去掉文件名和地址", () -> {
+            ByteArrayOutputStream a = new ByteArrayOutputStream(), b = new ByteArrayOutputStream();
+            try (ZipOutputStream z = new ZipOutputStream(a)) {
+                Reports.entry(z, "report.json", Json.write(Json.map("version", "0.4.0", "media", List.of(Json.map("name", "我家门口.mp4")),
+                        "web", Json.map("meter", "output", "mediaList", List.of("我家门口.mp4")))).getBytes("UTF-8"));
+                Reports.entry(z, "logs/box-00000001.jsonl", "{\"msg\":\"小米 14 已配对（192.168.31.7）\"}\n{\"msg\":\"小米 14 传来 我家门口.jpg，9 B\"}\n".getBytes("UTF-8"));
+            }
+            try (ZipOutputStream z = new ZipOutputStream(b)) { Reports.pass(a.toByteArray(), z); }
+            Map<String, String> m = unzip(b.toByteArray());
+            eq("{\"msg\":\"小米 14 已配对（局域网地址）\"}\n{\"msg\":\"小米 14 传来『…』\"}\n", m.get("logs/box-00000001.jsonl"));
+            Map<String, Object> r = Json.parseObj(m.get("report.json"));
+            eq("0.4.0", r.get("version"));
+            eq(1.0, Json.num(r, "media", 0));
+            eq("output", Json.obj(r.get("web")).get("meter"));
+            yes(!m.get("report.json").contains("我家门口"), m.get("report.json"));
+        }));
         SUITES.put("使用声明", g -> g.test("第一次打开和更新以后问一次，看过就不再问", () -> {
             Sim s = UiTests.sim();
             PageApi p = new PageApi(s.app());

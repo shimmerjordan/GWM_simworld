@@ -27,7 +27,7 @@ public final class App extends Application {
     private void note(Throwable e) {
         StringWriter w = new StringWriter();
         e.printStackTrace(new PrintWriter(w, true));
-        String s = Self.name() + "　" + new Date() + "\n" + BlackBox.clean(w.toString()).replaceAll("(/storage|/sdcard|content:/)/[^\\s:)]*", "$1/…");
+        String s = Self.name() + "　" + new Date() + "\n" + BlackBox.clean(w.toString());
         try (OutputStream o = new FileOutputStream(crash(this))) { o.write(s.getBytes("UTF-8")); } catch (IOException x) { /* 记不下来就照常闪退 */ }
     }
 

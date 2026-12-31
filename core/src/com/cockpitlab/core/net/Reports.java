@@ -5,6 +5,7 @@ import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.log.BlackBox;
 import com.cockpitlab.core.net.HttpServer.Halt;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -13,10 +14,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /** 诊断包，和车机这边的“上报日志”。 */
@@ -58,12 +62,41 @@ public final class Reports {
 
     private static String read(File f) throws IOException {
         InputStream in = new FileInputStream(f);
-        try {
-            ByteArrayOutputStream o = new ByteArrayOutputStream((int) f.length());
-            byte[] b = new byte[16384];
-            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
-            return o.toString("UTF-8");
-        } finally { in.close(); }
+        try { return text(in); } finally { in.close(); }
+    }
+
+    private static String text(InputStream in) throws IOException {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        byte[] b = new byte[16384];
+        for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+        return o.toString("UTF-8");
+    }
+
+    /** 报告里和车况无关的：自己的图片视频叫什么，正在看的是哪部手机 */
+    public static void hide(Map<String, Object> m) {
+        m.remove("roots");
+        m.remove("job");
+        if (m.get("media") instanceof List) m.put("media", Json.arr(m.get("media")).size());
+        Map<String, Object> w = new LinkedHashMap<String, Object>(Json.obj(m.get("web")));
+        w.remove("mediaList");
+        m.put("web", w);
+        Json.obj(m.get("cams")).remove("who");
+    }
+
+    /** 手机转交车机的诊断包。车机还是旧版时不会自己去掉文件名和地址，所以再去一遍 */
+    public static void pass(byte[] zip, ZipOutputStream z) throws IOException {
+        ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip));
+        for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
+            String s = text(in);
+            if (e.getName().equals("report.json")) {
+                try {
+                    Map<String, Object> m = Json.parseObj(s);
+                    hide(m);
+                    s = Json.pretty(m);
+                } catch (Json.ParseError x) { s = "这份报告读不懂"; }
+            }
+            entry(z, e.getName(), BlackBox.clean(s).getBytes("UTF-8"));
+        }
     }
 
     /** 不用翻 JSON 就能看的几行 */
