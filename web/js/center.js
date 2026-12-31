@@ -43,7 +43,7 @@ function actBar() {
   const w = scr(); if (!w) return; const o = out(w), n = o.name, p = $('#see header p'), nm = title(w), ed = btn('编辑', 'edit', w); let st = '', c = '', b = '';
   if (away()) { st = '演示数据'; b = ed; }
   else if (o.state === 'on') { st = '正在显示'; c = 'on'; b = ed + btn('收回', 'stop', w); }
-  else if (o.state === 'trial') { st = '画面正常吗？' + Math.max(0, Math.ceil(o.left / 1000)) + ' 秒后自动收回'; c = 'ask'; b = btn('不正常', 'stop', w) + btn('正常，保留', 'confirm', w, 'go'); }
+  else if (o.state === 'trial') { st = '画面正常吗？' + Math.max(0, o.left) + ' 秒后自动收回'; c = 'ask'; b = btn('不正常', 'stop', w) + btn('正常，保留', 'confirm', w, 'go'); }
   else if (o.state === 'locked') { st = '已锁住：' + o.lock; c = 'no'; b = ed + btn('解锁', 'unlock', w, 'go'); }
   else { st = o.pick < 0 ? '没有找到这块屏' : '现在是原厂画面'; b = ed + btn('投到' + n, 'project', w, 'go', o.pick < 0); }
   $('#see h1').textContent = n; if (p.textContent !== st) p.textContent = st; p.className = c; const h = '<div class=x><b>' + esc(nm[0]) + '</b><small>' + esc(nm[1]) + '</small></div>' + b; if (actBar.h !== h) $('#act').innerHTML = actBar.h = h;
@@ -156,7 +156,7 @@ async function addMedia(l) {
 /* 地图画面：先告诉人系统的确认框在哪里点，再弹它 */
 function mapAsk() {
   if (PHONE) return say('要在车机上点“允许”'); if (S.set.mapOk) return;
-  Sheet.open({id: 'map', title: '允许地图画面', size: 'small', html: () => '<p>接下来车机会弹出一个系统的确认框：</p><div class=sysbox><b>座舱工坊 将开始截取您的屏幕上显示的所有内容</b><p class=t1><i></i>不再显示</p><p class=t2><span>取消</span><u>立即开始</u></p></div><p>先勾“不再显示”，再点右下角的“立即开始”。以后就不再问。</p><p class=note>投的是整个中控屏，别的应用打开时也会出现在仪表上。</p>', on: {go: () => { Sheet.close('map'); run({act: 'mapAsk'}); }}, foot: () => [['先不用', 'close', ''], ['下一步', 'go', 'go']]});
+  Sheet.open({id: 'map', title: '允许地图画面', size: 'small', html: () => '<p>接下来车机会弹出系统的确认框，像这样：</p><div class=sysbox data-do=go><b>座舱工坊 将开始截取您的屏幕上显示的所有内容</b><p class=t1><i></i>不再显示</p><p class=t2><span>取消</span><u>立即开始</u></p></div><p>先勾“不再显示”，再点右下角的“立即开始”。以后就不再问。</p><p class=note>投的是整个中控屏，别的应用打开时也会出现在仪表上。</p>', on: {go: () => { Sheet.close('map'); run({act: 'mapAsk'}); }}, foot: () => [['先不用', 'close', ''], ['下一步', 'go', 'go']]});
 }
 /* 用到地图或歌词的画面，少什么就问什么 */
 function needs(w) {

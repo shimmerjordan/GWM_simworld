@@ -18,7 +18,7 @@ import traceback
 
 import emu
 import smoke
-from smoke import CAR, OUT, adb, finish, note, nodes, press, say, sh, shot
+from smoke import CAR, OUT, adb, finish, note, nodes, say, sh, shot
 from smoke_cam import Page, Qnx, pixels, ready, wait
 
 HVAC, PROPS = 'com.gwm.app.hvac', 'com.cockpitlab.props'
@@ -175,6 +175,8 @@ def item(k, x, y, w, h, **kw):
 
 def map_(c, q, me):
     """允许截屏的弹窗：点取消、勾上不再显示再点开始、重启应用以后不再问"""
+    # 应用自己的说明里画了一个一样的框，所以只认系统的
+    asked = lambda want: [(x, y) for t, x, y in nodes('com.android.systemui') if re.fullmatch('(?i)' + want, t)]
     set_ = lambda: c.get('/api/state')['web']
     page = Page('center.html')
 
@@ -183,15 +185,27 @@ def map_(c, q, me):
         time.sleep(.5)
         page.run("[].filter.call(document.querySelectorAll('button'), b => b.textContent === '下一步')[0].click()")
     ask()
-    if not say(wait(lambda: any(re.fullmatch('(?i)start now|立即开始', t) for t, x, y in nodes()), 15, .3), '点了“下一步”，系统的确认框出来了', smoke.screen):
+
+    def hit(want, done=lambda: True):
+        """点系统确认框里的一处，慢的时候没点到就再点"""
+        for i in range(3):
+            at = wait(lambda: asked(want), 15 if i == 0 else 2, .3)
+            if at:
+                smoke.tap(*at[0])
+                time.sleep(.6)
+            else:
+                smoke.patient(nodes())
+            if wait(done, 8):
+                return
+    if not say(wait(lambda: asked('start now|立即开始'), 15, .3), '点了“下一步”，系统的确认框出来了', smoke.screen):
         return
     shot('地图-确认框')
-    press('(?i)cancel|取消')
+    hit('cancel|取消', lambda: '没有允许' in (set_().get('mapMessage') or ''))
     say(wait(lambda: '没有允许' in (set_().get('mapMessage') or ''), 8), '点了取消，说清楚没有允许、该怎么点', str(set_().get('mapMessage')))
     ask()
-    press("(?i)don.t show again|不再显示", 15)
-    press('(?i)start now|立即开始')
-    say(wait(lambda: set_().get('mapOk'), 8), '勾上“不再显示”，点了“立即开始”，授权到手', str(set_().get('mapMessage')))
+    hit('don.t show again|不再显示')
+    hit('start now|立即开始', lambda: set_().get('mapOk'))
+    say(set_().get('mapOk'), '勾上“不再显示”，点了“立即开始”，授权到手', str(set_().get('mapMessage')))
     cluster(c)
     own(c, item('map', 640, 160, 640, 400))
     sh(f'am start --user {me} -n {PROPS}/.MapActivity')

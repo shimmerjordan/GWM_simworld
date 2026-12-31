@@ -93,14 +93,14 @@ def shot(name):
 # ---------------------------------------------------------------- 点画面
 
 
-def nodes():
-    """画面上有字的地方：[(字, 中心 x, 中心 y)]。画面一直在动时系统量不出来，过一会儿再试"""
+def nodes(pkg=''):
+    """画面上有字的地方：[(字, 中心 x, 中心 y)]。画面一直在动时系统量不出来，过一会儿再试。pkg：只要这个应用的"""
     x = sh('rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1; cat /data/local/tmp/ui.xml 2>/dev/null', timeout=60)
     out = []
     for n in re.findall(r'<node [^>]*>', x):
         a = {k: html.unescape(v).strip() for k, v in re.findall(r'(\S+?)="([^"]*)"', n)}
         b = list(map(int, re.findall(r'-?\d+', a.get('bounds', ''))))
-        if len(b) == 4 and b[2] > b[0] and b[3] > b[1]:
+        if len(b) == 4 and b[2] > b[0] and b[3] > b[1] and pkg in ('', a.get('package')):
             out += [(a[k], (b[0] + b[2]) // 2, (b[1] + b[3]) // 2) for k in ('text', 'content-desc') if a.get(k)]
     return out
 
