@@ -33,6 +33,8 @@ public final class QnxParser {
     private static final String[] AVM_DOORS = {"DriverDoorSts:", "PsngrDoorSts:", "LHRDoorSts:", "RHRDoorSts:", "TrunkDoorSts:"}, AVM_TO = {"dFL", "dFR", "dRL", "dRR", "dT"};
     /** avasSvr 写的五个门，熄火后也有 */
     private static final String[] AVAS_DOORS = {"DrvDoorSts", "PassengerDoorSts", "LRDoorSts", "RRDoorSts", "TrunkSts"};
+    /** avasSvr 写的四个轮速，和 PRO 的 65544～65547 是同一个数 */
+    private static final String[] AVAS_WHEELS = {"_FLWheelSpd", "_FRWheelSpd", "_RLWheelSpd", "_RRWheelSpd"};
 
     private String lever;
     private int curGear = -1;
@@ -156,6 +158,11 @@ public final class QnxParser {
             case 3342356:
             case 65537: return !history && now - espAt > ESP_FRESH && speed(v, now, out);
             case 7012371: if (!history) out.live("shown", v); return true;
+            // 四个轮子各自的车速：左前、右前、左后、右后。转弯时里外本来就不一样
+            case 65544:
+            case 65545:
+            case 65546:
+            case 65547: return wheel(id - 65544, v, history, out);
             case 7340033:
                 if (!in(v, 150, 600)) return false;
                 hvVolt = v;
@@ -198,7 +205,6 @@ public final class QnxParser {
             case 3866778: out.live("low", i); return true;
             case 4194331: if (i == 0 || i == 1) { out.live("steerHeat", i); return true; } return false;
             case 7536642: out.live("brake", i); return true;
-            case 7012366: if (!history && in(v, 0, 200)) out.live("cons", v); return true;
             case 4915229: out.live("eng", i); return true;
             case 6422537: out.live("hyb", i); return true;
             case 6488086: out.live("regen", i); return true;
@@ -237,6 +243,12 @@ public final class QnxParser {
         lastSpeed = v < 0.2 ? 0 : v;
         speedAt = now;
         out.num(Sig.SPEED, lastSpeed);
+        return true;
+    }
+
+    private static boolean wheel(int i, double v, boolean history, Sink out) {
+        if (history || !in(v, 0, 400)) return false;
+        out.live("w" + i, v < 0.2 ? 0 : v);
         return true;
     }
 
@@ -325,6 +337,7 @@ public final class QnxParser {
             if (ends(s, k, "DCT5_TGS_LEVER")) return lever((int) v, out);
             if (ends(s, k, "SysPowerMod")) return ignition((int) v, out);
             for (int i = 0; i < AVAS_DOORS.length; i++) if (ends(s, k, AVAS_DOORS[i])) { out.live(AVM_TO[i], v > 0 ? 1 : 0); return true; }
+            for (int i = 0; i < AVAS_WHEELS.length; i++) if (ends(s, k, AVAS_WHEELS[i])) return wheel(i, v, history, out);
             return false;
         }
         k = s.indexOf("[AVAS-OTHER]", p);
@@ -406,8 +419,13 @@ public final class QnxParser {
         if (k > 0) {
             double[] a = list(s, k + 8, 14);
             if (a.length > 13 && in(a[13], 0, 1000)) out.live("ev", a[13]);
-            // 平均油耗 0.1 L/100 km、平均车速是长期的；第五个是眼下的油耗，后面那个是 1 时单位是 0.1 L/h。没有数时是 65535
-            if (a.length > 7) {
+            // 前八个：本次里程、长期里程（0.1 km），本次油耗、长期油耗（0.1 L/100 km），眼下油耗、它的单位（1 是 0.1 L/h，0 是 0.1 L/100 km），本次均速、长期均速。
+            // 第十、十一个是本次用时的时和分，停久了从头算。没有数时是 65535
+            if (a.length > 11) {
+                if (in(a[0], 0, 60000)) out.live("tripKm", a[0] / 10);
+                if (in(a[9], 0, 999) && in(a[10], 0, 59)) out.live("tripMin", a[9] * 60 + a[10]);
+                out.live("tripFuel", in(a[2], 0, 500) ? a[2] / 10 : -1);
+                out.live("tripV", in(a[6], 0, 250) ? a[6] : -1);
                 if (in(a[3], 1, 500)) out.live("fuelAvg", a[3] / 10);
                 if (in(a[7], 1, 200)) out.live("speedAvg", a[7]);
                 if (in(a[4], 0, 990) && in(a[5], 0, 1)) { out.live("fuelNow", a[4] / 10); out.live("fuelIdle", a[5]); }

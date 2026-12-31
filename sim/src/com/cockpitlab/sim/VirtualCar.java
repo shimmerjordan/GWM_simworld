@@ -28,7 +28,7 @@ public final class VirtualCar {
     /** 人能动的东西，名字就是页面上控件的名字 */
     private final Map<String, Double> in = new TreeMap<>();
     private String scene = "city";
-    private double t, v, a, steer, yaw, x, y, heading = 90, odo = 12680.7, trip, kw, push, amps, volt = 368, fuelUse, temp = 14.5, blinkAt = -1;
+    private double t, v, a, steer, yaw, x, y, heading = 90, odo = 12680.7, trip, kw, push, amps, volt = 368, fuelUse, used, temp = 14.5, blinkAt = -1;
     private int gear = 1, eng, blink, edges;
     private boolean on = true, logOff;
 
@@ -176,6 +176,7 @@ public final class VirtualCar {
         amps = kw * 1000 / volt;
         in.put("soc", Math.max(0, Math.min(100, soc - kw * dt / 3600 / 37.1 * 100)));
         fuelUse = eng == 2 ? 1.2 + p * 0.65 * 0.27 : 0;
+        used += fuelUse * dt / 3600;
         in.put("fuel", Math.max(0, in("fuel") - fuelUse * dt / 3600 / 70 * 100));
         if (every("cabin", 40) && temp < 22) temp += 0.5;
     }
@@ -285,6 +286,11 @@ public final class VirtualCar {
         double kmh = Math.round(v * 3.6 / 0.05625) * 0.05625;
         int shown = kmh < 0.3 ? 0 : (int) Math.floor(kmh * 1.03 + 1.25);
         if (every("esp", 0.04) && fresh("esp", kmh)) slog(222, "ESP_FD2_VehSpd value:" + f6(kmh));
+        if (every("wheel", 0.5)) for (int i = 0; i < 4; i++) {
+            // 转弯时外侧的轮子跑得快；轮距 1.6 米
+            double w = Math.round(Math.abs(v + yaw * 0.8 * (i % 2 == 0 ? 1 : -1)) * 3.6 / 0.05625) * 0.05625;
+            if (fresh("wheel" + i, w)) log.log(PRO, "PRO", "broadcast " + (65544 + i) + ",133 " + f6(w) + " 133 0 ;  ");
+        }
         if (every("spd", 0.06) && fresh("spd", kmh)) { pro(3342356, f6(kmh)); log.log(PRO, "PRO", "broadcast 65537,0 " + f6(kmh) + " 0 1 ;  "); }
         if (fresh("shown", shown)) pro(7012371, f6(shown));
         if (v > 0 && every("gauge", 0.2)) {
@@ -378,7 +384,8 @@ public final class VirtualCar {
         double amp = Math.round(amps * 5) / 5.0, vol = Math.round(volt * 4) / 4.0;
         if (every("amp", 0.5) && fresh("amp", amp)) pro(3997716, f6(amp));
         if (every("volt", 0.5) && fresh("volt", vol)) pro(7340033, f6(vol));
-        if (eng == 2 && every("cons", 1)) pro(7012366, f6(v < 1 ? fuelUse : Math.min(99, fuelUse / (v * 3.6) * 100)));
+        double now = v < 1 ? fuelUse : Math.min(99, fuelUse / (v * 3.6) * 100);
+        if (eng == 2 && every("cons", 1)) pro(7012366, f6(now));
         double kwh = Math.round(in("soc") / 100 * 32.9 * 10) / 10.0;
         if (every("kwh", 5) && fresh("kwh", kwh)) pro(3997774, f6(kwh));
         if (fresh("cabin", temp)) pro(3407913, f6(temp));
@@ -390,7 +397,12 @@ public final class VirtualCar {
                 + soc + " energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254 ");
         int fuel = (int) Math.round(in("fuel") * 10);
         if (fresh("fuel", fuel)) log.log(CLST, "CLST", "[dealSingleTankFuelData][850]single tank Fuel data : " + fuel + ", 0, 0, 124, 174");
-        if (every("tc", 9)) log.log(CLST, "CLST", "[BroadcastTripComputer][769]TC data: 0, 77056, 65535, 58, 0, 1, 65535, 44, " + Math.round(in("fuel") * 8.4) + ", 1, 1, 74, 8, " + Math.round(in("soc") * 1.05) + ", 65535, 65535");
+        if (every("tc", 9)) {
+            int far = (int) (trip * 10), min = (int) (t / 60);
+            boolean some = trip > 0.3;
+            log.log(CLST, "CLST", "[BroadcastTripComputer][769]TC data: " + far + ", " + (77056 + far) + ", " + (some ? Math.min(299, Math.round(used / trip * 1000)) : 65535) + ", 58, " + Math.round(now * 10) + ", " + (v < 1 ? 1 : 0)
+                    + ", " + (some ? Math.round(trip / t * 3600) : 65535) + ", 44, " + Math.round(in("fuel") * 8.4) + ", " + min / 60 + ", " + min % 60 + ", 74, 8, " + Math.round(in("soc") * 1.05) + ", 65535, 65535");
+        }
         double o1 = Math.floor(odo * 10) / 10;
         if (fresh("odo", o1)) pro(7012373, f6(o1));
         if (fresh("odoKm", (long) odo)) log.log(CLST, "CLST", "[BroadcastODO][443]ClusterBaseServer: ODO value = " + (long) odo + ", uints = 0, valid = 0, hev_value = 10824");

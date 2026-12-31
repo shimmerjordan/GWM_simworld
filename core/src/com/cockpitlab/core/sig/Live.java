@@ -20,7 +20,7 @@ import java.util.Set;
  */
 public final class Live {
     /** 断电以后还要能显示的：停车时油量、里程不该变成“--” */
-    private static final Set<String> KEEP = new HashSet<String>(Arrays.asList("fuel", "soc", "odo", "ev", "range", "kwh",
+    private static final Set<String> KEEP = new HashSet<String>(Arrays.asList("fuel", "soc", "odo", "ev", "range", "kwh", "tripKm", "tripMin", "tripFuel", "tripV",
             "tp0", "tp1", "tp2", "tp3", "tt0", "tt1", "tt2", "tt3"));
     /** 同一个值反复来，多久才算一次新的。车速例外：页面靠它算加速度，每次都要 */
     private static final long SAME_MS = 250;
@@ -119,7 +119,7 @@ public final class Live {
 
     // ------------------------------------------------------------ 行程和记忆
 
-    /** 有新的总里程时调用，算出本次行程 */
+    /** 有新的总里程时调用，算出本次行程。原厂行车电脑的数来了，页面就用原厂的 */
     public synchronized void trip(long now, long wall) {
         Object o = get("odo");
         if (!(o instanceof Number)) return;

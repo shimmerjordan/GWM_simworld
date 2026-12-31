@@ -135,14 +135,39 @@ final class LiveTests {
                 yes(!new QnxParser().feed("Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast 65578,0 1 0 0", 2000, false, o), "半行也认了");
                 eq("{}", o.v.toString());
             });
-            g.test("行车电脑：长期油耗、眼下油耗、平均车速，没有数的不报", () -> {
+            g.test("行车电脑：本次的里程、用时、油耗、均速，长期的和眼下的油耗，没有数的不报", () -> {
                 Got o = new Got();
                 String t = "Dec 29 18:30:43.246                    CLST.471108                 CLST      0  [BroadcastTripComputer][769]TC data: ";
                 new QnxParser().feed(t + "0, 77060, 65535, 58, 28, 1, 65535, 44, 533, 0, 13, 75, 43, 101, 65535, 65535", 1000, false, o);
-                eq("{ev=101.0, fuelAvg=5.8, fuelIdle=1.0, fuelNow=2.8, range=533.0, speedAvg=44.0}", o.v.toString());
+                eq("{ev=101.0, fuelAvg=5.8, fuelIdle=1.0, fuelNow=2.8, range=533.0, speedAvg=44.0, tripFuel=-1.0, tripKm=0.0, tripMin=13.0, tripV=-1.0}", o.v.toString());
+                o = new Got();
+                new QnxParser().feed(t + "426, 77486, 68, 58, 142, 0, 52, 44, 490, 2, 7, 76, 1, 88, 65535, 65535", 1000, false, o);
+                eq("{ev=88.0, fuelAvg=5.8, fuelIdle=0.0, fuelNow=14.2, range=490.0, speedAvg=44.0, tripFuel=6.8, tripKm=42.6, tripMin=127.0, tripV=52.0}", o.v.toString());
                 o = new Got();
                 new QnxParser().feed(t + "0, 77060, 65535, 65535, 65535, 0, 65535, 65535, 533, 0, 13, 75, 43, 101, 65535, 65535", 1000, false, o);
-                eq("{ev=101.0, range=533.0}", o.v.toString());
+                eq("{ev=101.0, range=533.0, tripFuel=-1.0, tripKm=0.0, tripMin=13.0, tripV=-1.0}", o.v.toString());
+                // 断在半行的不要
+                o = new Got();
+                new QnxParser().feed(t + "426, 77486, 68, 58, 142, 0, 52, 44, 490, 2, 1", 1000, false, o);
+                eq("{range=490.0}", o.v.toString());
+            });
+            g.test("四个轮子的轮速：两个程序都写，历史和离谱的不要", () -> {
+                String[] name = {"ABS1_FLWheelSpd", "ABS1_FRWheelSpd", "ABS2_RLWheelSpd", "ABS2_RRWheelSpd"};
+                for (int i = 0; i < 4; i++) {
+                    Got o = new Got();
+                    QnxParser p = new QnxParser();
+                    yes(p.feed(pro((65544 + i) + ",133 10.462500 133 0"), 1000, false, o), "轮速没认出来");
+                    eq("{w" + i + "=10.4625}", o.v.toString());
+                    yes(p.feed(avas(name[i] + " value:9.900000"), 1100, false, o), name[i] + " 没认出来");
+                    eq("{w" + i + "=9.9}", o.v.toString());
+                    p.feed(pro((65544 + i) + ",133 0.056250 133 0"), 1200, false, o);
+                    eq("{w" + i + "=0.0}", o.v.toString());
+                    o = new Got();
+                    p.feed(pro((65544 + i) + ",133 10.462500 133 0"), 1000, true, o);
+                    p.feed(pro((65544 + i) + ",133 460.8 133 0"), 1000, false, o);
+                    p.feed(avas("ABS1_WssFLEdgesSum value:77"), 1000, false, o);
+                    eq("{}", o.v.toString());
+                }
             });
             g.test("转速只认实时全局数值，不收历史、无效值和状态位", () -> {
                 QnxParser p = new QnxParser();
