@@ -21,6 +21,7 @@ from pathlib import Path
 import build
 import release
 import smoke
+import smoke_cam
 from car import Car
 from smoke import CAR, CI, ME, OUT, PHONE, TOKEN, adb, apk, finish, note, nodes, own, paired, press, say, screen, seek, sh, shot, tap
 
@@ -171,7 +172,21 @@ def clean():
 
 
 def install(f):
-    say('Success' in adb('install', '-r', '-g', f, timeout=180, check=False), f'装上 {f.name}')
+    smoke.install(f, f'装上 {f.name}', '-g')
+
+
+def button(c, words, limit=30):
+    """中控页上自己弹出来的窗里，那个按钮在哪：[左右, 上下]，按整个画面的比例，和手机遥控用的一样。没有就是空的"""
+    w = smoke_cam.Page('center.html')
+    find = '''(()=>{const b=[...document.querySelectorAll('.mask button')].find(e=>e.textContent.trim()==='%s');if(!b)return null;
+        const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,screen.width,screen.height]})()''' % words
+    if not until(lambda: w.run(find), bool, limit, .3):
+        return None
+    # 网页上面还有状态栏，先量一下差多少。量完也过了头 0.6 秒，自己弹出来的窗那时点了不算
+    at = smoke.aim(w.run, lambda: c.do('tap', x=.5, y=.5))
+    time.sleep(.6)
+    x, y, wide, high = w.run(find)
+    return [.5 + (x - at[0]) / wide, .5 + (y - at[1]) / high]
 
 
 # ---------------------------------------------------------------- 车机
@@ -202,12 +217,12 @@ def car():
     c.do('confirm', out='cluster')
     on = lambda s: next(o['state'] for o in s['outs'] if o['id'] == 'cluster') == 'on'
     say(on(look(on)), '投着仪表')
-    time.sleep(4)
+    b = button(c, '更新')
     shot('更新-有新版')
-    # 系统量不出网页里按钮的位置，点画面上固定的地方
-    c.do('tap', x=BUTTON[0], y=BUTTON[1])
+    if say(b, '自己弹出来问要不要更新'):
+        c.do('tap', x=b[0], y=b[1])
     t = time.time()
-    s = until(lambda: state(c), lambda s: s['up'].get('step') == 'get' and s['up'].get('done', 0) > 0, 8, .2)
+    s = until(lambda: state(c), lambda s: s['up'].get('step') == 'get' and s['up'].get('done', 0) > 0, 15, .2)
     if not say(s['up'].get('step') == 'get', '点了更新，开始下载', str(s['up'])):
         c.do('update', do='get')
     shot('更新-下载')
@@ -286,10 +301,6 @@ def car():
         say(not runas('ls no_backup/run').strip().endswith('.apk'), '以前自己换上的安装包删掉了', runas('ls no_backup/run'))
     clean()
     return finish('车机更新自检')
-
-
-# 中控页上“更新”按钮的位置，按整个画面的比例。更新说明就是上面的 NOTES，所以位置不变
-BUTTON = (.347, .748)
 
 
 # ---------------------------------------------------------------- 手机

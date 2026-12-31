@@ -187,7 +187,7 @@ def ready(before):
     """装好、打开，接上手机接口和假的 QNX。before 是启动前要办的"""
     f, me = apk('test-car-*.apk'), sh('am get-current-user') or '0'
     sh(f'pm uninstall {CAR}')
-    say('Success' in adb('install', '-r', '-g', f, timeout=180, check=False), '装上车机应用')
+    smoke.install(f, '装上车机应用', '-g')
     sh(before.format(me=me, car=CAR) + '; logcat -G 8M; logcat -c')
     sh(f"run-as {CAR} --user {me} sh -c 'mkdir -p files/cockpit && echo {b64(paired())} | base64 -d > files/cockpit/settings.json'")
     sh(f'am start -W -n {CAR}/.MainActivity')

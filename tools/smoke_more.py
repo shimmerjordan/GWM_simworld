@@ -27,7 +27,7 @@ HVAC, PROPS = 'com.gwm.app.hvac', 'com.cockpitlab.props'
 def prop(name, pkg, me):
     f = smoke.apk(f'prop-{name}.apk')
     sh(f'pm uninstall {pkg}')
-    say('Success' in adb('install', '-r', '-g', f, timeout=60, check=False), f'装上自检道具 {name}')
+    smoke.install(f, f'装上自检道具 {name}', '-g')
     sh(f'appops set --user {me} {pkg} SYSTEM_ALERT_WINDOW allow')
 
 

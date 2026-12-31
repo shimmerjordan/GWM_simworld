@@ -51,11 +51,20 @@ class Car:
                 m = {'error': t}
             raise Refused(e.code, m) from None
 
+    def ask(self, method, path, body=None, headers=None):
+        """车机界面正忙时会回 503，那一次就不办了，所以可以再问"""
+        for i in range(4):
+            try:
+                return json.loads(self.raw(method, path, body, headers=headers))
+            except Refused as e:
+                if e.code != 503 or i == 3:
+                    raise
+
     def get(self, path, /, **q):
-        return json.loads(self.raw('GET', path + ('?' + urllib.parse.urlencode(q) if q else '')))
+        return self.ask('GET', path + ('?' + urllib.parse.urlencode(q) if q else ''))
 
     def post(self, path, body):
-        return json.loads(self.raw('POST', path, json.dumps(body).encode(), headers={'Content-Type': 'application/json'}))
+        return self.ask('POST', path, json.dumps(body).encode(), {'Content-Type': 'application/json'})
 
     def do(self, act, /, **kv):
         return self.post('/api/do', dict(act=act, **kv))

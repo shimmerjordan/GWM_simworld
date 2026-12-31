@@ -75,6 +75,17 @@ def sh(cmd, **kw):
     return adb('shell', cmd, check=False, **kw)
 
 
+def install(f, what, *how):
+    """装一个包。系统的“验证应用”会联网去查，有时一直等着，所以关掉它。还是卡住就再装一次"""
+    sh('settings put global verifier_verify_adb_installs 0; settings put global package_verifier_enable 0')
+    for i in range(2):
+        try:
+            return say('Success' in (r := adb('install', '-r', *how, f, timeout=90, check=False)), what, r[-600:])
+        except subprocess.TimeoutExpired:
+            note(f'装 {Path(f).name} 时模拟器 90 秒没有回话')
+    return say(False, what, '两次都没有回话')
+
+
 def shot(name):
     (OUT / f'{name}.png').write_bytes(adb('exec-out', 'screencap', '-p', raw=True, check=False))
 
@@ -346,7 +357,7 @@ def car():
     me = sh('am get-current-user') or '0'
     note(f'安卓 {sh("getprop ro.build.version.release")}，{sh("getprop ro.build.type")} 版，当前用户 {me}，ro.adb.secure={sh("getprop ro.adb.secure")}')
     sh(f'pm uninstall {CAR}')
-    say('Success' in adb('install', '-r', '-g', f, timeout=180, check=False), '装上车机应用')
+    install(f, '装上车机应用', '-g')
     put = lambda name, body: sh(f"run-as {CAR} --user {me} sh -c 'mkdir -p files/cockpit && echo {b64(body)} | base64 -d > files/cockpit/{name}'")
     put('settings.json', paired())
     # 应用连自己这台机器的 5555，转一圈回到这台模拟器真正的 adbd。车机的 ADB 走网络，所以把端口也写上：
@@ -480,6 +491,31 @@ class Post(http.server.BaseHTTPRequestHandler):
         self.wfile.write(r)
 
 
+def aim(run, hit):
+    """网页里的点在屏上是哪：盖一层空的，点一下，看它收到的是哪，返回 [左右, 上下, 倍数]。run 在网页里跑一句，hit 去点。
+    只靠拦下触摸不行，网页一忙，系统等不及就照样点下去了"""
+    run("""(()=>{window.T0=null;const d=window.LAYER=document.createElement('div');d.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999';
+        d.onclick=e=>{e.stopPropagation();T0=[e.clientX,e.clientY,devicePixelRatio]};document.body.appendChild(d)})()""")
+    if not (n := hits(hit, lambda: run('window.T0'))):
+        raise RuntimeError('网页没有收到点击，' + screen())
+    # 点了不止一次的，前面那下也许只是慢，别让它落到底下去
+    time.sleep(4 if n > 1 else 0)
+    run('LAYER.remove()')
+    return run('window.T0')
+
+
+def hits(hit, got, tries=3, limit=12):
+    """点到网页收到为止，返回点了几次，一直没收到就是 0。机器太慢时，按下到松开隔了半秒以上，网页会当成长按，那一下就不算点击"""
+    for i in range(tries):
+        hit()
+        end = time.time() + limit
+        while time.time() < end:
+            if got():
+                return i + 1
+            time.sleep(.1)
+    return 0
+
+
 class Face:
     """手机主界面那张网页。画面一直在动，系统量不出字在哪，就问网页自己；点还是在屏上真的点，被别的东西盖住就点不到"""
     FIND = """((w,last)=>{const r=new RegExp('^(?:'+w+')$'),all=[...document.querySelectorAll('body *')];if(last)all.reverse();for(const e of all){
@@ -516,23 +552,29 @@ class Face:
                 return got
             time.sleep(.3)
 
+    def wait(self, js, limit=15):
+        """等一句脚本成真"""
+        end = time.time() + limit
+        while not (ok := self.run(f'!!({js})')) and time.time() < end:
+            time.sleep(.4)
+        return ok
+
     def said(self):
         return '网页上写着：' + re.sub(r'\s+', ' ', self.run('document.body.innerText') or '')[:900]
 
     def tap(self, x, y):
         if not self.map:
-            # 网页里的点在屏上是哪：先点一下，看它收到的是哪，这一下不算数
-            self.run("""window.T0=null;addEventListener('touchstart',window.T1=e=>{T0=[e.touches[0].clientX,e.touches[0].clientY,devicePixelRatio];e.preventDefault();e.stopPropagation()},{capture:true,passive:false});1""")
-            tap(540, 900)
-            end = time.time() + 8
-            while not (at := self.run('T0')) and time.time() < end:
-                time.sleep(.1)
-            self.run("removeEventListener('touchstart',T1,{capture:true});1")
-            if not at:
-                raise RuntimeError('网页没有收到点击，' + screen())
+            at = aim(self.run, lambda: tap(540, 900))
             self.map = (at[2], 540 - at[0] * at[2], 900 - at[1] * at[2])
         k, dx, dy = self.map
-        tap(round(x * k + dx), round(y * k + dy))
+
+        def hit():
+            # 先等画面空下来：正卡着时点下去，系统等五秒就说应用没有响应。页面藏着时不画，所以也不能一直等
+            self.run("new Promise(ok=>{setTimeout(ok,9000);requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(ok)))}).then(()=>0)")
+            self.run("window.HIT||addEventListener('click',()=>{HIT=2},true);window.HIT=1")
+            tap(round(x * k + dx), round(y * k + dy))
+        # 点完应用自己重开了的，是另一张网页，没有这个记号
+        hits(hit, lambda: self.run('window.HIT') != 1)
 
     def press(self, want, limit=30, must=True, last=False):
         got = self.seek(want, limit, last)
@@ -574,8 +616,7 @@ def meet():
         f = Face()
         f.welcome()
         if f.press('仪表') and f.press('红夜'):
-            time.sleep(1.5)
-            say(f.run('S.set.theme') == 'rouge', '没连车机，也能换仪表主题', str(f.run('S.set.theme')))
+            say(f.wait("S.set.theme==='rouge'"), '没连车机，也能换仪表主题', str(f.run('S.set.theme')))
         shot('手机-没连车机')
         f.press('连接')
         say(bool(seek('自检', 25)), '手机自己搜到了车机', screen)
@@ -589,8 +630,8 @@ def meet():
             if say(bool(f.seek('送到车上', 25)), '输完配对码就连上了，问没连时改的要不要送过去', f.said):
                 shot('手机-配好了')
                 f.press('送到车上')
-                time.sleep(4)
-                say(f.run('S.link.on && !S.unsent && !S.sending && S.set.theme') == 'rouge', '没连时改的送到了车上', str(f.run('[S.link, S.unsent, S.sending, S.set.theme]')))
+                time.sleep(2)
+                say(f.wait("S.link.on&&!S.unsent&&!S.sending&&S.set.theme==='rouge'"), '没连时改的送到了车上', str(f.run('[S.link, S.unsent, S.sending, S.set.theme]')))
     finally:
         p.kill()
         sh(f'am force-stop {PHONE}')
@@ -653,9 +694,9 @@ def phone():
     sh('settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0')
     for p in (CAR, PHONE):
         sh(f'pm uninstall {p}')
-    say('Success' in adb('install', '-r', '-g', apk('cockpit-car-*.apk'), timeout=180, check=False), '装上车机应用')
+    install(apk('cockpit-car-*.apk'), '装上车机应用', '-g')
     # 手机应用不预先给权限，和用户自己装的一样，要的时候再弹窗问
-    say('Success' in adb('install', '-r', apk('test-phone-*.apk'), timeout=180, check=False), '装上手机应用')
+    install(apk('test-phone-*.apk'), '装上手机应用')
     own(CAR, 'files/cockpit/settings.json', paired())
     sh('logcat -G 8M; logcat -c')
     sh(f'am start -W -n {CAR}/.MainActivity')
@@ -673,7 +714,9 @@ def phone():
 
     f = Face()
     if f.press('仪表', 60) and f.press('夜骑'):
-        time.sleep(1.5)
+        end = time.time() + 15
+        while time.time() < end and c.get('/api/state')['web']['theme'] != 'rider':
+            time.sleep(.5)
         say(c.get('/api/state')['web']['theme'] == 'rider', '在手机上换了仪表主题', str(c.get('/api/state')['web']))
         shot('手机-仪表页')
     files(f)
