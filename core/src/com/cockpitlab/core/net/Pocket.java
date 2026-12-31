@@ -319,7 +319,7 @@ public final class Pocket {
     public Got file(String path, long from) throws IOException {
         CarClient c = car();
         if (c != null) try {
-            CarClient.Part p = c.part("/api/res?at=" + CarClient.enc(path), from);
+            CarClient.Part p = path.startsWith("/cam/") ? c.part("/api/peek?id=" + CarClient.enc(path.substring(5)), 0) : c.part("/api/res?at=" + CarClient.enc(path), from);
             return new Got(p.in, PageFiles.type(path), p.from, p.total);
         } catch (CarClient.ApiError e) { return null; }
         File f = PageFiles.find(home.pf.dir(), path);

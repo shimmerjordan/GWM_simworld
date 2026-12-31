@@ -30,9 +30,7 @@ import com.cockpitlab.droid.Part;
 import com.cockpitlab.droid.Self;
 
 import java.io.ByteArrayInputStream;
-import java.io.InputStream;
 import java.util.HashMap;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -216,24 +214,12 @@ final class Studio extends FrameLayout {
         String p = u.getPath();
         try {
             if (u.toString().startsWith(AT) && p != null && !p.contains("..")) {
-                if (p.startsWith("/web/")) return answer(PageFiles.type(p), Pack.open(a, p.substring(1)), 0, -1, false);
-                String range = "";
-                for (Map.Entry<String, String> h : q.getRequestHeaders().entrySet()) if (h.getKey().equalsIgnoreCase("range")) range = h.getValue();
-                boolean part = range.matches("bytes=\\d+-.*");
-                Pocket.Got g = home.pocket().file(p, part ? Long.parseLong(range.substring(6, range.indexOf('-'))) : 0);
-                if (g != null) return answer(g.type, g.in, g.from, g.total, part && g.total > 0);
+                if (p.startsWith("/web/")) return Part.answer(PageFiles.type(p), Pack.open(a, p.substring(1)), 0, -1, false);
+                long from = Part.from(q.getRequestHeaders());
+                Pocket.Got g = home.pocket().file(p, Math.max(0, from));
+                if (g != null) return Part.answer(g.type, g.in, g.from, g.total, from >= 0 && g.total > 0);
             }
         } catch (Exception e) { /* 没有这个文件、和车机断了，都回 404 */ }
         return new WebResourceResponse("text/plain", "utf-8", 404, "None", new HashMap<>(), new ByteArrayInputStream(new byte[0]));
-    }
-
-    private static WebResourceResponse answer(String type, InputStream in, long from, long total, boolean part) {
-        Map<String, String> h = new HashMap<>();
-        // 安装包里的东西不会变，留着，列表重画时小图不用再读一遍
-        h.put("Cache-Control", total < 0 ? "max-age=3600" : "no-store");
-        if (total >= 0) { h.put("Accept-Ranges", "bytes"); h.put("Content-Length", Long.toString(total - from)); }
-        if (part) h.put("Content-Range", "bytes " + from + "-" + (total - 1) + "/" + total);
-        boolean text = type.startsWith("text") || type.endsWith("json");
-        return new WebResourceResponse(type, text ? "utf-8" : null, part ? 206 : 200, part ? "Partial Content" : "OK", h, total < 0 ? in : new Part(in, from, total));
     }
 }

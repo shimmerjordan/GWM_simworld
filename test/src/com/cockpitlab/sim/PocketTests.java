@@ -142,6 +142,12 @@ final class PocketTests {
                 x.in.close();
                 eq(null, f.p.file("/media/没有.jpg", 0));
                 eq(null, f.p.file("/../settings.json", 0));
+                Pocket.Got[] cam = {null};
+                await("摄像头的小图", 4000, () -> (cam[0] = f.p.file("/cam/1", 0)) != null);
+                eq("image/jpeg", cam[0].type);
+                eq(0xff, cam[0].in.read());
+                cam[0].in.close();
+                eq(null, f.p.file("/cam/9", 0));
                 f.car = null;
                 Map<String, Object> s = f.ask("state");
                 eq(false, Json.obj(s.get("link")).get("on"));

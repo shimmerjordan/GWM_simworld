@@ -65,6 +65,8 @@ public final class Cams implements Eyes.Back, Around.Host {
     private final List<Seat> seats = new ArrayList<Seat>();
     private final Map<String, String> fault = new LinkedHashMap<String, String>();
     private final Map<String, Peek> peeks = new LinkedHashMap<String, Peek>();
+    /** 哪部手机在看设置页上的小图，最近一次是什么时候。和 seats 用一把锁 */
+    private final Map<String, Long> glances = new LinkedHashMap<String, Long>();
     private volatile int side, trying;
     private volatile long tryEnd;
     /** 0 没有在留意，-1 已经记下、等第一张画面，其余是第一张画面的时刻 */
@@ -191,7 +193,7 @@ public final class Cams implements Eyes.Back, Around.Host {
             if (i >= 0) m.put("run", around.state(i));
             l.add(m);
         }
-        synchronized (seats) { for (Seat s : seats) if (!w.contains(s.who)) w.add(s.who); }
+        w.addAll(viewers());
         return Json.map("list", l, "trouble", trouble(), "hold", hold(), "good", c.prefs.num(tally(), 0), "locked", !lock.isEmpty(), "set", set(), "who", w, "bad", new LinkedHashMap<String, Object>(bad),
                 "need", eyes == null ? null : eyes.missing(false), "ring", eyes == null || c.pf.qnx() == null ? null
                         : Json.map("on", ring(), "busy", around.checking(), "why", ringWhy, "about", ABOUT, "sure", c.prefs.bool("ringSure", false)));
@@ -467,6 +469,9 @@ public final class Cams implements Eyes.Back, Around.Host {
             int n = list().size();
             if (n != known) { known = n; dirty = true; }
         }
+        synchronized (seats) {
+            for (String k : new ArrayList<String>(glances.keySet())) if (up - glances.get(k) > PEEK_MS) { glances.remove(k); dirty = true; }
+        }
         List<Peek> old = new ArrayList<Peek>();
         synchronized (peeks) {
             for (String k : new ArrayList<String>(peeks.keySet())) if (up - peeks.get(k).asked > PEEK_MS) old.add(peeks.remove(k));
@@ -729,17 +734,42 @@ public final class Cams implements Eyes.Back, Around.Host {
         return p.last;
     }
 
+    /** 手机上那一页的小图。和远程看一样：车机上要允许，看的时候中控有提示 */
+    public byte[] glance(String id, int w, String who) throws Exception {
+        if (!on("remote")) throw new Halt(403, "车机上关掉了远程看");
+        byte[] b = peek(id, w);
+        boolean first;
+        synchronized (seats) {
+            first = watching().isEmpty();
+            if (glances.put(who, c.pf.up()) == null) dirty = true;
+        }
+        if (first) c.box.step("摄像头", who + " 开始远程看");
+        return b;
+    }
+
+    /** 哪些手机正在看 */
+    private List<String> viewers() {
+        List<String> l = new ArrayList<String>();
+        synchronized (seats) {
+            for (Seat s : seats) if (!l.contains(s.who)) l.add(s.who);
+            for (String s : glances.keySet()) if (!l.contains(s)) l.add(s);
+        }
+        return l;
+    }
+
     private String watching() {
         StringBuilder b = new StringBuilder();
-        List<String> l = new ArrayList<String>();
-        synchronized (seats) { for (Seat s : seats) if (!l.contains(s.who)) l.add(s.who); }
-        for (String s : l) b.append(b.length() == 0 ? "" : "、").append(s);
+        for (String s : viewers()) b.append(b.length() == 0 ? "" : "、").append(s);
         return b.toString();
     }
 
     /** 让正在看的手机都断开。还能看的会自己再连上 */
     public void kick(String why) {
-        synchronized (seats) { for (Seat s : seats) s.line.end(why); }
+        synchronized (seats) {
+            for (Seat s : seats) s.line.end(why);
+            glances.clear();
+        }
+        dirty = true;
     }
 
     /** 手机那边一直没等到画面，告诉它为什么 */

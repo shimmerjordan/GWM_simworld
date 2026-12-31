@@ -59,6 +59,11 @@ public final class DebugApi implements HttpServer.Handler {
         else if (at.equals("GET /api/logs")) logs(q, r);
         else if (at.equals("GET /api/shot")) shot(q, r);
         else if (at.equals("GET /api/cam")) c.cams.live(q, r, who);
+        else if (at.equals("GET /api/peek")) {
+            byte[] b = c.cams.glance(q.q("id", ""), 480, who);
+            if (b == null) throw new Halt(404, "还没有画面");
+            r.bytes(200, "image/jpeg", b);
+        }
         else if (at.equals("GET /api/live")) live(q, r, key);
         else if (at.equals("POST /api/page")) {
             if (q.length > 512 * 1024) throw new Halt(413, "内容太大");

@@ -19,7 +19,7 @@ public final class PageFiles {
 
     /** 自选背景、封面、车衣存的时候不带后缀 */
     public static String type(String path) {
-        if (path.equals("/photo") || path.equals("/cover")) return "image/jpeg";
+        if (path.equals("/photo") || path.equals("/cover") || path.startsWith("/cam/")) return "image/jpeg";
         if (path.equals("/wrap")) return "image/webp";
         String e = path.substring(path.lastIndexOf('.') + 1);
         return e.equals("html") ? "text/html" : e.equals("js") ? "text/javascript" : e.equals("css") ? "text/css" : e.equals("json") ? "application/json" : e.equals("woff2") ? "font/woff2" : MediaBox.mimeOf(path);

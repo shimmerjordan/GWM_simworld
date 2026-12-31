@@ -34,6 +34,11 @@ final class CamTests {
 
     private static Map<String, Object> cams(PageApi p) { return Json.obj(page(p, "act", "state").get("cams")); }
 
+    /** 小图。还没有第一张就是 null */
+    private static byte[] glance(NetTests.Rig r) throws Exception {
+        try { return r.cli.bytes("/api/peek?id=1"); } catch (CarClient.ApiError e) { eq(404, e.code); return null; }
+    }
+
     static void add() {
         T.SUITES.put("摄像头", g -> {
             g.test("转向：该看哪边、灭灯后留多久、双闪不看", () -> {
@@ -364,6 +369,26 @@ final class CamTests {
                 yes(!r.cli.get("/api/state").isEmpty(), "状态问不到了");
                 for (CarClient.Stream x : in) x.close();
                 await("都停了", 4000, () -> r.s.machine.camsOpen.get() == 0);
+                r.stop();
+            });
+
+            g.test("手机设置页的小图：车上看得见是谁在看，不看就停，关掉远程看就没有", () -> {
+                NetTests.Rig r = new NetTests.Rig().pair();
+                PageApi p = ready(r.s);
+                byte[][] b = {null};
+                await("有图", 4000, () -> (b[0] = glance(r)) != null);
+                eq(480, javax.imageio.ImageIO.read(new ByteArrayInputStream(b[0])).getWidth());
+                eq("[测试手机]", String.valueOf(cams(p).get("who")));
+                await("车上有提示", 2000, () -> panes(r.s).containsKey("note"));
+                await("不看就停", 9000, () -> r.s.machine.camsOpen.get() == 0 && panes(r.s).isEmpty());
+                eq("[]", String.valueOf(cams(p).get("who")));
+                await("又有图", 4000, () -> glance(r) != null);
+                page(p, "act", "camSet", "set", Json.map("remote", false));
+                eq("[]", String.valueOf(cams(p).get("who")));
+                eq(403, NetTests.code(() -> r.cli.bytes("/api/peek?id=1")));
+                page(p, "act", "camSet", "set", Json.map("remote", true));
+                eq(404, NetTests.code(() -> r.cli.bytes("/api/peek?id=7")));
+                eq(401, NetTests.code(() -> new CarClient("127.0.0.1", r.port, null, null).bytes("/api/peek?id=1")));
                 r.stop();
             });
 
