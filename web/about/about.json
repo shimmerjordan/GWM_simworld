@@ -13,13 +13,16 @@
   "pack": "日志包里有：版本、设置、屏幕、信号、手机型号和运行日志。没有位置、路名、里程、歌名、车架号和局域网地址。",
   "works": [
     ["Tank 400 车模", "作者 teenlin3，CC BY 4.0，改了比例、切开了车门和车轮", "https://sketchfab.com/3d-models/5029bd364aa9408aace2e4254fb93e95"],
-    ["Animagine XL 4.0", "出击、红夜、夜骑三套背景用它画，CreativeML Open RAIL++-M", "https://huggingface.co/cagliostrolab/animagine-xl-4.0"],
+    ["Animagine XL 4.0", "出击、红夜、夜骑、海岸、机甲舱、黑堂的背景用它画，CreativeML Open RAIL++-M", "https://huggingface.co/cagliostrolab/animagine-xl-4.0"],
     ["画面用的字体", "Rajdhani、Orbitron、Barlow 等，SIL OFL 1.1", ""],
     ["鸣野 car-megaphone", "应用自己更新、上报日志的办法，弹窗的样子", "https://github.com/shimmerjordan/car-megaphone"],
     ["tank400-surround-dashcam", "作者 yonah0704，看到环视摄像头画面的办法", "https://github.com/yonah0704/tank400-surround-dashcam"],
     ["H9-cluster", "作者 Arkasha18，长城车机内部怎么连", "https://github.com/Arkasha18/H9-cluster"],
     ["haval-app-tool-multimidia", "作者 bobaoapae，长城车机的结构", "https://github.com/bobaoapae/haval-app-tool-multimidia"],
-    ["amap-dim-bridge", "作者 monkey-wenjun，高德转向广播的格式", "https://github.com/monkey-wenjun/amap-dim-bridge"]
+    ["amap-dim-bridge", "作者 monkey-wenjun，高德转向广播的格式", "https://github.com/monkey-wenjun/amap-dim-bridge"],
+    ["fdbus", "作者 jeremyczhen，车内网络上的消息怎么读", "https://github.com/jeremyczhen/fdbus"],
+    ["zhpilot", "作者 proyy，转速、油门在哪条消息里", "https://github.com/proyy/zhpilot"],
+    ["LRCLIB", "播放器不给歌词时，从这里找", "https://lrclib.net"]
   ],
   "steps": {
     "car": [
