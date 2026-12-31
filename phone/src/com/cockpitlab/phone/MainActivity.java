@@ -183,6 +183,8 @@ public final class MainActivity extends Activity implements Link.Watcher {
         if (on && pin != null) { pin.dismiss(); pin = null; }
         Page top = stack.peek();
         show(top);
+        // 盖住了就藏起来，读屏才不会读到底下的字
+        studio.setVisibility(top == null ? View.VISIBLE : View.INVISIBLE);
         studio.show(top == null && home.front == this);
         if (moved) studio.nudge();
         if (top == null) return;
