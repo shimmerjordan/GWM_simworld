@@ -3,7 +3,7 @@
 
 用法：python tools/build.py [car] [phone] [sim]     不写就全部构建，产物在 dist/ 里
       python tools/build.py test [正则]            编译并运行测试，正则用来只跑名字匹配的几组
-      python tools/build.py car-test               车机应用的可调试版，只给模拟器自检用，不发布
+      python tools/build.py car-test phone-test    可调试版，日志发到电脑上，只给模拟器自检用，不发布
       python tools/build.py ladder                 更新自检用的一组包：旧的、新的、几个坏的，也不发布
 
 JDK 和安卓 SDK 先找 toolchain/，没有就用系统里装好的（JAVA_HOME、ANDROID_HOME）。
@@ -20,6 +20,8 @@ import time
 import zipfile
 import zlib
 from pathlib import Path
+
+import tell
 
 ROOT = Path(__file__).resolve().parent.parent
 SDK = next((Path(d) for d in (ROOT / 'toolchain/sdk', os.environ.get('ANDROID_HOME'), os.environ.get('ANDROID_SDK_ROOT'))
@@ -112,9 +114,9 @@ def signers(w, module):
 
 
 def inside(f):
-    """安装包里每个文件的内容，签名不算。两台电脑打出来的包，比这个就知道一不一样"""
+    """安装包里每个文件的内容，签名和收件地址不算（那是正式签名的电脑上才有的）。两台电脑打出来的包，比这个就知道一不一样"""
     with zipfile.ZipFile(f) as z:
-        return {i.filename: (i.CRC, i.file_size) for i in z.infolist() if not i.filename.startswith('META-INF/')}
+        return {i.filename: (i.CRC, i.file_size) for i in z.infolist() if not i.filename.startswith('META-INF/') and i.filename != 'assets/tell'}
 
 
 def pages():
@@ -144,8 +146,9 @@ def shell(module):
     return h.hexdigest()[:16]
 
 
-def apk(name, module, api, min_api, title, debug=False, code=0, ver='', site=SITE, frame='', twist=None):
-    """code、ver、site、frame、twist 只给更新自检用的包用：换版本号，换查新版的地址，换指纹，改掉源码里的几个字"""
+def apk(name, module, api, min_api, title, debug=False, code=0, ver='', site=SITE, frame='', twist=None, box=''):
+    """code、ver、site、frame、twist 只给更新自检用的包用：换版本号，换查新版的地址，换指纹，改掉源码里的几个字。
+    box 是上报日志发到哪里（地址、凭证两行），也只给自检用。正式的包用 keys/tell.bin，见 tools/tell.py"""
     t = time.time()
     need('build-tools/35.0.1', f'platforms/android-{api}')
     w = fresh(OUT / name)
@@ -153,7 +156,7 @@ def apk(name, module, api, min_api, title, debug=False, code=0, ver='', site=SIT
     man = (ROOT / module / 'AndroidManifest.xml').read_text(encoding='utf-8')
     if code:
         man = re.sub(r'versionCode="\d+"', f'versionCode="{code}"', re.sub(r'versionName="[^"]+"', f'versionName="{ver}"', man))
-    if site != SITE and 'usesCleartextTraffic' not in man:
+    if (site != SITE or box) and 'usesCleartextTraffic' not in man:
         man = man.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
     code, ver = int(re.search(r'versionCode="(\d+)"', man)[1]), re.search(r'versionName="([^"]+)"', man)[1]
     (w / 'AndroidManifest.xml').write_text(man, encoding='utf-8', newline='\n')
@@ -197,6 +200,12 @@ def apk(name, module, api, min_api, title, debug=False, code=0, ver='', site=SIT
             z.write(f, f'assets/fonts/{f.name}')
         for f in sorted((ROOT / 'web/art/thumb').iterdir()) if module == 'phone' else []:
             z.write(f, f'assets/thumb/{f.name}', zipfile.ZIP_STORED)
+        for f in sorted((ROOT / 'web/about').iterdir()) if module == 'phone' else []:
+            z.write(f, f'assets/about/{f.name}', zipfile.ZIP_STORED if f.suffix == '.webp' else None)
+        if box:
+            z.writestr('assets/tell', tell.seal(tell.cert(java('keytool'), *keystore()), box.encode()))
+        elif name == module and (KEYS / 'tell.bin').is_file():
+            z.write(KEYS / 'tell.bin', 'assets/tell')
         for f in pages() if module == 'car' else []:
             # 已经压过的不再压，读起来快
             z.write(swap.get(str(f), f), f'assets/{f.relative_to(ROOT).as_posix()}', zipfile.ZIP_STORED if f.suffix in ('.webp', '.woff2') else None)
@@ -266,7 +275,9 @@ JOBS = {
     'sim': sim,
 }
 # 不写名字时不会构建它们
-EXTRA = {'car-test': lambda: apk('car-test', 'car', 28, '26', 'test-car', debug=True)}
+MAILBOX = 'http://127.0.0.1:47404/\ntest'
+EXTRA = {'car-test': lambda: apk('car-test', 'car', 28, '26', 'test-car', debug=True, box=MAILBOX),
+         'phone-test': lambda: apk('phone-test', 'phone', 35, '26', 'test-phone', debug=True, box=MAILBOX)}
 
 
 def ladder():
@@ -291,7 +302,7 @@ def main():
         sys.exit(f'不认识：{unknown}，可选 {list(known)}')
     want = sys.argv[1:] or list(JOBS)
     if want == ['ladder']:
-        want = [k for k in EXTRA if k != 'car-test']
+        want = [k for k in EXTRA if not k.endswith('-test')]
     keystore()
     bad = 0
     with cf.ThreadPoolExecutor(3) as ex:

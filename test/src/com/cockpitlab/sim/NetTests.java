@@ -62,6 +62,16 @@ final class NetTests {
         void stop() throws Exception { c.onUi(() -> { c.debug(false); return null; }); s.quit(); }
     }
 
+    /** 手机那头的文件管理 */
+    record Desk(Rig r) {
+        Map<String, Object> go(String what, String root, Object... kv) throws IOException {
+            Map<String, Object> m = Json.map(kv);
+            m.put("do", what);
+            m.put("root", root);
+            return r.cli.post("/api/files", m);
+        }
+    }
+
     static CarClient.Source src(byte[] b) {
         return new CarClient.Source() {
             @Override public String name() { return "x"; }
@@ -315,6 +325,105 @@ final class NetTests {
                 eq(403, code(() -> r.cli.upload("logs", "a", src(rnd(5)), true, null)));
                 eq(403, code(() -> r.cli.delete("/api/file?root=logs&path=a")));
                 eq(400, code(() -> r.cli.delete("/api/file?root=inbox&path=")));
+                r.stop();
+            });
+            g.test("建文件夹、改名、复制、移动、成批删除", () -> {
+                Rig r = new Rig().pair();
+                File sd = r.c.pf.disks().get(0).dir;
+                Desk d = new Desk(r);
+                eq(true, d.go("mkdir", "disk", "path", "旅行/第一天").get("ok"));
+                yes(new File(sd, "旅行/第一天").isDirectory(), "没有建出来");
+                Files.write(new File(sd, "旅行/a.jpg").toPath(), rnd(1000));
+                Files.write(new File(sd, "旅行/第一天/b.jpg").toPath(), rnd(2000));
+                eq(409, code(() -> d.go("mkdir", "disk", "path", "旅行")));
+                Map<String, Object> n = d.go("count", "disk", "paths", List.of("旅行"));
+                eq("2 2 3000", (int) Json.num(n, "files", 0) + " " + (int) Json.num(n, "dirs", 0) + " " + (int) Json.num(n, "bytes", 0));
+                d.go("rename", "disk", "path", "旅行/a.jpg", "name", "日出.jpg");
+                yes(new File(sd, "旅行/日出.jpg").isFile() && !new File(sd, "旅行/a.jpg").exists(), "没有改名");
+                for (String bad : new String[]{"", "  ", "a/b", "..", "b\\c"}) yes(code(() -> d.go("rename", "disk", "path", "旅行/日出.jpg", "name", bad)) == 400, "名字“" + bad + "”没有拦住");
+                // 复制到同一个地方，不盖掉原来的
+                Map<String, Object> j = d.go("copy", "disk", "paths", List.of("旅行/日出.jpg"), "toRoot", "disk", "toPath", "旅行");
+                eq("复制了 1 个文件", Json.obj(j.get("job")).get("msg"));
+                eq(1000L, new File(sd, "旅行/日出 (2).jpg").length());
+                d.go("copy", "disk", "paths", List.of("旅行"), "toRoot", "shared", "toPath", "");
+                yes(java.util.Arrays.equals(Files.readAllBytes(new File(sd, "旅行/第一天/b.jpg").toPath()), Files.readAllBytes(new File(r.c.pf.shared(), "旅行/第一天/b.jpg").toPath())), "整个文件夹没有复制对");
+                eq("移动了 3 个文件", Json.obj(d.go("move", "shared", "paths", List.of("旅行"), "toRoot", "disk", "toPath", "Music").get("job")).get("msg"));
+                yes(!new File(r.c.pf.shared(), "旅行").exists() && new File(sd, "Music/旅行/第一天/b.jpg").isFile(), "没有搬过去");
+                eq(409, code(() -> d.go("move", "disk", "paths", List.of("旅行"), "toRoot", "disk", "toPath", "旅行/第一天")));
+                eq(409, code(() -> d.go("move", "disk", "paths", List.of("Music/旅行"), "toRoot", "disk", "toPath", "Music")));
+                eq("删除了 6 个文件", Json.obj(d.go("delete", "disk", "paths", List.of("旅行", "Music/旅行")).get("job")).get("msg"));
+                yes(!new File(sd, "旅行").exists() && new File(sd, "Music").isDirectory() && new File(sd, "Music").list().length == 0, "没有删干净");
+                eq(404, code(() -> d.go("delete", "disk", "paths", List.of("旅行"))));
+                eq(400, code(() -> d.go("delete", "disk", "paths", List.of())));
+                r.stop();
+            });
+            g.test("系统的文件夹不能删，U 盘只能看和拷出来", () -> {
+                Rig r = new Rig();
+                File usb = new File(r.s.machine.dir, "usb");
+                usb.mkdirs();
+                Files.write(new File(usb, "歌.mp3").toPath(), rnd(5000));
+                r.pair();
+                Desk d = new Desk(r);
+                File sd = r.c.pf.disks().get(0).dir;
+                new File(sd, "Android/data/别的应用").mkdirs();
+                Files.write(new File(sd, "Android/data/别的应用/x").toPath(), rnd(5));
+                for (String p : new String[]{"Android", "Download", "Music", "/Music", "Music/", "Android/data/别的应用/x", "android/data"}) {
+                    eq(403, code(() -> d.go("delete", "disk", "paths", List.of(p))));
+                    eq(403, code(() -> d.go("rename", "disk", "path", p, "name", "x")));
+                    eq(403, code(() -> d.go("move", "disk", "paths", List.of(p), "toRoot", "shared", "toPath", "")));
+                }
+                eq(400, code(() -> d.go("delete", "disk", "paths", List.of(""))));
+                eq(403, code(() -> r.cli.delete("/api/file?root=disk&path=" + CarClient.enc("Android/data/别的应用/x"))));
+                eq(403, code(() -> r.cli.upload("disk", "Android/data/y", src(rnd(5)), true, null)));
+                r.cli.upload("shared", "x", src(rnd(5)), true, null);
+                eq(403, code(() -> d.go("copy", "shared", "paths", List.of("x"), "toRoot", "logs", "toPath", "")));
+                // 刚插上的 U 盘，过几秒就认出来
+                r.s.machine.advance(5000);
+                List<Object> roots = Json.arr(r.cli.get("/api/state").get("roots"));
+                eq("inbox shared disk usb-1234-ABCD media themes images captures logs", roots.stream().map(o -> Json.str(Json.obj(o), "id", "")).collect(java.util.stream.Collectors.joining(" ")));
+                eq(403, code(() -> d.go("delete", "usb-1234-ABCD", "paths", List.of("歌.mp3"))));
+                eq(403, code(() -> d.go("copy", "disk", "paths", List.of("Music"), "toRoot", "usb-1234-ABCD", "toPath", "")));
+                d.go("copy", "usb-1234-ABCD", "paths", List.of("歌.mp3"), "toRoot", "disk", "toPath", "Music");
+                eq(5000L, new File(sd, "Music/歌.mp3").length());
+                // 拔掉
+                yes(new File(usb, "歌.mp3").delete() && usb.delete(), "删不掉测试文件夹");
+                r.s.machine.advance(5000);
+                r.cli.get("/api/state");
+                yes(fails(CarClient.ApiError.class, () -> r.cli.get("/api/files?root=usb-1234-ABCD")).getMessage().contains("拔掉"), "没说 U 盘拔掉了");
+                r.stop();
+            });
+            g.test("大文件复制看得到进度，能停下，不留半截", () -> {
+                Rig r = new Rig().pair();
+                Desk d = new Desk(r);
+                File sd = r.c.pf.disks().get(0).dir, big = new File(sd, "电影.mkv");
+                try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(big, "rw")) { f.setLength(400L << 20); }
+                r.c.desk.waitMs = 0;
+                Map<String, Object> j = Json.obj(d.go("copy", "disk", "paths", List.of("电影.mkv"), "toRoot", "disk", "toPath", "Music").get("job"));
+                eq(false, j.get("over"));
+                eq(409, code(() -> d.go("delete", "disk", "paths", List.of("电影.mkv"))));
+                await("开始复制", 5000, () -> { Map<String, Object> s = r.c.desk.state(); return s != null && (Json.num(s, "done", 0) > 0 || Json.bool(s, "over", false)); });
+                d.go("stop", "disk");
+                await("停下", 5000, () -> Json.bool(r.c.desk.state(), "over", false));
+                eq("已停下", r.c.desk.state().get("bad"));
+                eq(0, new File(sd, "Music").list().length);
+                yes(big.isFile(), "原来的文件不见了");
+                eq("车机存储", Json.str(Json.obj(Json.arr(r.cli.get("/api/state").get("roots")).get(2)), "name", ""));
+                r.s.machine.advance(10000);
+                eq(null, r.c.desk.state());
+                yes(big.delete(), "测试文件删不掉");
+                r.stop();
+            });
+            g.test("主题和轮播的文件夹有规矩，删掉正在用的主题会换回来", () -> {
+                Rig r = new Rig().pair();
+                Desk d = new Desk(r);
+                r.cli.upload("themes", "night.json", src(Themes.builtin().get(1).copy("night", "夜路").toJson().getBytes("UTF-8")), true, null);
+                r.cli.post("/api/do", Json.map("act", "theme", "id", "night"));
+                eq(409, code(() -> d.go("rename", "themes", "path", "night.json", "name", "x.txt")));
+                eq(409, code(() -> d.go("mkdir", "media", "path", "x")));
+                r.cli.upload("inbox", "x.json", src("{}".getBytes("UTF-8")), true, null);
+                eq(409, code(() -> d.go("copy", "inbox", "paths", List.of("x.json"), "toRoot", "themes", "toPath", "")));
+                d.go("delete", "themes", "paths", List.of("night.json"));
+                await("换回自带的主题", 3000, () -> r.c.theme().id.equals("rings"));
                 r.stop();
             });
             g.test("主题先检查再落盘，传完马上能用", () -> {

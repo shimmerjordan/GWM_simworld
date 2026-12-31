@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * 黑匣子日志。车机突然重启时普通日志会丢，所以关键步骤写完立刻落盘（fsync），重启后还能看到最后一步在做什么。
@@ -25,6 +26,9 @@ public final class BlackBox {
     private static final int MAX_FILES = 8;
     private static final int TAIL_LINES = 300;
     private static final int TAIL_BYTES = 96 * 1024;
+
+    /** 局域网和虚拟局域网的地址。车机里面几台机器之间的 193.18 不算 */
+    private static final Pattern LAN = Pattern.compile("(?<![\\d.])(10|100|172|192)(\\.\\d{1,3}){3}(?![\\d.])"), NAME = Pattern.compile("『[^』]*』");
 
     public interface Clock { long wall(); }
 
@@ -57,6 +61,12 @@ public final class BlackBox {
     private File cur;
     private long size;
     private volatile String writeError;
+
+    /** 用户自己起的名字，比如文件名。写进日志时都包上，交给别人之前认得出来 */
+    public static String name(String s) { return "『" + s.replace("』", "") + "』"; }
+
+    /** 交给别人之前：用户的文件名和局域网地址都去掉 */
+    public static String clean(String s) { return LAN.matcher(NAME.matcher(s).replaceAll("『…』")).replaceAll("局域网地址"); }
 
     public BlackBox(File dir, Clock clock) {
         this.dir = dir;

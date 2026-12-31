@@ -12,8 +12,10 @@ import com.cockpitlab.core.log.BlackBox;
 import com.cockpitlab.core.net.DebugApi;
 import com.cockpitlab.core.net.Discovery;
 import com.cockpitlab.core.net.FileBox;
+import com.cockpitlab.core.net.FileDesk;
 import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.net.Pairing;
+import com.cockpitlab.core.net.Reports;
 import com.cockpitlab.core.sig.Live;
 import com.cockpitlab.core.sig.QnxFeed;
 import com.cockpitlab.core.sig.Sig;
@@ -65,6 +67,8 @@ public final class Cockpit {
     public final MediaBox media;
     public final Pairing pairing;
     public final FileBox files = new FileBox();
+    public final FileDesk desk;
+    public final Reports reports = new Reports(this);
     public final Capture cap;
     public final QnxFeed qnxFeed;
     public final SteerHeat steerHeat;
@@ -118,7 +122,8 @@ public final class Cockpit {
         files.root("themes", "主题", new File(pf.dir(), "themes"), true);
         files.root("images", "主题图片", themes.images(), true);
         files.root("logs", "日志", new File(pf.dir(), "logs"), false);
-        files.root("shared", "车机下载目录", pf.shared(), true);
+        refreshShared();
+        desk = new FileDesk(this);
         cap = new Capture(this);
         qnxFeed = new QnxFeed(this);
         steerHeat = new SteerHeat(prefs);
@@ -537,7 +542,13 @@ public final class Cockpit {
     }
 
     /** 拿到存储权限后重新登记公共下载目录 */
-    public void refreshShared() { files.root("shared", "车机下载目录", pf.shared(), true); }
+    public void refreshShared() {
+        files.root("shared", "车机下载目录", pf.shared(), true);
+        files.disks(pf.disks());
+        disksAt = pf.up();
+    }
+
+    private long disksAt;
 
     // ------------------------------------------------------------ 方向盘加热远程控制（无障碍点击 + PRO 4194331 闭环确认）
 
@@ -1057,6 +1068,8 @@ public final class Cockpit {
 
     public Map<String, Object> state() {
         long up = pf.up();
+        // U 盘随时会插上、拔掉。有人在看的时候隔几秒认一次
+        if (up - disksAt > 4000) refreshShared();
         List<Object> outs = new ArrayList<Object>(), scr = new ArrayList<Object>(), vals = new ArrayList<Object>(), th = new ArrayList<Object>();
         for (Guard.Out o : guard.all()) {
             Platform.Screen s = target(o.name);
@@ -1078,7 +1091,7 @@ public final class Cockpit {
         for (Map.Entry<String, Src> e : sources().entrySet()) srcs.put(e.getKey(), e.getValue().state);
         return Json.map("version", pf.version(), "name", hello().get("name"), "safeMode", guard.safeMode(), "findings", guard.findings(),
                 "demo", sig.isDemo(), "scene", demo.scene(), "parked", pk, "outs", outs, "screens", scr, "signals", vals,
-                "sources", srcs, "run", run, "theme", theme.id, "themes", th, "roots", files.roots(), "seq", box.lastSeq(), "logError", box.writeError(),
+                "sources", srcs, "run", run, "theme", theme.id, "themes", th, "roots", files.roots(), "job", desk.state(), "seq", box.lastSeq(), "logError", box.writeError(),
                 "capture", cap.phase(), "web", web(), "media", media.list(), "looks", oldDraw() ? null : Looks.all(), "steerHeat", steerHeatState(), "cams", cams.state(), "up", update());
     }
 
@@ -1100,6 +1113,12 @@ public final class Cockpit {
         }
         m.put("signals", vals);
         m.remove("roots");
+        m.remove("job");
+        // 自己的图片视频叫什么名字，不用告诉别人
+        m.put("media", media.list().size());
+        Map<String, Object> w = new LinkedHashMap<String, Object>(web());
+        w.remove("mediaList");
+        m.put("web", w);
         // 正在看的是哪部手机，和车况无关
         Json.obj(m.get("cams")).remove("who");
         m.put("settings", env);

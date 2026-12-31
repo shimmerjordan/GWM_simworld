@@ -78,6 +78,7 @@ final class T {
         NetTests.add();
         UiTests.add();
         CapTests.add();
+        TellTests.add();
         LiveTests.add();
         UpTests.add();
         CamTests.add();

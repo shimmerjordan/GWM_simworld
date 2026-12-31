@@ -1,7 +1,7 @@
 /* 中控页。左边是能转能放大的三维车，右边选主题、投屏、导航和车型。 */
 'use strict';
 const $ = s => document.querySelector(s), D = Live.D, TAU = Math.PI * 2, RAD = Math.PI / 180, esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-const qTab = (location.search.match(/[?&]tab=(cluster|hud|nav|car|cam|sys)\b/) || [])[1];
+const qTab = (location.search.match(/[?&]tab=(cluster|hud|nav|car|cam|files|sys|about)\b/) || [])[1];
 let S = null, tab = qTab || 'cluster', waits = {}, askN = 0;
 /* 找核心办事。车机里走 Bridge，仿真器里走本机 HTTP */
 window.got = (n, r) => { const w = waits[n]; delete waits[n]; if (w) r && r.error ? w[1](r) : w[0](r); };
@@ -9,6 +9,12 @@ const call = o => new Promise((ok, no) => { if (window.Bridge && Bridge.ask) { w
 const say = t => { const e = $('#say'); e.textContent = t; e.className = 'on'; clearTimeout(say.t); say.t = setTimeout(() => e.className = '', 3600); }, run = (o, t) => call(o).then(r => { if (t) say(t); poll(); return r; }, e => { say(e.error); poll(); return null; });
 const keys = (r, list, end) => { r.innerHTML = ''; for (const q of list) { const b = document.createElement('button'); b.textContent = q[0]; if (q[2]) b.className = q[2]; b.onclick = () => { end(); if (q[1]) q[1](); }; r.appendChild(b); } };
 const ask = (h, p, list) => { $('#ask h2').textContent = h; $('#ask p').textContent = p; keys($('#ask .r'), list, () => $('#ask').className = 'ask'); $('#ask').className = 'ask on'; };
+/* 要打字的框，靠上放，键盘挡不住。fn 返回一个 Promise 就等它做成了再关 */
+const type = (h, v, hint, fn, long) => {
+  const e = document.createElement(long ? 'textarea' : 'input'), off = () => { e.blur(); $('#type').className = 'ask'; }, ok = () => { const s = e.value.trim(); if (!s && !long) return; Promise.resolve(fn(s)).then(off, x => say(x.error)); };
+  $('#type h2').textContent = h; e.value = v; e.placeholder = hint; e.maxLength = long ? 500 : 120; const t = $('#type .t'); t.innerHTML = ''; t.appendChild(e); if (!long) e.onkeydown = q => { if (q.key === 'Enter') ok(); };
+  const r = $('#type .r'); r.innerHTML = ''; [['取消', off, ''], ['好了', ok, 'go']].forEach(q => { const b = document.createElement('button'); b.textContent = q[0]; b.className = q[2]; b.onclick = q[1]; r.appendChild(b); }); $('#type').className = 'ask on'; e.focus(); if (!long) { const dot = v.lastIndexOf('.'); e.setSelectionRange(0, dot > 0 ? dot : v.length); }
+};
 const web = set => { S.set = Object.assign({}, S.set, set); draw(); return run({act: 'web', set}); };
 
 /* ---------------------------------------------------------------- 主题、车、颜色 */
@@ -48,8 +54,8 @@ const tplOf = {}; for (const c of CARS) fetch('/web/models/' + c.id + '/template
 const carName = id => tplOf[id] && tplOf[id].name || (id.slice(0, 3) === 'my.' ? id.slice(3) : id);
 
 /* ---------------------------------------------------------------- 右边 */
-const TABS = [['cluster', '仪表'], ['hud', 'HUD'], ['nav', '导航'], ['car', '车辆'], ['cam', '摄像头'], ['sys', '系统']];
-$('#tabs').innerHTML = TABS.map(t => '<button data-t=' + t[0] + '>' + t[1] + '</button>').join(''); $('#tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; if (t === 'car') cars(); $('#body').scrollTop = 0; draw(); } };
+const TABS = [['cluster', '仪表'], ['hud', 'HUD'], ['nav', '导航'], ['car', '车辆'], ['cam', '摄像头'], ['files', '文件'], ['sys', '系统'], ['about', '关于']];
+$('#tabs').innerHTML = TABS.map(t => '<button data-t=' + t[0] + '>' + t[1] + '</button>').join(''); $('#tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; if (t === 'car') cars(); if (t === 'files') filesIn(); $('#body').scrollTop = 0; draw(); } };
 const sw = (k, on) => '<div class="sw' + (on ? ' on' : '') + '" data-sw="' + k + '"></div>', seg = (k, v, l) => '<div class=seg>' + l.map(q => '<button data-seg="' + k + '" data-v="' + q[0] + '"' + (q[0] === v ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>';
 const LEAVE = t => '<div class=line><div class=x>离开本应用时收回画面<small>' + (t || (S.fgOnly ? '回到本应用时自动投回去' : '切到别的应用，画面也留着')) + '</small></div>' + sw('fgOnly', S.fgOnly) + '</div>';
 const out = id => S && S.outs.filter(o => o.id === id)[0] || {state: 'off'};
@@ -136,7 +142,7 @@ function camPage() {
 setInterval(() => { if (tab !== 'cam' || document.hidden || window.held) return; document.querySelectorAll('#body img[data-cam]').forEach(e => { if (e.wait) return; e.wait = 1; e.onload = () => { e.style.opacity = 1; setTimeout(() => { e.wait = 0; }, 70); }; e.onerror = () => { e.style.opacity = 0; setTimeout(() => { e.wait = 0; }, 500); }; e.src = '/cam/' + encodeURIComponent(e.dataset.cam) + '?t=' + Date.now(); }); }, 60);
 const camDo = (o, t) => run(o, t).then(r => { if (r && r.cams) { S.cams = r.cams; draw(); } if (r && r.msg) say(r.msg); return r; }), cset = (k, v) => { S.cams.set = Object.assign({}, S.cams.set, {[k]: v}); draw(); return camDo({act: 'camSet', set: {[k]: v}}); };
 const PAGE = {
-  cam: camPage,
+  cam: camPage, files: filesPage, about: aboutPage,
   cluster: s => {
     const cards = (m, c) => '<div class="grid' + c + '">' + THEMES.filter(q => !!q[4] === m).map(q => card('theme', q, s.theme === q[0], '')).join('') + '</div>', g = '<h3 class=cap>背景会动</h3>' + cards(true, ' h') + wallBox(s) + '<h3 class=cap>带三维车</h3>' + cards(false, ''), z = zoneBox('cluster', s) + (s.clusterCustom ? mediaBox(s) : '');
     return shot('cluster') + OLD() + (s.clusterCustom ? z + '<div style="margin-top:18px"></div>' + g : g + z) + '<div class=box style="margin-top:18px"><h3>动力表显示什么</h3>' + seg('meter', s.meter, [['output', '动力输出 %'], ['power', '电功率 kW'], ['rpm', '推算转速']]) + '<p style="margin-top:14px">' + (s.meter === 'rpm' ? '按 265/65 R18 轮胎和 9AT 齿比推算，仅 D/M 挡直驱行驶时显示数值（熄火显 0，怠速或 4L 显 --）' : s.meter === 'power' ? '只算电池这一侧，发动机驱动时几乎不动' : '和原厂动力表一样，发动机和电机都算。负数是能量回收') + '</p></div>';
@@ -161,9 +167,10 @@ let upKeys = '', upText = ''; function news() {
   if (upText !== h + p) { upText = h + p; $('#up h2').textContent = h; $('#up p').textContent = p; } $('#up .bar').style.display = u.step === 'get' && u.total ? '' : 'none'; $('#up .bar i').style.width = (u.total ? u.done * 100 / u.total : 0) + '%';
   const k = JSON.stringify(l); if (k !== upKeys) { upKeys = k; keys($('#up .r'), l.map(q => [q[0], () => { upKeys = ''; run({act: 'update', do: q[1]}); }, q[2]]), () => { e.className = 'ask'; }); } e.className = h ? 'ask on' : 'ask';
 }
-let shown = ''; function draw() {
+let shown = '', barred = ''; function draw() {
   document.querySelectorAll('#tabs button').forEach(b => b.className = b.dataset.t === tab ? 'on' : ''); if (!S) return; const th = THEMES.filter(q => q[0] === S.set.theme)[0]; document.documentElement.style.setProperty('--ac', th ? th[3] : '#ff9a2e');
   const h = PAGE[tab](S.set); if (h !== shown && !busy) { const y = $('#body').scrollTop; $('#body').innerHTML = shown = h; $('#body').scrollTop = y; bindZonePad(); } else if ((tab === 'hud' || tab === 'cluster') && !zDrag) paintZonePad();
+  const b = tab === 'files' ? filesBar() : ''; if (b !== barred) { barred = b; $('#bar').innerHTML = b; $('#bar').className = b ? 'on' : ''; }
 }
 function paintZonePad(list, draft) {
   const pad = $('#zonePad'); if (!pad || !S) return; const kind = pad.dataset.zkind || 'hud', cfg = ZCFG[kind], st = zState[kind], g = pad.getContext('2d'), zs = list || parseZones(kind, S.set[cfg.zKey]);
@@ -372,7 +379,8 @@ function uploadMediaFiles(files) {
   });
   chain.then(() => { if (okN) say('已上传 ' + okN + ' 个轮播文件'); poll(); });
 }
-$('#body').addEventListener('click', e => {
+const press = e => {
+  const f = e.target.closest('[data-root],[data-fd],[data-fsort],[data-ck],[data-f]'); if (f && !f.disabled) return filesClick(f); const a = e.target.closest('[data-fold],[data-what],[data-ab]'); if (a && !a.disabled) return aboutClick(a.dataset);
   const x = e.target.closest('[data-cset],[data-csw],[data-seat],[data-look],[data-eye],[data-do],[data-seg],[data-card],[data-sw],[data-paint],[data-zdo],[data-zsel],[data-zwhat]'); if (!x || x.disabled) return; const d = x.dataset;
   if (d.zsel != null) { const k = d.zkind || 'hud', st = zState[k]; st.sel = +d.zsel; st.add = 0; shown = ''; draw(); return; }
   if (d.zwhat) {
@@ -399,9 +407,10 @@ $('#body').addEventListener('click', e => {
   if (d.do) return DO[d.do](d.o); if (d.paint != null) return web({paint: d.paint}); if (d.card) return web({[d.card]: d.v}); if (d.seg === 'demo') return run({act: 'demo', on: !!d.v, scene: d.v || 'drive'}); if (d.seg === 'draw') return run({act: 'draw', v: d.v});
   if (d.seg === 'mediaSec') return web({mediaSec: +d.v});
   if (d.seg) { web({[d.seg]: d.v}); if (d.v === 'map' && !S.set.mapOk) DO.mapAsk(); return; } if (d.sw === 'auto') return run({act: 'auto', on: !S.auto}, !S.auto && S.fgOnly ? '已打开。离开本应用时，画面也留着' : ''); if (d.sw === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (d.sw) { zState.hud.add = 0; zState.cluster.add = 0; shown = ''; return web({[d.sw]: !S.set[d.sw]}); }
-});
+};
+$('#body').addEventListener('click', press); $('#bar').addEventListener('click', press); $('#pic').addEventListener('click', () => { $('#pic').className = ''; $('#pic img').removeAttribute('src'); });
 let rt = 0; $('#body').addEventListener('input', e => { const c = e.target.dataset.cr; if (c) { busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = CFMT[c](v); clearTimeout(rt); rt = setTimeout(() => call({act: 'camLook', id: eye, look: {[c]: v}}).catch(() => 0), 150); return; } const k = e.target.dataset.r; if (!k) return; busy = 1; const v = +e.target.value; e.target.nextElementSibling.textContent = FMT[k](v); clearTimeout(rt); rt = setTimeout(() => call({act: 'web', set: {[k]: v}}).catch(() => 0), 40); }); $('#body').addEventListener('change', e => { const c = e.target.dataset.cr; if (c) { busy = 0; clearTimeout(rt); camDo({act: 'camLook', id: eye, look: {[c]: +e.target.value}}); return; } const k = e.target.dataset.r; if (!k) return; busy = 0; web({[k]: +e.target.value}); });
-let pt = 0, heard = null; function poll() { clearTimeout(pt); return call({act: 'state'}).then(r => { const first = !S; S = r; const q = r.say; if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); news(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#top').dataset.e = e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.outs.some(o => o.state === 'trial') || S.up && S.up.step || S.steerHeat && (S.steerHeat.busy || S.steerHeat.learning)) ? 300 : 1000); }); }
+let pt = 0, heard = null; function poll() { clearTimeout(pt); return call({act: 'state'}).then(r => { const first = !S; S = r; const q = r.say; if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); news(); filesTick(); noticeTick(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#top').dataset.e = e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.job && !S.job.over || S.tell && S.tell.busy || S.outs.some(o => o.state === 'trial') || S.up && S.up.step || S.steerHeat && (S.steerHeat.busy || S.steerHeat.learning)) ? 300 : 1000); }); }
 
 /* ---------------------------------------------------------------- 左边的三维车 */
 const cv = $('#c'), hold = $('#hold'), LOOK = {sky: '#667f98', hor: '#dce6f0', gnd: '#1b2026', key: '#fffaf2', keyDir: [-.48, .78, .42], box: 1.55, exposure: 1.06, g: [0, 0, 1, 0], c0: '#191e24', c1: '#eef4fa', c2: '#2d333a', fade: [6, 24, .8, 1], shadow: 1, reflect: 0, other: '#76808a'}, ROAD = {g: [1, .7, 1, 0], c0: '#2b333b', c1: '#eef4f9', fade: [18, 80, 1.12, 1]};
@@ -453,4 +462,4 @@ function loop(now) {
   if (S) load(S.set.car || 'tank400'); three(dt, now); if (now - it > 200) { it = now; text(); if (tab === 'nav') draw(); }
   fr++; if (now - ft > 1000) { const f = fr * 1000 / (now - ft); fr = 0; ft = now; if (seen++ > 3 && !idle) { if (f < 30 && q > .8) q = Math.max(.8, +(q - .05).toFixed(2)); else if (f > 44 && q < 1) q = Math.min(1, +(q + .05).toFixed(2)); } if (window.Bridge && Bridge.stat) Bridge.stat(JSON.stringify({fps: Math.round(f), q, view: mode, theme: 'center'})); }
 }
-mark(); Live.connect(); poll(); requestAnimationFrame(loop); Soft.probe(() => { try { face = Soft.view(cv, true); face.style.width = face.style.height = ''; car = Car3D(cv); if (!car) throw new Error('这台机器的网页内核不支持三维'); fetch('/web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; hold.innerHTML = '<p style="position:absolute;left:0;right:0;top:44%;text-align:center;color:var(--dm)">三维车显示不了：' + esc(e.message) + '</p>'; } });
+mark(); Live.connect(); poll(); if (tab === 'files') filesIn(); requestAnimationFrame(loop); Soft.probe(() => { try { face = Soft.view(cv, true); face.style.width = face.style.height = ''; car = Car3D(cv); if (!car) throw new Error('这台机器的网页内核不支持三维'); fetch('/web/models/traffic.bin').then(r => r.arrayBuffer()).then(b => car.traffic(b)).catch(() => 0); } catch (e) { car = null; hold.innerHTML = '<p style="position:absolute;left:0;right:0;top:44%;text-align:center;color:var(--dm)">三维车显示不了：' + esc(e.message) + '</p>'; } });

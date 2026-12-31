@@ -31,7 +31,7 @@ import java.util.List;
 /** 不依赖车辆接口的数据：卫星定位、姿态传感器、高德导航、正在播放的歌。 */
 final class Sources implements LocationListener, SensorEventListener {
     static final int ASK_LOCATION = 1, ASK_STORAGE = 2, ASK_CAR = 3;
-    private static final String GPS = "定位", AMAP = "高德", MEDIA = "音乐", FILES = "下载目录";
+    private static final String GPS = "定位", AMAP = "高德", MEDIA = "音乐", FILES = "存储";
 
     private final App app;
     private final Cockpit c;
@@ -89,8 +89,8 @@ final class Sources implements LocationListener, SensorEventListener {
 
     private void files() {
         boolean ok = app.platform().granted(Manifest.permission.WRITE_EXTERNAL_STORAGE);
-        c.source(FILES, ok ? "手机能存取车机的下载目录" : app.platform().silent(Manifest.permission.WRITE_EXTERNAL_STORAGE) ? SILENT
-                : "没有存储权限，手机只能传到应用自己的文件夹", ok ? null : "允许",
+        c.source(FILES, ok ? "能管理车机里的文件" : app.platform().silent(Manifest.permission.WRITE_EXTERNAL_STORAGE) ? SILENT
+                : "没有权限，手机只能传到应用自己的文件夹", ok ? null : "允许",
                 ok ? null : ask(Manifest.permission.WRITE_EXTERNAL_STORAGE, ASK_STORAGE));
     }
 

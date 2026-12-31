@@ -121,6 +121,10 @@ public final class WebSim implements HttpServer.Handler {
                 if (q.path.startsWith("/web/")) asset(r, q.path.substring(5));
                 else if (q.path.startsWith("/cars/")) file(r, safe(Garage.dir(app()), q.path.substring(1)));
                 else if (q.path.startsWith("/media/")) mediaFile(q, r, q.path.substring(7));
+                else if (q.path.startsWith("/file/")) {
+                    int i = q.path.indexOf('/', 6);
+                    file(r, app().files.picture(q.path.substring(6, Math.max(6, i)), q.path.substring(i + 1)));
+                }
                 else if (q.path.startsWith("/cam/")) {
                     byte[] b = app().cams.peek(q.path.substring(5), 480);
                     if (b == null) throw new Halt(404, "还没有画面");
@@ -287,6 +291,8 @@ public final class WebSim implements HttpServer.Handler {
                 sim.machine.camBroken.clear();
                 if (Json.bool(m, "broken", false)) sim.machine.camBroken.put("3", "被别的应用占着");
             }
+            // 上报日志发到哪里：电脑上假的收件箱。不写就是不能直接发
+            case "tell" -> sim.machine.tell = Json.str(m, "to", "").isEmpty() ? null : new com.cockpitlab.core.net.Tell(Json.str(m, "to", ""), "sim");
             case "caps" -> { return caps(); }
             case "replay" -> {
                 stopReplay();

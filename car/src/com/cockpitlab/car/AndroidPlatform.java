@@ -21,6 +21,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.DisplayMetrics;
@@ -34,8 +36,10 @@ import com.cockpitlab.core.cap.Capture;
 import com.cockpitlab.core.cap.Tape;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.theme.Theme;
+import com.cockpitlab.core.net.Tell;
 import com.cockpitlab.core.up.Updater;
 import com.cockpitlab.droid.Pack;
+import com.cockpitlab.droid.Mail;
 import com.cockpitlab.droid.Self;
 
 import java.io.ByteArrayOutputStream;
@@ -145,6 +149,20 @@ final class AndroidPlatform implements Platform {
     @Override public File shared() {
         return granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 ? Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) : null;
+    }
+
+    @Override public List<Disk> disks() {
+        List<Disk> l = new ArrayList<Disk>();
+        if (!granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)) return l;
+        l.add(new Disk("disk", "车机存储", Environment.getExternalStorageDirectory(), true));
+        for (StorageVolume v : app.getSystemService(StorageManager.class).getStorageVolumes()) {
+            String id = v.getUuid();
+            if (v.isPrimary() || id == null || !v.getState().startsWith(Environment.MEDIA_MOUNTED)) continue;
+            File d = new File("/storage", id);
+            // 安卓不让普通应用往 U 盘里写，多半只能看和拷出来
+            if (d.canRead()) l.add(new Disk("usb-" + id, "U 盘 " + v.getDescription(app), d, d.canWrite()));
+        }
+        return l;
     }
 
     @Override public List<Screen> screens() {
@@ -324,6 +342,8 @@ final class AndroidPlatform implements Platform {
     boolean open(Intent i) { return go(i); }
 
     @Override public CarEyes eyes() { return eyes; }
+
+    @Override public Tell tell() { return Mail.of(app); }
 
     @Override public Updater updates() { return updates; }
 

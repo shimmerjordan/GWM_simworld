@@ -71,6 +71,10 @@ public final class PageApi {
                 return v;
             }
         });
+        if (act.equals("files")) return c.desk.act(m, "中控");
+        if (act.equals("tell")) return c.reports.act(m);
+        // 使用声明看过了。记的是版本，所以更新以后会再问一次
+        if (act.equals("noticed")) { c.prefs.set("noticed", c.pf.version()); return Json.map("ok", true); }
         if (act.equals("demo") && m.containsKey("scene")) c.scene(Json.str(m, "scene", "drive"));
         Extra e = extra;
         Object v = e == null ? null : e.act(act, m);
@@ -90,7 +94,8 @@ public final class PageApi {
         for (Map.Entry<String, Cockpit.Src> e : c.sources().entrySet())
             src.add(Json.map("name", e.getKey(), "state", e.getValue().state, "action", e.getValue().action));
         Map<String, Object> r = Json.map("version", c.pf.version(), "outs", outs, "screens", scr, "sources", src, "demo", c.sig.isDemo(), "qnx", c.qnxOn(),
-                "parked", c.truth.parked(c.pf.up()), "auto", c.prefs.bool("auto", false), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "media", c.media.list(), "steerHeat", c.steerHeatState(), "cams", c.cams.state(), "up", c.update());
+                "parked", c.truth.parked(c.pf.up()), "auto", c.prefs.bool("auto", false), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "media", c.media.list(), "steerHeat", c.steerHeatState(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
+                "notice", !c.pf.version().equals(c.prefs.str("noticed", "")), "up", c.update());
         Extra e = extra;
         // 平台自己的状况：能不能用系统的选图、转向提示从哪来
         try { Object x = e == null ? null : e.act("facts", r); if (x != null) r.putAll(Json.obj(x)); } catch (Exception x) { c.box.crash("页面操作", x); }

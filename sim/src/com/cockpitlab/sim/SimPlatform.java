@@ -58,6 +58,8 @@ public final class SimPlatform implements Platform {
         /** 车上的摄像头：有哪几路，让不让用，哪几路是坏的，现在开着几路 */
         volatile List<com.cockpitlab.core.cam.Eyes.Cam> cams = SimEyes.FOUR;
         volatile boolean camAllowed = true, windowAllowed = true, failPane;
+        /** 上报日志发到哪里 */
+        volatile com.cockpitlab.core.net.Tell tell;
         final Map<String, String> camBroken = new ConcurrentHashMap<>();
         final java.util.concurrent.atomic.AtomicInteger camsOpen = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -104,6 +106,14 @@ public final class SimPlatform implements Platform {
     @Override public File dir() { return new File(m.dir, "app"); }
     @Override public File inbox() { return new File(m.dir, "inbox"); }
     @Override public File shared() { return new File(m.dir, "Download"); }
+    @Override public List<Disk> disks() {
+        List<Disk> l = new ArrayList<>();
+        File sd = new File(m.dir, "sdcard"), usb = new File(m.dir, "usb");
+        for (String s : new String[]{"Android", "Download", "Music"}) new File(sd, s).mkdirs();
+        l.add(new Disk("disk", "车机存储", sd, true));
+        if (usb.isDirectory()) l.add(new Disk("usb-1234-ABCD", "U 盘", usb, false));
+        return l;
+    }
     @Override public List<Screen> screens() { return m.screens; }
 
     @Override public void open(String out, Screen s, boolean overlay) {
@@ -168,6 +178,7 @@ public final class SimPlatform implements Platform {
     @Override public com.cockpitlab.core.cam.Eyes eyes() { return eyes; }
 
     @Override public com.cockpitlab.core.up.Updater updates() { return m.updates; }
+    @Override public com.cockpitlab.core.net.Tell tell() { return m.tell; }
 
     @Override public String install(File apk) {
         m.lastInstall = apk.getName();

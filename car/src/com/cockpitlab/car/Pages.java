@@ -91,6 +91,11 @@ final class Pages {
                     byte[] b = App.of(app).cockpit().cams.peek(p.substring(5), 480);
                     if (b != null) return new WebResourceResponse("image/jpeg", null, 200, "OK", new HashMap<String, String>(), new ByteArrayInputStream(b));
                 }
+                if (p.startsWith("/file/")) {
+                    int i = p.indexOf('/', 6);
+                    File f = App.of(app).cockpit().files.picture(p.substring(6, Math.max(6, i)), p.substring(i + 1));
+                    return new WebResourceResponse(MediaBox.mimeOf(f.getName()), null, 200, "OK", new HashMap<String, String>(), new FileInputStream(f));
+                }
                 File dir = new File(app.getFilesDir(), "cockpit/garage");
                 if (p.equals("/photo") || p.matches("/cars/[a-z0-9-]{1,32}/model\\.bin")) return ok(p, new FileInputStream(new File(dir, p)));
                 if (p.startsWith("/media/")) {

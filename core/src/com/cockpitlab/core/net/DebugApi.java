@@ -13,16 +13,11 @@ import com.cockpitlab.core.theme.MediaBox;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.core.theme.ThemeStore;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 /** 调试接口。除了打招呼和配对，其余都要口令。没有执行任意命令的接口。 */
 public final class DebugApi implements HttpServer.Handler {
@@ -54,8 +49,9 @@ public final class DebugApi implements HttpServer.Handler {
         else if (at.equals("GET /api/shot")) shot(q, r);
         else if (at.equals("GET /api/cam")) c.cams.live(q, r, who);
         else if (at.equals("GET /api/report")) r.json(report());
-        else if (at.equals("GET /api/report.zip")) r.bytes(200, "application/zip", zip());
+        else if (at.equals("GET /api/report.zip")) r.bytes(200, "application/zip", c.reports.zip(null));
         else if (at.equals("GET /api/files")) r.json(Json.map("items", c.files.list(q.q("root", ""), q.q("path", ""))));
+        else if (at.equals("POST /api/files")) r.json(c.desk.act(q.json(), who));
         else if (at.equals("GET /api/stat")) {
             if (q.query.containsKey("need")) accept(q.q("root", ""), q.q("path", ""), q.qn("need", 0));
             r.json(c.files.stat(q.q("root", ""), q.q("path", "")));
@@ -64,8 +60,8 @@ public final class DebugApi implements HttpServer.Handler {
         else if (at.equals("PUT /api/file")) put(q, r, who);
         else if (at.equals("DELETE /api/file")) {
             c.files.delete(q.q("root", ""), q.q("path", ""));
-            c.box.info("文件", who + " 删除了 " + q.q("path", ""));
-            reload(q.q("root", ""));
+            c.box.info("文件", who + " 删除了" + BlackBox.name(q.q("path", "")));
+            reload(c, q.q("root", ""));
             r.json(Json.map("ok", true));
         } else if (at.equals("GET /api/capture")) r.json(c.cap.state());
         else if (at.equals("POST /api/capture")) capture(q.json(), r, who);
@@ -122,27 +118,6 @@ public final class DebugApi implements HttpServer.Handler {
         });
     }
 
-    /** 诊断包：报告加全部黑匣子日志 */
-    private byte[] zip() throws Exception {
-        ByteArrayOutputStream b = new ByteArrayOutputStream();
-        ZipOutputStream z = new ZipOutputStream(b);
-        z.putNextEntry(new ZipEntry("report.json"));
-        z.write(Json.pretty(report()).getBytes("UTF-8"));
-        z.closeEntry();
-        c.box.flush();
-        for (File f : c.box.files()) {
-            z.putNextEntry(new ZipEntry("logs/" + f.getName()));
-            InputStream in = new FileInputStream(f);
-            try {
-                byte[] buf = new byte[16384];
-                for (int n; (n = in.read(buf)) > 0; ) z.write(buf, 0, n);
-            } finally { in.close(); }
-            z.closeEntry();
-        }
-        z.close();
-        return b.toByteArray();
-    }
-
     /** 发内容之前就能判断的拒绝理由都在这里 */
     private void accept(String root, String path, long size) throws Exception {
         if (root.equals("images") && !ThemeStore.okImage(path)) throw new Halt(400, "主题图片只收 png、jpg，文件名不能带路径");
@@ -183,13 +158,14 @@ public final class DebugApi implements HttpServer.Handler {
         }
         Map<String, Object> m = c.files.put(root, path, q.qn("offset", 0), q.qn("total", -1), q.q("sha", ""), "1".equals(q.q("replace", "0")), q.body, q.length);
         if (Json.bool(m, "done", false)) {
-            c.box.step("文件", who + " 传来 " + path + "，" + size(q.qn("total", 0)));
-            if (root.equals("media")) reload("media");
+            c.box.step("文件", who + " 传来" + BlackBox.name(path) + "，" + size(q.qn("total", 0)));
+            if (root.equals("media")) reload(c, "media");
         }
         r.json(m);
     }
 
-    private void reload(String root) throws Exception {
+    /** 主题、轮播的文件变了，画面要跟着变 */
+    static void reload(final Cockpit c, String root) throws Exception {
         if (root.equals("media")) {
             c.onUi(new Callable<Object>() {
                 @Override public Object call() { c.touchMedia(); return null; }
@@ -286,7 +262,7 @@ public final class DebugApi implements HttpServer.Handler {
             if (!f.isFile() || !f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) throw new Halt(404, "没有这个安装包");
             if (Boolean.FALSE.equals(c.truth.parked(c.pf.up()))) throw new Halt(409, "先停好、挂 P 挡再装");
             String t = c.pf.install(f);
-            c.box.step("安装", who + " 请求安装 " + f.getName() + "：" + t);
+            c.box.step("安装", who + " 请求安装" + BlackBox.name(f.getName()) + "：" + t);
             return Json.map("ok", true, "msg", t);
         } else {
             Object v = c.cams.act(act, m, false);

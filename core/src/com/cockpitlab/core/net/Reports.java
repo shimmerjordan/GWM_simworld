@@ -1,0 +1,122 @@
+package com.cockpitlab.core.net;
+
+import com.cockpitlab.core.Cockpit;
+import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.log.BlackBox;
+import com.cockpitlab.core.net.HttpServer.Halt;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/** 诊断包，和车机这边的“上报日志”。 */
+public final class Reports {
+    /** 作者先看这一份 */
+    public static final String SAY = "哪里不对.txt", CAR = "车机/检查结果.txt", PHONE = "手机/手机情况.txt";
+
+    private final Cockpit c;
+    private volatile boolean busy;
+    private volatile String id = "", why = "";
+
+    public Reports(Cockpit c) { this.c = c; }
+
+    /** 用户写的话。前面写明是哪个应用，作者一眼认得出来 */
+    public static String said(String what, String text) {
+        String t = text == null ? "" : text.trim();
+        return "【座舱工坊】" + (what.isEmpty() ? "没选" : what) + (t.isEmpty() ? "" : "：" + (t.length() > 1000 ? t.substring(0, 1000) : t)) + "\n";
+    }
+
+    public static void entry(ZipOutputStream z, String name, byte[] b) throws IOException {
+        z.putNextEntry(new ZipEntry(name));
+        z.write(b);
+        z.closeEntry();
+    }
+
+    /** 诊断包：报告加全部黑匣子日志，去掉文件名和地址。say 是用户写的话，没有就是 null */
+    public byte[] zip(String say) throws Exception {
+        Map<String, Object> m = c.onUi(new Callable<Map<String, Object>>() { @Override public Map<String, Object> call() { return c.report(); } });
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        ZipOutputStream z = new ZipOutputStream(b);
+        if (say != null) entry(z, SAY, say.getBytes("UTF-8"));
+        entry(z, CAR, brief(m).getBytes("UTF-8"));
+        entry(z, "report.json", BlackBox.clean(Json.pretty(m)).getBytes("UTF-8"));
+        c.box.flush();
+        for (File f : c.box.files()) entry(z, "logs/" + f.getName(), BlackBox.clean(read(f)).getBytes("UTF-8"));
+        z.close();
+        return b.toByteArray();
+    }
+
+    private static String read(File f) throws IOException {
+        InputStream in = new FileInputStream(f);
+        try {
+            ByteArrayOutputStream o = new ByteArrayOutputStream((int) f.length());
+            byte[] b = new byte[16384];
+            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+            return o.toString("UTF-8");
+        } finally { in.close(); }
+    }
+
+    /** 不用翻 JSON 就能看的几行 */
+    private static String brief(Map<String, Object> m) {
+        Map<String, Object> e = Json.obj(m.get("environment"));
+        StringBuilder s = new StringBuilder("座舱工坊 " + Json.str(m, "version", "") + "，安卓 " + e.get("android") + "，" + e.get("maker") + " " + e.get("model") + "\n");
+        for (Object o : Json.arr(m.get("outs"))) {
+            Map<String, Object> x = Json.obj(o);
+            s.append(x.get("name")).append("：").append(x.get("state")).append(" ").append(Json.str(x, "lock", "")).append('\n');
+        }
+        for (Map.Entry<String, Object> x : Json.obj(m.get("sources")).entrySet()) s.append(x.getKey()).append("：").append(x.getValue()).append('\n');
+        for (Object o : Json.arr(m.get("findings"))) s.append(o).append('\n');
+        return s.toString();
+    }
+
+    // ------------------------------------------------------------ 车机上直接发
+
+    /** on 是这个安装包能不能直接发给作者 */
+    public Map<String, Object> state() { return Json.map("on", c.pf.tell() != null, "busy", busy, "id", id, "why", why); }
+
+    /** 在后台线程上调用 */
+    public Object act(Map<String, Object> m) throws Exception {
+        final String say = said(Json.str(m, "what", ""), Json.str(m, "text", ""));
+        if (Json.str(m, "do", "").equals("save")) {
+            File d = c.pf.shared() == null ? c.pf.inbox() : c.pf.shared();
+            File f = FileDesk.free(d, "座舱诊断_" + new SimpleDateFormat("MMdd_HHmm", Locale.CHINA).format(new Date(c.pf.wall())) + ".zip");
+            byte[] b = zip(say);
+            if (!d.isDirectory() && !d.mkdirs()) throw new Halt(500, "建不了文件夹");
+            FileOutputStream o = new FileOutputStream(f);
+            try { o.write(b); o.getFD().sync(); } finally { o.close(); }
+            c.box.step("上报", "日志包存到了 " + f.getName());
+            return Json.map("ok", true, "msg", "已存到“" + (c.pf.shared() == null ? "收到的文件" : "车机下载目录") + "”：" + f.getName());
+        }
+        final Tell t = c.pf.tell();
+        if (t == null) throw new Halt(409, "这个安装包不能直接上报");
+        synchronized (this) {
+            if (busy) throw new Halt(409, "正在发");
+            busy = true;
+        }
+        id = why = "";
+        Thread x = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    id = t.send(zip(say));
+                    c.box.step("上报", "已发给作者，编号 " + id);
+                } catch (Exception e) {
+                    why = e instanceof IOException || e instanceof Halt ? e.getMessage() : "日志包没有打好";
+                    c.box.warn("上报", why);
+                } finally { busy = false; }
+            }
+        }, "tell");
+        x.setDaemon(true);
+        x.start();
+        return Json.map("ok", true, "tell", state());
+    }
+}

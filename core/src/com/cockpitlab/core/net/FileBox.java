@@ -1,5 +1,6 @@
 package com.cockpitlab.core.net;
 
+import com.cockpitlab.core.Platform;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.HttpServer.Halt;
 
@@ -13,41 +14,87 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** 手机能碰到的文件夹。每个路径都核对真实位置，出不了这几个目录。 */
 public final class FileBox {
     private static final long KEEP_FREE = 100L * 1024 * 1024;
+    private static final int MOST = 3000;
+    /** 整个存储里，系统自己建的文件夹。里面的东西能动，它们自己不能删、不能改名 */
+    private static final Set<String> SYSTEM = new HashSet<String>(Arrays.asList("android", "alarms", "dcim", "documents", "download", "movies", "music", "notifications", "pictures", "podcasts", "ringtones"));
+    /** 在手机和中控上排列的先后。U 盘跟在车机存储后面 */
+    private static final List<String> ORDER = Arrays.asList("inbox", "shared", "disk", "usb", "media", "themes", "images", "captures", "logs");
 
     private static final class Root {
         final String label;
         final File dir;
-        final boolean writable;
-        Root(String label, File dir, boolean writable) { this.label = label; this.dir = dir; this.writable = writable; }
+        /** disk 是整个存储，不是应用自己的一个文件夹 */
+        final boolean writable, disk;
+        Root(String label, File dir, boolean writable, boolean disk) { this.label = label; this.dir = dir; this.writable = writable; this.disk = disk; }
     }
 
-    private final Map<String, Root> roots = new LinkedHashMap<String, Root>();
+    private final Map<String, Root> roots = new ConcurrentHashMap<String, Root>();
 
     public void root(String id, String label, File dir, boolean writable) {
         if (dir == null) { roots.remove(id); return; }
         dir.mkdirs();
-        roots.put(id, new Root(label, dir, writable));
+        roots.put(id, new Root(label, dir, writable, false));
+    }
+
+    /** 整个车机存储和插着的 U 盘。拔掉的去掉 */
+    public void disks(List<Platform.Disk> l) {
+        Set<String> now = new HashSet<String>();
+        for (Platform.Disk d : l) { now.add(d.id); roots.put(d.id, new Root(d.label, d.dir, d.writable, true)); }
+        for (Map.Entry<String, Root> e : roots.entrySet()) if (e.getValue().disk && !now.contains(e.getKey())) roots.remove(e.getKey());
+    }
+
+    private static int order(String id) {
+        int i = ORDER.indexOf(id.startsWith("usb") ? "usb" : id);
+        return i < 0 ? ORDER.size() : i;
     }
 
     public List<Object> roots() {
+        List<String> ids = new ArrayList<String>(roots.keySet());
+        java.util.Collections.sort(ids, new Comparator<String>() {
+            @Override public int compare(String a, String b) { int k = order(a) - order(b); return k != 0 ? k : a.compareTo(b); }
+        });
         List<Object> a = new ArrayList<Object>();
-        for (Map.Entry<String, Root> e : roots.entrySet())
-            a.add(Json.map("id", e.getKey(), "name", e.getValue().label, "write", e.getValue().writable,
-                    "free", e.getValue().dir.getUsableSpace()));
+        for (String id : ids) {
+            Root r = roots.get(id);
+            if (r != null) a.add(Json.map("id", id, "name", r.label, "write", r.writable, "free", r.dir.getUsableSpace(), "all", r.dir.getTotalSpace()));
+        }
         return a;
+    }
+
+    public String label(String root) { Root r = roots.get(root); return r == null ? root : r.label; }
+
+    private static String[] segments(String path) {
+        List<String> l = new ArrayList<String>();
+        for (String s : (path == null ? "" : path).split("/")) if (!s.isEmpty()) l.add(s);
+        return l.toArray(new String[0]);
+    }
+
+    /** 这一项能不能删、改名、挪走。不能就抛出原因 */
+    File movable(String root, String path) throws Halt, IOException {
+        File f = resolve(root, path, true);
+        String[] s = segments(path);
+        if (roots.get(root).disk && s.length == 1 && SYSTEM.contains(s[0].toLowerCase(Locale.ROOT))) throw new Halt(403, "“" + s[0] + "”是系统的文件夹，不能动，里面的可以");
+        return f;
     }
 
     public File resolve(String root, String path, boolean write) throws Halt, IOException {
         Root r = roots.get(root);
-        if (r == null) throw new Halt(404, "没有这个文件夹：" + root);
+        if (r == null) throw new Halt(404, root.startsWith("usb") ? "U 盘已经拔掉了" : "没有这个文件夹：" + root);
         if (write && !r.writable) throw new Halt(403, r.label + "是只读的");
+        if (write && r.disk) {
+            String[] s = segments(path);
+            if (s.length > 0 && s[0].equalsIgnoreCase("Android")) throw new Halt(403, "Android 文件夹是系统和各个应用用的，只能看");
+        }
         String p = path == null ? "" : path;
         for (int i = 0; i < p.length(); i++) if (p.charAt(i) < 32 || p.charAt(i) == '\\') throw new Halt(400, "文件名里有不能用的字符");
         for (String seg : p.split("/")) {
@@ -73,7 +120,7 @@ public final class FileBox {
         });
         List<Object> a = new ArrayList<Object>();
         for (File x : f) {
-            if (a.size() >= 1000) break;
+            if (a.size() >= MOST) break;
             // 主题目录里的图片文件夹另有入口，不重复列
             if (x.isDirectory() && root.equals("themes")) continue;
             a.add(Json.map("name", x.getName(), "dir", x.isDirectory(), "size", x.isDirectory() ? 0 : x.length(), "at", x.lastModified()));
@@ -81,7 +128,14 @@ public final class FileBox {
         return a;
     }
 
-    private static File part(File f) { return new File(f.getPath() + ".part"); }
+    /** 能在页面上直接看的图片。太大的不给，免得把内存占满 */
+    public File picture(String root, String path) throws Halt, IOException {
+        File f = resolve(root, path, false);
+        if (!f.isFile() || !f.getName().toLowerCase(Locale.ROOT).matches(".*\\.(jpe?g|png|webp|gif|bmp)") || f.length() > 40000000) throw new Halt(404, "这个看不了");
+        return f;
+    }
+
+    static File part(File f) { return new File(f.getPath() + ".part"); }
 
     public Map<String, Object> stat(String root, String path) throws Halt, IOException {
         File f = resolve(root, path, false), p = part(f);
@@ -92,9 +146,14 @@ public final class FileBox {
     public File check(String root, String path, long need) throws Halt, IOException {
         File f = resolve(root, path, true);
         if (f.isDirectory()) throw new Halt(409, "已有同名文件夹");
-        // 子目录可能还没建，那时它的剩余空间读出来是 0，所以看根目录
-        if (roots.get(root).dir.getUsableSpace() < need + KEEP_FREE) throw new Halt(507, "车机存储不够");
+        room(root, need);
         return f;
+    }
+
+    void room(String root, long need) throws Halt {
+        // 子目录可能还没建，那时它的剩余空间读出来是 0，所以看根目录
+        Root r = roots.get(root);
+        if (r == null || r.dir.getUsableSpace() < need + KEEP_FREE) throw new Halt(507, root.startsWith("usb") ? "U 盘空间不够" : "车机存储不够");
     }
 
     /** 续传写入。返回 done=true 表示整个文件收完、校验通过、已改成正式文件名 */
@@ -125,7 +184,7 @@ public final class FileBox {
     }
 
     public void delete(String root, String path) throws Halt, IOException {
-        File f = resolve(root, path, true);
+        File f = movable(root, path);
         if (f.isDirectory()) throw new Halt(400, "只能删单个文件");
         boolean any = part(f).delete();
         if (f.exists()) { if (!f.delete()) throw new Halt(500, "删不掉"); any = true; }

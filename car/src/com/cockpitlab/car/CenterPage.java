@@ -20,6 +20,7 @@ import android.widget.FrameLayout;
 
 import com.cockpitlab.core.Cockpit;
 import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.log.BlackBox;
 import com.cockpitlab.core.net.Garage;
 import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.net.PageApi;
@@ -301,7 +302,7 @@ final class CenterPage extends FrameLayout {
         }
         if (dst.exists() && !dst.delete() || !part.renameTo(dst)) throw new IOException("媒体文件保存失败");
         c.onUi(() -> { c.touchMedia(); return null; });
-        c.box.step("轮播媒体", "车机导入 " + name);
+        c.box.step("轮播媒体", "车机导入" + BlackBox.name(name));
     }
 
     private InputStream open(Uri u) throws IOException { return "file".equals(u.getScheme()) ? new FileInputStream(u.getPath()) : a.getContentResolver().openInputStream(u); }

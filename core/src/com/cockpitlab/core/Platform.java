@@ -5,6 +5,7 @@ import com.cockpitlab.core.cap.Capture;
 import com.cockpitlab.core.cap.Tape;
 import com.cockpitlab.core.gfx.Gfx;
 import com.cockpitlab.core.guard.Guard;
+import com.cockpitlab.core.net.Tell;
 import com.cockpitlab.core.up.Updater;
 
 import java.io.Closeable;
@@ -37,6 +38,15 @@ public interface Platform extends Guard.Clock {
 
     interface Draw { void draw(Gfx g, int w, int h); }
 
+    /** 能整个打开看的存储：车机自己的，插着的 U 盘 */
+    final class Disk {
+        public final String id, label;
+        public final File dir;
+        public final boolean writable;
+        /** id 是 disk，或者 usb- 开头 */
+        public Disk(String id, String label, File dir, boolean writable) { this.id = id; this.label = label; this.dir = dir; this.writable = writable; }
+    }
+
     interface TextBack { void text(String s); }
 
     /** 应用私有目录：设置、日志、主题 */
@@ -45,6 +55,8 @@ public interface Platform extends Guard.Clock {
     File inbox();
     /** 车机公共下载目录，没有权限时为 null */
     File shared();
+    /** 整个车机存储和 U 盘。没有权限时是空的 */
+    default List<Disk> disks() { return java.util.Collections.<Disk>emptyList(); }
 
     List<Screen> screens();
 
@@ -80,6 +92,9 @@ public interface Platform extends Guard.Clock {
 
     /** 摄像头和小窗。没有就返回 null */
     default Eyes eyes() { return null; }
+
+    /** 能直接把日志发给作者。这个安装包没有收件地址时返回 null */
+    default Tell tell() { return null; }
 
     /** 应用自己的更新。仿真器里没有，返回 null */
     default Updater updates() { return null; }
