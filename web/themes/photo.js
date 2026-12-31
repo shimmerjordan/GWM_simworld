@@ -23,7 +23,7 @@
   const skin = S => SKINS[S.set.photoSkin] || SKINS.dial, FX = {none: 0, dust: 1, rain: 2, snow: 3};
   Theme('photo', {
     name: '自选背景', tip: '用自己的图片、短视频做背景，在中控屏上选', color: '#7cd4ff', photo: 1, window: (D, S) => skin(S).window,
-    wall: (D, S) => ({at: S.set.photo ? '' : 'web/art/retro/', pic: S.set.photo ? 'photo?v=' + S.set.photo : 'scene.webp', pan: .034, over: .03, focus: 0, set: () => [S.set.photoFx in FX ? FX[S.set.photoFx] : 1, 0, 0, 0]}),
+    wall: (D, S) => ({at: S.set.photo ? '' : 'web/art/photo/', pic: S.set.photo ? 'photo?v=' + S.set.photo : 'scene.webp', pan: .034, over: .03, focus: 0, set: () => [S.set.photoFx in FX ? FX[S.set.photoFx] : 1, 0, 0, 0]}),
     base(g, D, S) { const k = skin(S); k.base(g, D, S, k.pal); }, slow(g, D, S) { const k = skin(S); k.slow(g, D, S, k.pal); }, fast(g, D, S) { const k = skin(S); k.fast(g, D, S, k.pal); }
   });
 })();

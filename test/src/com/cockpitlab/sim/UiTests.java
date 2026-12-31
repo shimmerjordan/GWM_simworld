@@ -23,6 +23,8 @@ final class UiTests {
             new Platform.Screen(2, "HDMI 屏幕", 1920, 720, 160, false, true),
             new Platform.Screen(3, "HDMI 屏幕", 480, 240, 160, false, true));
 
+    private static Object box(String kind) { return Json.map("bg", "none", "items", List.of(Json.map("k", kind, "x", 100, "y", 100, "w", 400, "h", 200, "a", 70, "f", 20))); }
+
     static Sim sim() throws Exception {
         Sim s = new Sim(tmp(), SCREENS);
         s.start().onUi(() -> { s.app().carLink(true); return null; });
@@ -113,8 +115,9 @@ final class UiTests {
                 yes(s.platform().windows().isEmpty(), "窗口没关");
                 tap(s, "投到仪表");
                 eq(Guard.ON, state(s, "cluster"));
-                // 默认仅前台投屏：应用退到后台时自动收回窗口，确保退出后原厂仪表恢复
-                yes(s.app().foregroundOnly(), "默认应为仅前台投屏");
+                // 默认开机自动投，离开应用也留着；打开“离开时收回”才收
+                yes(s.app().autoEnabled() && !s.app().foregroundOnly(), "默认应为开机自动投、离开不收回");
+                s.app().onUi(() -> { s.app().foregroundOnly(true); return null; });
                 yes(s.app().env("hud").transparent && !s.app().env("cluster").transparent, "HUD 默认应为透明底，仪表默认不透明");
                 s.app().onUi(() -> { s.app().onBackground(); return null; });
                 eq(Guard.OFF, state(s, "cluster"));
@@ -127,6 +130,7 @@ final class UiTests {
             g.test("离开应用就收回，回来自动投回去", () -> {
                 Sim s = sim();
                 Cockpit c = s.app();
+                c.onUi(() -> { c.foregroundOnly(true); return null; });
                 tap(s, "屏 2");
                 tap(s, "试投 15 秒");
                 // 还没确认就离开：收回，回来也不自己投
@@ -151,10 +155,11 @@ final class UiTests {
             g.test("投着地图时离开应用不收回，地图停了才收回", () -> {
                 Sim s = sim();
                 Cockpit c = s.app();
+                c.onUi(() -> { c.foregroundOnly(true); return null; });
                 tap(s, "屏 2");
                 tap(s, "试投 15 秒");
                 tap(s, "画面正常，保留");
-                c.web(Json.map("clusterNav", "turn", "hudNav", "off"));
+                c.web(Json.map("clusterNav", "turn", "hud", "clean"));
                 map(c, true);
                 go(c, false);
                 eq(Guard.OFF, state(s, "cluster"));
@@ -167,12 +172,12 @@ final class UiTests {
                 yes(c.foregroundOnly(), "车主的开关被改了");
                 go(c, true);
                 eq(Guard.ON, state(s, "cluster"));
-                c.web(Json.map("clusterNav", "turn", "clusterCustom", true, "clusterZones", "map:100,100,400,200,70,20"));
+                c.web(Json.map("clusterNav", "turn", "cluster", "own", "clusterLayout", box("map")));
                 map(c, true);
                 go(c, false);
                 eq(Guard.ON, state(s, "cluster"));
                 go(c, true);
-                c.web(Json.map("clusterNav", "map", "clusterZones", "media:100,100,400,200"));
+                c.web(Json.map("clusterNav", "map", "clusterLayout", box("media")));
                 go(c, false);
                 eq(Guard.OFF, state(s, "cluster"));
                 go(c, true);
@@ -188,7 +193,8 @@ final class UiTests {
                 tap(s, "屏 2");
                 tap(s, "试投 15 秒");
                 tap(s, "画面正常，保留");
-                yes(c.foregroundOnly(), "默认应为离开就收回");
+                c.onUi(() -> { c.auto(false); c.foregroundOnly(true); return null; });
+                yes(c.foregroundOnly(), "没有打开离开就收回");
                 c.onUi(() -> { c.auto(true); return null; });
                 yes(!c.foregroundOnly(), "没有一起关掉");
                 go(c, false);

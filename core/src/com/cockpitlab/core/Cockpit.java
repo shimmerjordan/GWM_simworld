@@ -16,14 +16,15 @@ import com.cockpitlab.core.net.FileDesk;
 import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.net.Pairing;
 import com.cockpitlab.core.net.Reports;
+import com.cockpitlab.core.sig.Amap;
 import com.cockpitlab.core.sig.Live;
 import com.cockpitlab.core.sig.QnxFeed;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.SignalStore;
+import com.cockpitlab.core.sig.Song;
 import com.cockpitlab.core.sig.SteerHeat;
 import com.cockpitlab.core.sig.Tilt;
-import com.cockpitlab.core.theme.ClusterZones;
-import com.cockpitlab.core.theme.HudZones;
+import com.cockpitlab.core.theme.Layout;
 import com.cockpitlab.core.theme.Looks;
 import com.cockpitlab.core.theme.MediaBox;
 import com.cockpitlab.core.theme.Theme;
@@ -72,6 +73,10 @@ public final class Cockpit {
     public final Capture cap;
     public final QnxFeed qnxFeed;
     public final SteerHeat steerHeat;
+    /** 高德发来的导航 */
+    public final Amap amap;
+    /** 正在放的歌和歌词 */
+    public final Song song;
     public final Cams cams;
     public final CenterUi ui;
     /** 网页画面用的实时数据 */
@@ -116,6 +121,7 @@ public final class Cockpit {
         pairing = new Pairing(prefs);
         live = new Live(run);
         live.load(memory());
+        upgradeWeb();
         live.settings(web());
         files.root("inbox", "收到的文件", pf.inbox(), true);
         files.root("media", "轮播图片与视频", media.dir(), true);
@@ -127,6 +133,8 @@ public final class Cockpit {
         cap = new Capture(this);
         qnxFeed = new QnxFeed(this);
         steerHeat = new SteerHeat(prefs);
+        amap = new Amap(guide);
+        song = new Song(this, pf.dir());
         files.root("captures", "采集包", cap.folder(), false);
         http = new HttpServer(new DebugApi(this));
         cams = new Cams(this, pf.eyes());
@@ -282,6 +290,7 @@ public final class Cockpit {
 
     private void second() {
         qnxFeed.tick();
+        amap.tick(pf.up());
         for (String name : guard.tick()) {
             stopOut(name, "试投时间到，没有确认，已自动收回");
             ui.toast(Theme.join(Theme.screenName(name), "没有确认，已自动收回"));
@@ -343,6 +352,18 @@ public final class Cockpit {
         if (s == Sig.GEAR && !"P".equals(v) && sig.isDemo())
             pf.runUi(() -> { if (sig.isDemo()) demo(false); });
     }
+
+    private final Amap.Out guide = new Amap.Out() {
+        @Override public void num(Sig s, double v) { feed(s, v, Amap.SRC, 5); }
+        @Override public void text(Sig s, String v) { feedText(s, v, Amap.SRC, 5); }
+        @Override public void json(String k, Object v) { live.json(k, v, pf.up()); }
+        @Override public void state(String t) { source(Amap.SRC, t); }
+        @Override public void drop(String k) {
+            Sig s = Sig.of(k);
+            if (s != null) { truth.drop(s); if (!sig.isDemo()) sig.drop(s); }
+            live.drop(k);
+        }
+    };
 
     private File memory() { return new File(pf.dir(), "last.json"); }
 
@@ -477,8 +498,8 @@ public final class Cockpit {
     /** 离开应用时收回的屏，回到应用再投上 */
     private final java.util.Set<String> left = new java.util.LinkedHashSet<String>();
 
-    /** 默认离开应用就收回仪表和 HUD 的画面，变回原厂 */
-    public boolean foregroundOnly() { return prefs.bool("fgOnly", true); }
+    /** 离开应用时收不收回画面。没设过就跟着开机自动投：开机就投的话，画面本来就不靠应用开着 */
+    public boolean foregroundOnly() { return prefs.bool("fgOnly", !autoEnabled()); }
 
     public void foregroundOnly(boolean on) {
         prefs.set("fgOnly", on);
@@ -516,10 +537,15 @@ public final class Cockpit {
 
     private boolean mapShown() {
         if (!mapOk) return false;
-        Map<String, Object> m = web();
-        boolean hudMap = Boolean.TRUE.equals(m.get("hudCustom")) ? HudZones.has(String.valueOf(m.get("hudZones")), "map") : "map".equals(m.get("hudNav"));
-        boolean clusterMap = Boolean.TRUE.equals(m.get("clusterCustom")) ? ClusterZones.has(String.valueOf(m.get("clusterZones")), "map") : "map".equals(m.get("clusterNav"));
-        return clusterMap || hudMap;
+        return usesMap(web());
+    }
+
+    /** 仪表或 HUD 上有没有摆地图画面 */
+    public static boolean usesMap(Map<String, Object> m) {
+        Object cluster = m.get("cluster"), hud = m.get("hud"), own = m.get("clusterLayout");
+        boolean mine = "own".equals(cluster), theme = "".equals(cluster) || mine && "theme".equals(Json.obj(own).get("bg"));
+        return theme && "map".equals(m.get("clusterNav")) || (mine ? Layout.has(own, "map") : Looks.mapped(false, cluster))
+                || ("own".equals(hud) ? Layout.has(m.get("hudLayout"), "map") : Looks.mapped(true, hud));
     }
 
     private void linkSource() {
@@ -849,18 +875,81 @@ public final class Cockpit {
 
     // ------------------------------------------------------------ 网页画面的设置
 
-    private static final Map<String, Object> WEB = Json.map("theme", "offroad", "hud", "clean", "clusterNav", "turn", "hudNav", "turn", "car", "tank400",
-            "mapPart", "mid", "meter", "auto", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false,
-            "hudCustom", false, "hudZones", HudZones.DEFAULT, "clusterCustom", false, "clusterZones", ClusterZones.DEFAULT,
-            "zoneFrame", false, "mediaSec", 8, "mediaFit", "cover", "mediaVer", "", "sharp", true,
+    /** theme 仪表主题；cluster 仪表自绘用哪个模板，空的就是只用主题，own 是自己改过的 clusterLayout；hud、hudLayout 同样 */
+    private static final Map<String, Object> WEB = Json.map("theme", "offroad", "cluster", "", "hud", "clean", "clusterNav", "turn", "car", "tank400",
+            "mapPart", "mid", "meter", "auto", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1,
+            "mediaSec", 8, "mediaFit", "cover", "mediaVer", "", "sharp", true,
             "motion", true, "wallDim", 0, "photoSkin", "dial", "photoSrc", "one", "photoFx", "dust",
             "wrap", "", "wrapSkin", "", "wrapHow", "full", "wrapSize", 1, "wrapX", 0, "wrapY", 0, "wrapFlip", false);
 
     private long mediaSeq;
 
+    /** 0.5 及以前的设置换成现在的写法。换过一次就没有旧的键了 */
+    private void upgradeWeb() {
+        Map<String, Object> m = Json.obj(prefs.raw("web"));
+        Object theme = Looks.renamed(m.get("theme"));
+        if (theme == null && !m.containsKey("hudNav") && !m.containsKey("hudCustom") && !m.containsKey("clusterCustom") && !m.containsKey("hudZones")
+                && !m.containsKey("clusterZones") && !m.containsKey("zoneFrame") && !m.containsKey("hudFree")) return;
+        Map<String, Object> n = new LinkedHashMap<String, Object>(m);
+        for (String k : new String[]{"hudNav", "hudCustom", "hudZones", "clusterCustom", "clusterZones", "zoneFrame", "hudFree"}) n.remove(k);
+        if (theme != null) n.put("theme", theme);
+        boolean frame = Json.bool(m, "zoneFrame", false);
+        if (m.get("clusterZones") instanceof String) {
+            Map<String, Object> l = Layout.old(false, Json.str(m, "clusterZones", ""), frame, "");
+            if (l != null) {
+                n.put("clusterLayout", l);
+                if (Json.bool(m, "clusterCustom", false)) n.put("cluster", "own");
+            }
+        } else if (Json.bool(m, "clusterCustom", false)) n.put("cluster", "video");
+        String look = Json.str(m, "hud", "clean");
+        if (m.get("hudZones") instanceof String) {
+            Map<String, Object> l = Layout.old(true, Json.str(m, "hudZones", ""), frame, "mini".equals(look) ? "mono" : "mecha".equals(look) ? "tech" : look);
+            if (l != null) {
+                n.put("hudLayout", l);
+                if (Json.bool(m, "hudCustom", false)) n.put("hud", "own");
+            }
+        } else if ("map".equals(m.get("hudNav"))) n.put("hud", "map");
+        prefs.set("web", n);
+        box.step("设置", "画面设置已换成新的写法");
+    }
+
+    /** 自己存的模板 [{id, screen, name, layout}] */
+    public List<Object> layouts() { return Json.arr(prefs.raw("layouts")); }
+
+    /** 把一份排法存成模板，同一块屏上重名就覆盖。返回给用户看的话 */
+    public String saveLayout(String screen, String name, Object layout) {
+        boolean hud = Theme.HUD.equals(screen);
+        Map<String, Object> l = Layout.clean(hud, layout);
+        String s = name == null ? "" : name.trim();
+        if (l == null) return "这份排法存不了";
+        if (s.isEmpty() || s.length() > 12) return "名字要 1 到 12 个字";
+        l.put("name", s);
+        List<Object> all = new ArrayList<Object>();
+        for (Object o : layouts()) {
+            Map<String, Object> q = Json.obj(o);
+            if (!(s.equals(q.get("name")) && screen.equals(q.get("screen")))) all.add(o);
+        }
+        if (all.size() >= Layout.SAVED) return "最多存 " + Layout.SAVED + " 个，先删掉不用的";
+        String id = "my." + Long.toString(pf.wall(), 36);
+        for (Object o : all) if (id.equals(Json.obj(o).get("id"))) id += "x";
+        l.put("base", "");
+        all.add(Json.map("id", id, "screen", hud ? Theme.HUD : Theme.CLUSTER, "name", s, "layout", l));
+        prefs.set("layouts", all);
+        box.step("画面", "存了模板 " + s);
+        return "";
+    }
+
+    public void dropLayout(String id) {
+        List<Object> all = new ArrayList<Object>();
+        for (Object o : layouts()) if (!id.equals(Json.obj(o).get("id"))) all.add(o);
+        prefs.set("layouts", all);
+    }
+
     /** 现在的设置，没设过的用默认值。demo 是演示场景的名字，空串表示用实车数据 */
     public Map<String, Object> web() {
         Map<String, Object> m = new LinkedHashMap<String, Object>(WEB);
+        m.put("clusterLayout", null);
+        m.put("hudLayout", null);
         m.putAll(Json.obj(prefs.raw("web")));
         m.put("demo", sig.isDemo() ? prefs.str("scene", "drive") : "");
         m.put("mapOk", mapOk);
@@ -903,6 +992,8 @@ public final class Cockpit {
 
     /** 开机后自动投屏。这时本应用多半不在前台，所以离开就收回那一条也一起关掉 */
     public void auto(boolean on) {
+        // 两个开关各管各的：没设过的那个先按现在的样子记下
+        if (prefs.raw("fgOnly") == null) prefs.set("fgOnly", foregroundOnly());
         prefs.set("auto", on);
         box.step("投屏", on ? "开机后自动投屏" : "开机后不自动投屏");
         if (on && foregroundOnly()) foregroundOnly(false);
@@ -913,20 +1004,12 @@ public final class Cockpit {
         Map<String, Object> now = new LinkedHashMap<String, Object>(Json.obj(prefs.raw("web")));
         for (Map.Entry<String, Object> e : change.entrySet()) {
             Object def = WEB.get(e.getKey()), v = e.getValue();
-            if (def == null) continue;
+            boolean layout = "clusterLayout".equals(e.getKey()) || "hudLayout".equals(e.getKey());
+            if (def == null && !layout) continue;
             if (v == null) { now.remove(e.getKey()); continue; }
-            if ("hudZones".equals(e.getKey())) {
-                if (v instanceof String) {
-                    String z = HudZones.clean((String) v);
-                    if (z != null) now.put("hudZones", z);
-                }
-                continue;
-            }
-            if ("clusterZones".equals(e.getKey())) {
-                if (v instanceof String) {
-                    String z = ClusterZones.clean((String) v);
-                    if (z != null) now.put("clusterZones", z);
-                }
+            if (layout) {
+                Map<String, Object> l = Layout.clean("hudLayout".equals(e.getKey()), v);
+                if (l != null) now.put(e.getKey(), l);
                 continue;
             }
             if ("mediaSec".equals(e.getKey())) {

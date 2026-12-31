@@ -80,6 +80,7 @@ final class T {
         CapTests.add();
         TellTests.add();
         LiveTests.add();
+        BoardTests.add();
         UpTests.add();
         CamTests.add();
         List<Group> gs = new ArrayList<>();

@@ -237,6 +237,8 @@ function Car3D(canvas, opt) {
   }
   /* 景物。cfg = {list: [{u, v, w, h（图里的像素）, m（实际高，米）, x: [最近, 最远], side}], gap, far, size: [图宽, 图高], fog, fade} */
   let props = null;
+  /* 给网页底下的原生画面让位：这几块擦成透明。每块是 [左, 上, 右, 下]，0 到 1 */
+  me.dig = function (l) { const w = canvas.width, h = canvas.height; gl.enable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0); for (const r of l) { const x = Math.max(0, Math.round(r[0] * w)), y = Math.max(0, Math.round((1 - r[3]) * h)), a = Math.min(w, Math.round(r[2] * w)) - x, b = Math.min(h, Math.round((1 - r[1]) * h)) - y; if (a > 0 && b > 0) { gl.scissor(x, y, a, b); gl.clear(gl.COLOR_BUFFER_BIT); } } gl.disable(gl.SCISSOR_TEST); };
   me.props = function (cfg, img) {
     if (props) gl.deleteTexture(props.tex); props = null; if (!cfg) return;
     const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);

@@ -135,14 +135,14 @@ final class LiveTests {
                 yes(!new QnxParser().feed("Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast 65578,0 1 0 0", 2000, false, o), "半行也认了");
                 eq("{}", o.v.toString());
             });
-            g.test("区域透明度和羽化兼容旧布局，限制无效数值", () -> {
-                String basic = "media:100,100,180,96";
-                String fx = basic + ",64,22";
-                eq(basic, com.cockpitlab.core.theme.ClusterZones.clean(basic + ",100,0"));
-                eq(fx, com.cockpitlab.core.theme.ClusterZones.format(com.cockpitlab.core.theme.ClusterZones.parse(fx)));
-                eq(fx, com.cockpitlab.core.theme.HudZones.format(com.cockpitlab.core.theme.HudZones.parse(fx)));
-                eq(basic + ",0,50", com.cockpitlab.core.theme.HudZones.clean(basic + ",-9,99"));
-                eq(null, com.cockpitlab.core.theme.HudZones.clean(basic + ",NaN,10"));
+            g.test("行车电脑：长期油耗、眼下油耗、平均车速，没有数的不报", () -> {
+                Got o = new Got();
+                String t = "Dec 29 18:30:43.246                    CLST.471108                 CLST      0  [BroadcastTripComputer][769]TC data: ";
+                new QnxParser().feed(t + "0, 77060, 65535, 58, 28, 1, 65535, 44, 533, 0, 13, 75, 43, 101, 65535, 65535", 1000, false, o);
+                eq("{ev=101.0, fuelAvg=5.8, fuelIdle=1.0, fuelNow=2.8, range=533.0, speedAvg=44.0}", o.v.toString());
+                o = new Got();
+                new QnxParser().feed(t + "0, 77060, 65535, 65535, 65535, 0, 65535, 65535, 533, 0, 13, 75, 43, 101, 65535, 65535", 1000, false, o);
+                eq("{ev=101.0, range=533.0}", o.v.toString());
             });
             g.test("转速只认实时全局数值，不收历史、无效值和状态位", () -> {
                 QnxParser p = new QnxParser();
@@ -411,18 +411,6 @@ final class LiveTests {
                 eq("power", c.web().get("meter"));
                 ask(api, "web", "set", Json.map("meter", "rpm"));
                 eq("rpm", c.web().get("meter"));
-                // HUD 手绘区域：默认避让预设、越界自动裁回 480×240、非法类型拒收、允许清空重画
-                eq(false, c.web().get("hudCustom"));
-                eq(com.cockpitlab.core.theme.HudZones.DEFAULT, c.web().get("hudZones"));
-                ask(api, "web", "set", Json.map("hudCustom", true, "hudZones", "speed:-10,210,500,80;power:30,10,180,32"));
-                eq(true, c.web().get("hudCustom"));
-                eq("speed:0,160,480,80;power:30,10,180,32", c.web().get("hudZones"));
-                ask(api, "web", "set", Json.map("hudZones", "unknown:10,10,50,50"));
-                eq("speed:0,160,480,80;power:30,10,180,32", c.web().get("hudZones"));
-                ask(api, "web", "set", Json.map("hudZones", "../../x:10,10,50,50"));
-                eq("speed:0,160,480,80;power:30,10,180,32", c.web().get("hudZones"));
-                ask(api, "web", "set", Json.map("hudZones", ""));
-                eq("", c.web().get("hudZones"));
                 ask(api, "demo", "on", true, "scene", "trail");
                 eq("trail", c.web().get("demo"));
                 ask(api, "demo", "on", false);
@@ -594,7 +582,7 @@ final class LiveTests {
         return v == null ? "" : v.src;
     }
 
-    private static Map<String, Object> ask(PageApi api, String act, Object... kv) throws Exception {
+    static Map<String, Object> ask(PageApi api, String act, Object... kv) throws Exception {
         Map<String, Object> m = Json.map(kv);
         m.put("act", act);
         return Json.parseObj(api.call(Json.write(m)));

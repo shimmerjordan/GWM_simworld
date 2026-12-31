@@ -217,7 +217,7 @@ public final class DebugApi implements HttpServer.Handler {
     /** 日志里给人看的名字 */
     private static String actName(String act) {
         String[] a = {"pick", "选屏", "project", "投屏", "confirm", "画面正常，保留", "stop", "停止", "restore", "恢复原厂", "unlock", "解除锁定", "demo", "切换数据", "scene", "换场景",
-                "theme", "换主题", "qnxlink", "QNX 实车数据", "web", "改画面设置", "fgonly", "仅前台投屏", "install", "安装", "update", "更新",
+                "theme", "换主题", "qnxlink", "QNX 实车数据", "web", "改画面设置", "layoutSave", "存模板", "layoutDrop", "删模板", "fgonly", "仅前台投屏", "install", "安装", "update", "更新",
                 "steerHeat", "方向盘加热", "steerHeatLearn", "标定方向盘加热", "steerHeatClear", "清除加热标定", "steerHeatSettings", "无障碍设置", "steerHeatDump", "查看空调控件树",
                 "mediaMove", "调整轮播顺序", "mediaDrop", "删除轮播媒体",
                 "camSet", "改摄像头设置", "camSeat", "认摄像头", "camLook", "调摄像头画面", "camTry", "试一下转向小窗", "camAsk", "要摄像头权限", "camWindow", "要悬浮窗权限", "camAgain", "重新启用摄像头"};
@@ -244,6 +244,14 @@ public final class DebugApi implements HttpServer.Handler {
         else if (act.equals("qnxlink")) c.qnxLink(Json.bool(m, "on", false));
         else if (act.equals("fgonly")) c.foregroundOnly(Json.bool(m, "on", true));
         else if (act.equals("web")) return c.web(Json.obj(m.get("set")));
+        else if (act.equals("layoutSave")) {
+            String bad = c.saveLayout(Json.str(m, "screen", ""), Json.str(m, "name", ""), m.get("layout"));
+            if (!bad.isEmpty()) throw new Halt(400, bad);
+            return Json.map("ok", true, "layouts", c.layouts());
+        } else if (act.equals("layoutDrop")) {
+            c.dropLayout(Json.str(m, "id", ""));
+            return Json.map("ok", true, "layouts", c.layouts());
+        }
         else if (act.equals("tap")) {
             float x = (float) Json.num(m, "x", 0), y = (float) Json.num(m, "y", 0);
             if (!c.pf.tap(x, y)) c.ui.remoteTap(x, y);

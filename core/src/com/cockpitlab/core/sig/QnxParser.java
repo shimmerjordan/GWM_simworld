@@ -406,6 +406,12 @@ public final class QnxParser {
         if (k > 0) {
             double[] a = list(s, k + 8, 14);
             if (a.length > 13 && in(a[13], 0, 1000)) out.live("ev", a[13]);
+            // 平均油耗 0.1 L/100 km、平均车速是长期的；第五个是眼下的油耗，后面那个是 1 时单位是 0.1 L/h。没有数时是 65535
+            if (a.length > 7) {
+                if (in(a[3], 1, 500)) out.live("fuelAvg", a[3] / 10);
+                if (in(a[7], 1, 200)) out.live("speedAvg", a[7]);
+                if (in(a[4], 0, 990) && in(a[5], 0, 1)) { out.live("fuelNow", a[4] / 10); out.live("fuelIdle", a[5]); }
+            }
             return a.length > 8 && range(a[8], out);
         }
         double v = val(s, "Fuel data :", p);

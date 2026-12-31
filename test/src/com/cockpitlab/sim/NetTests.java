@@ -503,82 +503,38 @@ final class NetTests {
                 eq(null, r.c.target("hud"));
                 r.stop();
             });
-            g.test("手机能换网页画面的主题：名单和中控页一致，没在投时给样图，旧版画法时不给名单", () -> {
+            g.test("手机能换网页画面的主题：每样都有文件和样图，没在投时给样图，旧版画法时不给名单", () -> {
                 Rig r = new Rig().pair();
-                String js = Files.readString(new File("web/js/center.js").toPath());
                 Map<String, Object> looks = Json.obj(r.cli.get("/api/state").get("looks"));
-                for (String[] q : new String[][]{{"theme", "const THEMES = [", ""}, {"hud", "const HUDS = [", "hud-"}}) {
-                    int i = js.indexOf(q[1]), n = 0;
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\['(\\w+)', '([^']+)', '").matcher(js.substring(i, js.indexOf("]];", i) + 3));
-                    for (Object o : Json.arr(looks.get(q[0]))) {
-                        yes(m.find(), "中控页里少了 " + o);
-                        eq(m.group(1) + " " + m.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
-                        yes(new File("web/art/thumb/" + q[2] + m.group(1) + ".webp").length() > 1000, "没有样图 " + m.group(1));
-                        n++;
-                    }
-                    yes(n > 5 && !m.find(), q[0] + " 名单不全");
+                String out = Files.readString(new File("web/out.html").toPath());
+                for (Object o : Json.arr(looks.get("theme"))) {
+                    String id = Json.str(Json.obj(o), "id", "");
+                    yes(Files.readString(new File("web/themes/" + id + ".js").toPath()).contains("Theme('" + id + "'"), "没有主题 " + id);
+                    yes(out.contains("src=themes/" + id + ".js"), "out.html 没有装 " + id);
                 }
-                for (String k : new String[]{"photoSrc", "photoSkin"}) {
-                    int i = js.indexOf("seg('" + k + "'"), n = 0;
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\['(\\w+)', '([^']+)'\\]").matcher(js.substring(i, js.indexOf("]])", i) + 2));
-                    for (Object o : Json.arr(looks.get(k))) {
-                        yes(m.find(), "中控页里少了 " + o);
-                        eq(m.group(1) + " " + m.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
-                        n++;
-                    }
-                    yes(n > 1 && !m.find(), k + " 选项不全");
-                    r.cli.post("/api/do", Json.map("act", "web", "set", Json.map(k, Json.obj(Json.arr(looks.get(k)).get(1)).get("id"))));
-                    eq(Json.obj(Json.arr(looks.get(k)).get(1)).get("id"), Json.obj(r.cli.get("/api/state").get("web")).get(k));
+                for (String[] q : new String[][]{{"theme", ""}, {"hud", "hud-"}, {"cluster", "set-"}}) for (Object o : Json.arr(looks.get(q[0]))) {
+                    String id = Json.str(Json.obj(o), "id", "");
+                    yes(id.isEmpty() || id.equals("own") || new File("web/art/thumb/" + q[1] + id + ".webp").length() > 1000, "没有样图 " + q[1] + id);
                 }
-                for (String[] q : new String[][]{{"paint", "const PAINT = [", "\\['([#\\w]*)', '[^']+', '([^']+)'\\]"}, {"wrapHow", "const WRAPS = [", "\\['(\\w+)', '([^']+)'\\]"}}) {
-                    int i = js.indexOf(q[1]), n = 0;
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile(q[2]).matcher(js.substring(i, js.indexOf("]];", i) + 2));
-                    for (Object o : Json.arr(looks.get(q[0]))) {
-                        yes(m.find(), "中控页里少了 " + o);
-                        eq(m.group(1) + " " + m.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
-                        n++;
-                    }
-                    yes(n > 3 && !m.find(), q[0] + " 选项不全");
+                for (String k : new String[]{"photoSrc", "photoSkin", "paint", "wrapHow", "wrapSkin", "meter", "clusterNav", "hud", "cluster"}) {
+                    Object id = Json.obj(Json.arr(looks.get(k)).get(1)).get("id");
+                    r.cli.post("/api/do", Json.map("act", "web", "set", Json.map(k, id)));
+                    eq(id, Json.obj(r.cli.get("/api/state").get("web")).get(k));
                 }
-                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("theme", "cat", "hudNav", "map")));
+                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("clusterNav", "turn")));
+                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("theme", "cat", "hud", "map")));
                 Map<String, Object> web = Json.obj(r.cli.get("/api/state").get("web"));
-                eq("cat map turn", Json.str(web, "theme", "") + " " + Json.str(web, "hudNav", "") + " " + Json.str(web, "clusterNav", ""));
-                // HUD 与仪表盘自定义区域显示项名单与中控页一致，且手机与车机双向实时同步
-                int hi = js.indexOf("const HUD_ITEMS = [");
-                java.util.regex.Matcher hm = java.util.regex.Pattern.compile("\\['(\\w+)', '([^']+)'\\]").matcher(js.substring(hi, js.indexOf("];", hi) + 2));
-                int hn = 0;
-                for (Object o : Json.arr(looks.get("hudItems"))) {
-                    yes(hm.find(), "中控页里少了 HUD 区域项 " + o);
-                    eq(hm.group(1) + " " + hm.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
-                    hn++;
-                }
-                yes(hn == 13 && !hm.find(), "hudItems 名单不一致");
-                int ci = js.indexOf("const CLUSTER_ITEMS = [");
-                java.util.regex.Matcher cm = java.util.regex.Pattern.compile("\\['(\\w+)', '([^']+)'\\]").matcher(js.substring(ci, js.indexOf("];", ci) + 2));
-                int cn = 0;
-                for (Object o : Json.arr(looks.get("clusterItems"))) {
-                    yes(cm.find(), "中控页里少了仪表区域项 " + o);
-                    eq(cm.group(1) + " " + cm.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
-                    cn++;
-                }
-                yes(cn == 15 && !cm.find(), "clusterItems 名单不一致");
+                eq("cat map turn", Json.str(web, "theme", "") + " " + Json.str(web, "hud", "") + " " + Json.str(web, "clusterNav", ""));
+                // 手机和车机改的是同一份排法
                 com.cockpitlab.core.net.PageApi carPage = new com.cockpitlab.core.net.PageApi(r.c);
-                eq(false, Json.obj(Json.parseObj(carPage.call("{\"act\":\"state\"}")).get("set")).get("zoneFrame"));
-                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("hudCustom", true, "hudZones", "gear:360,40,80,50;media:28,36,86,156",
-                        "clusterCustom", true, "clusterZones", "media:620,136,676,344;status:620,490,676,86", "zoneFrame", true, "mediaSec", 15, "mediaFit", "contain")));
+                Map<String, Object> l = Json.map("bg", "scene", "skin", "tech", "items", List.of(Json.map("k", "gear", "x", 360, "y", 140, "w", 180, "h", 90, "a", 80, "f", 10)));
+                r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("cluster", "own", "clusterLayout", l, "mediaSec", 15, "mediaFit", "contain")));
                 Map<String, Object> carSet = Json.obj(Json.parseObj(carPage.call("{\"act\":\"state\"}")).get("set"));
-                eq(true, carSet.get("hudCustom"));
-                eq("gear:360,40,80,50;media:28,36,86,156", carSet.get("hudZones"));
-                eq(true, carSet.get("clusterCustom"));
-                eq("media:620,136,676,344;status:620,490,676,86", carSet.get("clusterZones"));
-                eq(true, carSet.get("zoneFrame"));
+                eq("own scene", carSet.get("cluster") + " " + Json.obj(carSet.get("clusterLayout")).get("bg"));
                 eq(15L, (long) Json.num(carSet, "mediaSec", 0));
                 eq("contain", carSet.get("mediaFit"));
-                carPage.call("{\"act\":\"web\",\"set\":{\"zoneFrame\":false,\"hudZones\":\"speed:32,40,84,72;offroad:356,40,84,96\",\"clusterZones\":\"car3d:620,136,676,344;status:620,490,676,86\"}}");
-                Map<String, Object> phoneWeb = Json.obj(r.cli.get("/api/state").get("web"));
-                eq(false, phoneWeb.get("zoneFrame"));
-                eq("speed:32,40,84,72;offroad:356,40,84,96", phoneWeb.get("hudZones"));
-                eq("car3d:620,136,676,344;status:620,490,676,86", phoneWeb.get("clusterZones"));
+                carPage.call(Json.write(Json.map("act", "web", "set", Json.map("clusterLayout", Json.map("bg", "none", "items", List.of())))));
+                eq("none", Json.obj(Json.obj(r.cli.get("/api/state").get("web")).get("clusterLayout")).get("bg"));
                 yes(java.util.Arrays.equals(Files.readAllBytes(new File("web/art/thumb/cat.webp").toPath()), r.cli.bytes("/api/shot?screen=cluster&type=jpg")), "没在投时不是样图");
                 r.c.prefs.set("draw", "old");
                 eq(null, r.cli.get("/api/state").get("looks"));
