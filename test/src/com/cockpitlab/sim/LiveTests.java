@@ -381,6 +381,18 @@ final class LiveTests {
                 ask(api, "demo", "on", false);
                 eq("", c.web().get("demo"));
             });
+            g.test("背景动不了时，设置页写得出原因；没投仪表就不写", () -> {
+                c.wallNote("车机带不动");
+                Map<String, Object> m = ask(api, "state");
+                eq("", m.get("wall"));
+                Object at = Json.obj(Json.arr(m.get("outs")).get(0)).get("pick");
+                m = ask(api, "project", "out", "cluster", "display", at, "parked", true);
+                eq(null, m.get("error"));
+                eq("车机带不动", ask(api, "state").get("wall"));
+                c.wallNote("");
+                eq("", ask(api, "state").get("wall"));
+                eq(null, ask(api, "stop", "out", "cluster").get("error"));
+            });
             g.test("说错话时给出原因，不会崩", () -> {
                 for (String q : new String[]{"", "{", "[]", "null", "{}", "{\"act\":5}", "{\"act\":\"没有\"}", "{\"act\":\"project\"}", "{\"act\":\"project\",\"out\":\"x\",\"display\":9}", "{\"act\":\"save\"}", "{\"act\":\"takeCar\",\"path\":\"C:/x\"}"}) {
                     Map<String, Object> m = Json.parseObj(api.call(q));
@@ -451,6 +463,28 @@ final class LiveTests {
                 yes(String.valueOf(((List<?>) v.get("gear")).get(0)).startsWith("D"), "挡位 " + v.get("gear"));
                 for (String k : new String[]{"power", "output", "steer", "soc", "fuel", "odo", "volt", "eng", "hyb", "mode", "four", "tgt", "dFL"}) yes(v.containsKey(k), "没有 " + k);
                 until(at, "动力表动了", 15000, x -> num(x, "output") > 3);
+            });
+            g.test("虚拟车自己开一个小时：红灯会停，不会停着不走", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    VirtualCar v = new VirtualCar(f);
+                    v.cut(true);
+                    for (String id : new String[]{"city", "highway", "trail"}) {
+                        v.scene(id);
+                        double most = 0, still = 0, sum = 0;
+                        int stops = 0;
+                        for (int i = 1; i <= 90000; i++) {
+                            v.step(0.04);
+                            if (i % 10 > 0) continue;
+                            double kmh = ((Number) v.truth().get("speed")).doubleValue();
+                            sum += kmh / 9000;
+                            if (kmh > 0.5) still = 0; else if ((still += 0.4) > 2 && still <= 2.4) stops++;
+                            most = Math.max(most, still);
+                        }
+                        yes(most < 15, id + " 停了 " + Math.round(most) + " 秒");
+                        yes(stops > 5 == !id.equals("highway"), id + " 停了 " + stops + " 次");
+                        yes(sum > (id.equals("city") ? 35 : id.equals("highway") ? 80 : 12), id + " 平均只有 " + Math.round(sum) + " km/h");
+                    }
+                }
             });
             g.test("日志卡住：车速改用定位的，积压的旧车速不顶替；放开后接回来", () -> {
                 doit(at, "{\"do\":\"cut\",\"on\":true}");

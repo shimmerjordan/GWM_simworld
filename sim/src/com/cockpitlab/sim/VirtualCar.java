@@ -203,7 +203,7 @@ public final class VirtualCar {
         else if (l.turn != 0) to = Math.min(to, Math.sqrt(corner * corner + 2 * 1.5 * Math.max(0, left)));
         double wheel = trail ? 26 * Math.sin(t / 1.7) + 14 * Math.sin(t / .9) : scene.equals("highway") ? 5 * Math.sin(t / 6.5) : 3 * Math.sin(t / 3.1);
         in.put("turn", l.turn != 0 && left < (trail ? 0 : 75) || turned != 0 && !trail ? l.turn > 0 ? 1.0 : 2.0 : 0.0);
-        if (l.stop > 0 && left < 1.6 && v < 0.6) {
+        if (l.stop > 0 && v < 0.6 && (left < 1.6 || queued())) {
             waiting += dt;
             if (waiting < l.stop) return new double[]{0, 0.35, 0};
             next();
@@ -221,14 +221,26 @@ public final class VirtualCar {
             in.put("roll", 7 * Math.sin(t / 2.7 + 1) + 3 * Math.sin(t / 1.1));
         }
         double d = follow(to);
+        // 红灯前照剩下的距离刹，正好停在线上
+        double need = l.stop > 0 && left > 0 ? v * v / 2 / Math.max(0.5, left - 1) : 0;
+        if (need > 1.6) d = Math.min(d, -need / 9.2);
         return new double[]{Math.max(0, d), Math.max(0, -d), wheel};
     }
 
     private void next() { leg++; done = turned = waiting = 0; }
 
+    /** 红灯前排在别人后面：前车停住了，到不了停车线，就在原地等 */
+    private boolean queued() {
+        if (in("traffic") > 0 && stopping()) for (Other o : others) if (o.lane == 0 && o.z < 12 && o.v < 0.6) return true;
+        return false;
+    }
+
     private void around(double dt) {
+        List<Leg> r = ROUTES.get(scene);
+        // 前车按限速开，忽快忽慢一点。跟着你的车速走的话，两辆车会越跟越慢
+        double lead = r == null ? v * 0.98 + 0.4 * Math.sin(t / 5) : r.get(leg % r.size()).limit / 3.6 * (0.92 + 0.08 * Math.sin(t / 9));
         for (Other o : others) {
-            double cruise = o.lane < 0 ? Math.max(9, v + 2.5) : o.lane > 0 ? Math.max(6, v - 3.5) : Math.max(7, v * 0.98 + 0.4 * Math.sin(t / 5));
+            double cruise = o.lane < 0 ? Math.max(9, v + 2.5) : o.lane > 0 ? Math.max(6, v - 3.5) : Math.max(7, lead);
             if (o.lane == 0 && stopping()) cruise = 0;
             o.v += (cruise - o.v) * Math.min(1, dt / 3);
             o.z += (o.v - v) * dt;

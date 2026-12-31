@@ -15,6 +15,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /** 颜色和小零件，和车机上的界面同一套。 */
 final class Kit {
@@ -76,7 +78,16 @@ final class Kit {
         return t;
     }
 
+    /** 每个按钮现在的样子。没变就不重设：每秒重设一次，界面一直停不下来，按下去的效果也会断 */
+    private static final Map<View, Integer> LOOK = new WeakHashMap<>();
+
+    private static boolean same(View v, int look) {
+        Integer was = LOOK.put(v, look);
+        return was != null && was == look;
+    }
+
     static void paint(TextView t, int kind, boolean on) {
+        if (same(t, on ? kind : -1 - kind)) return;
         t.setBackground(press(!on ? PANEL : kind == MAIN ? INK : kind == HOT ? LIVE : FILL, 6));
         t.setTextColor(!on ? OFF : kind == MAIN || kind == HOT ? DARK : kind == BAD ? RED : INK);
         t.setEnabled(on);
@@ -84,6 +95,7 @@ final class Kit {
 
     /** 选项小块。选中用亮边框 */
     static void chip(TextView t, boolean on) {
+        if (same(t, on ? 101 : 100)) return;
         GradientDrawable d = box(on ? FILL : PANEL, 6);
         d.setStroke(dp(on ? 1.5f : 0), INK);
         t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), d, box(0xFFFFFFFF, 6)));

@@ -190,23 +190,30 @@ final class ProjectPage extends Page {
         }
     }
 
-    /** 一排能选的：仪表主题、HUD 样式、导航怎么显示 */
+    /** 一排能选的：仪表主题、自选背景用什么、HUD 样式、导航怎么显示 */
     private final class Row {
         final String key;
         final LinearLayout in = Kit.row(a);
+        private final View box;
         /** 刚在手机上选的，车机还没回话之前先按选好的显示 */
         private String drawn = "", wish;
         private long until;
 
         Row(String key, String title, boolean small) {
             this.key = key;
-            looks.addView(small ? Kit.text(a, title, 15, Kit.SUB, false) : Kit.title(a, title), Kit.wide(small ? 12 : 28));
+            LinearLayout all = Kit.col(a);
+            all.addView(small ? Kit.text(a, title, 15, Kit.SUB, false) : Kit.title(a, title), Kit.wide(0));
             HorizontalScrollView s = new HorizontalScrollView(a);
             s.setHorizontalScrollBarEnabled(false);
             s.addView(in);
-            looks.addView(s, Kit.wide(small ? 6 : 10));
+            all.addView(s, Kit.wide(small ? 6 : 10));
+            looks.addView(all, Kit.wide(small ? 12 : 28));
+            box = all;
             rows.add(this);
         }
+
+        /** 选了“自选背景”才用得上的几排，别的主题时收起来。旧版车机应用没有这几样，也收起来 */
+        void only(boolean on, List<Object> items) { Kit.show(box, on && !items.isEmpty()); }
 
         void update(String now, List<Object> items) {
             if (wish != null && (wish.equals(now) || SystemClock.uptimeMillis() > until)) wish = null;
@@ -216,7 +223,7 @@ final class ProjectPage extends Page {
             in.removeAllViews();
             for (Object o : items) {
                 final String id = Json.str(Json.obj(o), "id", ""), name = Json.str(Json.obj(o), "name", id);
-                View v = key.endsWith("Nav") ? word(name, id.equals(cur)) : card((key.equals("hud") ? "hud-" : "") + id, name, id.equals(cur));
+                View v = key.endsWith("Nav") || key.startsWith("photo") ? word(name, id.equals(cur)) : card((key.equals("hud") ? "hud-" : "") + id, name, id.equals(cur));
                 v.setOnClickListener(x -> {
                     wish = id;
                     until = SystemClock.uptimeMillis() + 4000;
@@ -299,6 +306,8 @@ final class ProjectPage extends Page {
         p.addView(looks, Kit.wide(0));
         rows.clear();
         new Row("theme", "仪表主题", false);
+        new Row("photoSrc", "背景用什么", true);
+        new Row("photoSkin", "表的样式", true);
         clusterEditor = ZonesEditor.forCluster(a, link);
         looks.addView(clusterEditor.root, Kit.wide(0));
         new Row("hud", "HUD 样式", false);
@@ -343,7 +352,12 @@ final class ProjectPage extends Page {
         Map<String, Object> l = Json.obj(st.get("looks")), web = Json.obj(st.get("web"));
         Kit.show(looks, !l.isEmpty());
         Kit.show(old, l.isEmpty());
-        for (Row r : rows) r.update(Json.str(web, r.key, ""), Json.arr(l.get(r.key)));
+        boolean own = Json.str(web, "theme", "").equals("photo");
+        for (Row r : rows) {
+            List<Object> items = Json.arr(l.get(r.key));
+            r.update(Json.str(web, r.key, ""), items);
+            if (r.key.startsWith("photo")) r.only(own, items);
+        }
         if (clusterEditor != null) clusterEditor.update(web);
         if (hudEditor != null) hudEditor.update(web);
         if (mediaPanel != null) mediaPanel.update(web, link.list("media"));

@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
 /** 中控页：网页画界面，要办的事交给核心。 */
 final class CenterPage extends FrameLayout {
     static final int PHOTO = 5, MEDIA = 6;
-    private static final int W = 1920, H = 720, MEDIA_W = 1280, MEDIA_H = 720;
+    private static final int W = 1920, H = 720, MEDIA_W = 1920, MEDIA_H = 1080;
 
     private final MainActivity a;
     private final Cockpit c;
@@ -175,7 +175,7 @@ final class CenterPage extends FrameLayout {
         if (u == null) return;
         hands.execute(() -> {
             try { photo(u); }
-            catch (Exception e) { c.box.crash("自选图片", e); post(() -> { if (web != null) web.evaluateJavascript("say('这张图片打不开')", null); }); }
+            catch (Exception e) { c.box.crash("自选背景", e); post(() -> { if (web != null) web.evaluateJavascript("say('这张图片打不开')", null); }); }
         });
     }
 
@@ -216,7 +216,7 @@ final class CenterPage extends FrameLayout {
         if (result != Activity.RESULT_OK || data == null) return;
         final List<Uri> list = new ArrayList<Uri>();
         ClipData clip = data.getClipData();
-        if (clip != null) for (int i = 0; i < clip.getItemCount(); i++) if (clip.getItemAt(i).getUri() != null) list.add(clip.getItemAt(i).getUri());
+        if (clip != null) { for (int i = 0; i < clip.getItemCount(); i++) if (clip.getItemAt(i).getUri() != null) list.add(clip.getItemAt(i).getUri()); }
         else if (data.getData() != null) list.add(data.getData());
         if (list.isEmpty()) return;
         hands.execute(() -> {
@@ -240,7 +240,7 @@ final class CenterPage extends FrameLayout {
         return seg == null ? "media" : seg;
     }
 
-    /** 导入轮播媒体：静态图（JPG/PNG/WebP）自动缩到 1280×720 以内省显存；GIF 与 MP4/WebM 直接流式落盘（≤30MB） */
+    /** 导入轮播媒体：静态图（JPG/PNG/WebP）缩到 1920×1080 以内（要铺满整块仪表，再小就糊了）；GIF 与 MP4/WebM 直接流式落盘（≤30MB） */
     private void importMedia(Uri u, String hint) throws Exception {
         if (c.media.count() >= MediaBox.MAX_ITEMS) throw new HttpServer.Halt(409, "轮播媒体最多保存 " + MediaBox.MAX_ITEMS + " 个");
         String mime = "file".equals(u.getScheme()) ? MediaBox.mimeOf(hint) : a.getContentResolver().getType(u);

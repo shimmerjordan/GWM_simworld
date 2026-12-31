@@ -250,7 +250,8 @@ final class NetTests {
                 h.setDoOutput(true);
                 h.setRequestProperty("Authorization", "Bearer " + r.cli.token());
                 h.setFixedLengthStreamingMode(6_000_000);
-                try (java.io.OutputStream o = h.getOutputStream()) { o.write(rnd(6_000_000)); }
+                byte[] six = rnd(6_000_000);          // 先备好再连：车机拒绝后只多等半秒
+                try (java.io.OutputStream o = h.getOutputStream()) { o.write(six); }
                 eq(403, h.getResponseCode());
                 r.stop();
             });
@@ -407,6 +408,18 @@ final class NetTests {
                         n++;
                     }
                     yes(n > 5 && !m.find(), q[0] + " 名单不全");
+                }
+                for (String k : new String[]{"photoSrc", "photoSkin"}) {
+                    int i = js.indexOf("seg('" + k + "'"), n = 0;
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\['(\\w+)', '([^']+)'\\]").matcher(js.substring(i, js.indexOf("]])", i) + 2));
+                    for (Object o : Json.arr(looks.get(k))) {
+                        yes(m.find(), "中控页里少了 " + o);
+                        eq(m.group(1) + " " + m.group(2), Json.str(Json.obj(o), "id", "") + " " + Json.str(Json.obj(o), "name", ""));
+                        n++;
+                    }
+                    yes(n > 1 && !m.find(), k + " 选项不全");
+                    r.cli.post("/api/do", Json.map("act", "web", "set", Json.map(k, Json.obj(Json.arr(looks.get(k)).get(1)).get("id"))));
+                    eq(Json.obj(Json.arr(looks.get(k)).get(1)).get("id"), Json.obj(r.cli.get("/api/state").get("web")).get(k));
                 }
                 r.cli.post("/api/do", Json.map("act", "web", "set", Json.map("theme", "cat", "hudNav", "map")));
                 Map<String, Object> web = Json.obj(r.cli.get("/api/state").get("web"));

@@ -83,7 +83,7 @@ public final class PageApi {
         for (Map.Entry<String, Cockpit.Src> e : c.sources().entrySet())
             src.add(Json.map("name", e.getKey(), "state", e.getValue().state, "action", e.getValue().action));
         Map<String, Object> r = Json.map("version", c.pf.version(), "outs", outs, "screens", scr, "sources", src, "demo", c.sig.isDemo(), "qnx", c.qnxOn(),
-                "parked", c.truth.parked(c.pf.up()), "auto", c.prefs.bool("auto", false), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "set", c.web(), "media", c.media.list(), "steerHeat", c.steerHeatState(), "up", c.update());
+                "parked", c.truth.parked(c.pf.up()), "auto", c.prefs.bool("auto", false), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "media", c.media.list(), "steerHeat", c.steerHeatState(), "up", c.update());
         Extra e = extra;
         // 平台自己的状况：能不能用系统的选图、转向提示从哪来
         try { Object x = e == null ? null : e.act("facts", r); if (x != null) r.putAll(Json.obj(x)); } catch (Exception x) { c.box.crash("页面操作", x); }

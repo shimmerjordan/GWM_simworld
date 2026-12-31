@@ -212,7 +212,10 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
                 ready = true;
                 c.box.step("投屏", name() + "：画面出来了，用了 " + (seen - opened) / 100 / 10.0 + " 秒");
                 return true;
-            case Wire.STAT: stat = d.readString(); return true;
+            case Wire.STAT:
+                stat = d.readString();
+                if (out.equals("cluster")) try { c.wallNote(Json.str(Json.parseObj(stat), "wall", "")); } catch (Json.ParseError e) { c.wallNote(""); }
+                return true;
             case Wire.LOG: note(d.readString()); return true;
             case Wire.SURFACE: {
                 final boolean on = d.readInt() != 0;

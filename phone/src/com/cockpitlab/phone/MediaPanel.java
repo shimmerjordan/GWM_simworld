@@ -26,11 +26,11 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 手机端轮播媒体管理卡片：上传静态图片（自动缩至 720p 省流量与显存）与短视频（MP4/WebM），
+ * 手机端轮播媒体管理卡片：上传图片（缩到 1920×1080 以内）与短视频（MP4/WebM），
  * 调整轮播间隔、填充方式与播放顺序，实时同步车机仪表与 HUD。
  */
 final class MediaPanel {
-    private static final int MAX_W = 1280, MAX_H = 720;
+    private static final int MAX_W = 1920, MAX_H = 1080;
     private static final int[] SECS = {5, 8, 15, 30};
 
     private final MainActivity a;
@@ -54,7 +54,7 @@ final class MediaPanel {
         head.addView(countView);
         root.addView(head, Kit.wide(26));
 
-        tipView = Kit.text(a, "自定义区域选「图片/视频」后自动轮播。静态图在手机端自动压缩至 720p；短视频建议 720p MP4（≤30MB），单硬解省资源。", 13, Kit.SUB, false);
+        tipView = Kit.text(a, "主题选“自选背景”，或自定义区域里选“图片/视频”，就会轮流放。图片会缩到 1920×1080 以内；视频用 MP4，30 MB 以内。", 13, Kit.SUB, false);
         root.addView(tipView, Kit.wide(4));
 
         uploadBtn = Kit.button(a, "+ 从手机上传图片或短视频", Kit.HOT, v -> {
@@ -263,7 +263,7 @@ final class MediaPanel {
         }
     }
 
-    /** 把手机高像素原图压缩到 1280×720 以内再发给车机；有透明通道才存 PNG，否则存 JPEG 86 */
+    /** 手机照片像素很高，先缩到 1920×1080 以内再发给车机；有透明通道才存 PNG，否则存 JPEG 86 */
     private static boolean downscaleImage(ContentResolver cr, Uri u, File dst, boolean preferAlpha) throws IOException {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;

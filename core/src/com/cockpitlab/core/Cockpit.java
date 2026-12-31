@@ -808,7 +808,8 @@ public final class Cockpit {
     private static final Map<String, Object> WEB = Json.map("theme", "offroad", "hud", "clean", "clusterNav", "turn", "hudNav", "turn", "car", "tank400",
             "mapPart", "mid", "meter", "output", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1, "hudFree", false,
             "hudCustom", false, "hudZones", HudZones.DEFAULT, "clusterCustom", false, "clusterZones", ClusterZones.DEFAULT,
-            "zoneFrame", false, "mediaSec", 8, "mediaFit", "cover", "mediaVer", "", "sharp", true);
+            "zoneFrame", false, "mediaSec", 8, "mediaFit", "cover", "mediaVer", "", "sharp", true,
+            "motion", true, "wallDim", 0, "photoSkin", "dial", "photoSrc", "one", "photoFx", "dust");
 
     private long mediaSeq;
 
@@ -829,6 +830,12 @@ public final class Cockpit {
     }
 
     private volatile boolean mapOk;
+    private volatile String wallNote = "";
+
+    /** 会动的背景为什么没有动，仪表的画面自己报上来的。空的就是没事 */
+    public void wallNote(String why) { wallNote = why; }
+
+    public String wallNote() { return live(guard.out("cluster")) ? wallNote : ""; }
 
     /** 是不是换成了旧版画法。旧版用另一套主题 */
     private boolean oldDraw() { return prefs.str("draw", "").equals("old"); }

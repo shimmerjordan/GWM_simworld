@@ -489,9 +489,9 @@ def phone():
     sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/side.jpg; content call --uri content://media --method scan_volume --arg external_primary')
     sh(f'am start -W -n {PHONE}/.MainActivity')
 
-    if press('投屏', 60) and press('萌猫', 40, scroll='down'):
+    if press('投屏', 60) and press('红夜', 40, scroll='down'):
         time.sleep(1.5)
-        say(c.get('/api/state')['web']['theme'] == 'cat', '在手机上换了仪表主题', str(c.get('/api/state')['web']))
+        say(c.get('/api/state')['web']['theme'] == 'rouge', '在手机上换了仪表主题', str(c.get('/api/state')['web']))
         shot('手机-投屏页')
     if press('采集', 60):
         say(bool(seek('开始停车采集')), '手机连上车机，打开了采集页')

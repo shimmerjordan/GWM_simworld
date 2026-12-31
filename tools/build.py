@@ -32,7 +32,7 @@ EXE = '.exe' if os.name == 'nt' else ''
 # 坦克400 上，非白名单应用连车厂的车辆服务会触发整机重启，所以成品里一个字都不许出现
 FORBIDDEN = [b'com.gwm.android.adapter', b'gwm_adapter', b'IGwmAdapterService']
 # 应用去哪里查新版：接口的地址、网页的地址
-SITE = ('https://api.github.com/repos/shimmerjordan/tank400_simworld', 'https://github.com/shimmerjordan/tank400_simworld')
+SITE = ('https://api.github.com/repos/shimmerjordan/GWM_simworld', 'https://github.com/shimmerjordan/GWM_simworld')
 # 只在电脑上用的网页，不进安装包
 PC_PAGES = {'sim.html', 'garage.html', 'js/sim.js', 'js/factory.js', 'js/garage.js', 'js/glb.js'}
 # 车机自带的浏览器内核是 66 版，这些新写法它不认识，页面会整个打不开或者排乱

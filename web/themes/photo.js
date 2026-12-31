@@ -1,10 +1,10 @@
-/* 自选图片：用自己的照片做背景，上面压一层半透明的表盘 */
+/* 自选背景：自己的一张图慢慢移动，或者图片视频轮着放，上面压一套表。表的样式在 skin.js 里挑，圆表写在这里 */
 'use strict';
 (function () {
   const L = [383, 356], R = [1531, 356], A0 = -135, A1 = 135, AC = '#7cd4ff', TX = '#ffffff', DM = 'rgba(255,255,255,.72)', GR = '#6fe3a4', RD = '#ff6a58';
   const spd = v => A0 + Math.min(200, v) / 200 * 270, pw = v => A0 + (Math.max(-60, Math.min(150, v)) + 60) / 210 * 270, glass = (g, x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fillStyle = 'rgba(8,12,18,.62)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2; g.stroke(); };
-  Theme('photo', {
-    name: '自选图片', tip: '用自己的照片做背景，在中控屏上选', color: '#7cd4ff', photo: 1, window: {x: 612, y: 128, w: 690, h: 452},
+  SKINS.dial = {
+    name: '圆表', window: {x: 612, y: 128, w: 690, h: 452}, pal: {},
     base(g, D) {
       g.fillStyle = P2.lg(g, 0, 0, 0, 150, ['rgba(0,0,0,.75)', 'rgba(0,0,0,.45)', 'rgba(0,0,0,0)']); g.fillRect(0, 0, 1920, 150); g.fillStyle = P2.lg(g, 0, 560, 0, 720, ['rgba(0,0,0,0)', 'rgba(0,0,0,.6)', 'rgba(0,0,0,.8)']); g.fillRect(0, 560, 1920, 160); for (const [x, y, r] of [[216, 568, 28], [1348, 128, 30], [1744, 268, 24], [1701, 521, 28]]) { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fillStyle = 'rgba(0,0,0,.6)'; g.fill(); }
       glass(g, L[0], L[1], 200); glass(g, R[0], R[1], 200); for (const [c, n, k, b] of [[L, 35, 5, 7], [R, 40, 4, 10]]) { P2.arc(g, c[0], c[1], 184, A0, A1, 12, 'rgba(255,255,255,.14)', 'round'); P2.ticks(g, c[0], c[1], 164, 171, A0, A1, n, 1.4, 'rgba(255,255,255,.45)', k); P2.ticks(g, c[0], c[1], 160, 171, A0, A1, b, 3, TX); }
@@ -19,5 +19,11 @@
     fast(g, D, S) {
       const p = D.pw.p, a = pw(D.pw.on ? p : 0), v = D.spdF; if (Math.abs(a - pw(0)) > .5) P2.arc(g, L[0], L[1], 184, pw(0), a, 12, p < 0 ? GR : AC, 'round'); if (v > .5) P2.arc(g, R[0], R[1], 184, A0, spd(v), 12, D.over ? RD : AC, 'round'); P2.big(g, 'phS', D.kmh, 1531, 340, 86, D.over ? RD : '#ffffff', {max: 170}); P2.t(g, D.pw.text, 383, 446, 22, p < 0 ? GR : DM); if (D.blink && D.turnL) P2.sig(g, 664, 164, 44, -1, GR); if (D.blink && D.turnR) P2.sig(g, 1250, 164, 44, 1, GR);
     }
+  };
+  const skin = S => SKINS[S.set.photoSkin] || SKINS.dial, FX = {none: 0, dust: 1, rain: 2, snow: 3};
+  Theme('photo', {
+    name: '自选背景', tip: '用自己的图片、短视频做背景，在中控屏上选', color: '#7cd4ff', photo: 1, window: (D, S) => skin(S).window,
+    wall: (D, S) => ({at: S.set.photo ? '' : 'web/art/retro/', pic: S.set.photo ? 'photo?v=' + S.set.photo : 'scene.webp', pan: .034, over: .03, focus: 0, set: () => [S.set.photoFx in FX ? FX[S.set.photoFx] : 1, 0, 0, 0]}),
+    base(g, D, S) { const k = skin(S); k.base(g, D, S, k.pal); }, slow(g, D, S) { const k = skin(S); k.slow(g, D, S, k.pal); }, fast(g, D, S) { const k = skin(S); k.fast(g, D, S, k.pal); }
   });
 })();

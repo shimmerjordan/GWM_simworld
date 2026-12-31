@@ -12,8 +12,10 @@ const ask = (h, p, list) => { $('#ask h2').textContent = h; $('#ask p').textCont
 const web = set => { S.set = Object.assign({}, S.set, set); draw(); return run({act: 'web', set}); };
 
 /* ---------------------------------------------------------------- 主题、车、颜色 */
-const THEMES = [['offroad', '越野', '铸铝表圈、戈壁黄昏，带坡度和三把锁', '#ff9a2e'], ['cat', '萌猫', '软陶表盘，猫脸会眨眼、看路，动力越大脸越红', '#ff9fb6'], ['race', '赛道', '一排功率灯、大挡位，带 G 值和零百计时', '#ff3a2c'], ['gt', '跑车', '碳纤维面板，中间一只黄色大表', '#ffd21f'], ['mecha', '机甲', '装甲板和六角仪表，窗口里是全息投影的车', '#5fe6ff'], ['neon', '霓虹', '雨夜街道，灯管表圈', '#ff4fd0'],
-  ['jade', '国风', '玉盘鎏金、水墨远山，挡位用毛笔字', '#53c096'], ['retro', '复古', '胡桃木、镀铬表圈，滚轮里程表', '#d9ab58'], ['swiss', '平面', '大字和色块，最清楚，也最省性能', '#ff5040'], ['stock', '原厂加 3D', '原厂仪表全部保留，只在中间加一块', '#4aa8ff'], ['photo', '自选图片', '用自己的照片做背景', '#7cd4ff']];
+/* 最后一格：1 是背景会动的，其余带三维车。顺序和名字要和 Looks.java 里一样 */
+const THEMES = [['titan', '出击', '机甲迎着强光，踩得越深越亮', '#7fe9ff', 1], ['rouge', '红夜', '湿地面映着红灯，刹车时尾灯跟着亮', '#ff3b5c', 1], ['rider', '夜骑', '雨夜霓虹，车越快雨越斜', '#25d8ff', 1], ['photo', '自选背景', '自己的图片、短视频', '#7cd4ff', 1],
+  ['offroad', '越野', '铸铝表圈、戈壁黄昏，带坡度和三把锁', '#ff9a2e'], ['cat', '萌猫', '软陶表盘，猫脸会眨眼、看路，动力越大脸越红', '#ff9fb6'], ['race', '赛道', '一排功率灯、大挡位，带 G 值和零百计时', '#ff3a2c'], ['gt', '跑车', '碳纤维面板，中间一只黄色大表', '#ffd21f'], ['mecha', '机甲', '装甲板和六角仪表，窗口里是全息投影的车', '#5fe6ff'], ['neon', '霓虹', '雨夜街道，灯管表圈', '#ff4fd0'],
+  ['jade', '国风', '玉盘鎏金、水墨远山，挡位用毛笔字', '#53c096'], ['retro', '复古', '胡桃木、镀铬表圈，滚轮里程表', '#d9ab58'], ['swiss', '平面', '大字和色块，最清楚，也最省性能', '#ff5040'], ['stock', '原厂加 3D', '原厂仪表全部保留，只在中间加一块', '#4aa8ff']];
 const HUDS = [['clean', '清晰', '白字蓝线，信息最全'], ['mini', '极简', '只留车速、挡位和转向'], ['race', '赛道', '一排功率灯，斜体大字'], ['mecha', '机甲', '六角框、青色线条'], ['cat', '萌猫', '圆圆的字，旁边有只猫'], ['jade', '国风', '金字、毛笔挡位'], ['trail', '越野', '坡度、侧倾和三把锁']];
 const HUD_ITEMS = [['nav', '转向提示'], ['map', '地图画面'], ['gear', '挡位'], ['energy', '油量电量'], ['power', '动力/转速'], ['speed', '车速'], ['info', '行车信息'], ['offroad', '越野姿态'], ['status', '续航告警'], ['turn', '转向灯'], ['heat', '加热空调'], ['tyre', '四轮胎压'], ['media', '图片/视频']];
 const CLUSTER_ITEMS = [['speed', '车速'], ['power', '动力/转速'], ['gear', '挡位模式'], ['energy', '油量电量'], ['media', '图片/视频'], ['car3d', '3D 车模'], ['map', '地图画面'], ['nav', '转向提示'], ['offroad', '越野姿态'], ['tyre', '四轮胎压'], ['info', '行车信息'], ['status', '续航告警'], ['turn', '转向灯'], ['heat', '加热空调'], ['clock', '大时钟']];
@@ -57,7 +59,7 @@ function shot(id) {
   return '<div class=box><div class=line><div class=x><b>' + n + '</b><small>' + t + '</small></div>' + b + '</div>' + more + '</div>';
 }
 const card = (k, q, on, dir) => '<div class="card' + (on ? ' on' : '') + '" data-card=' + k + ' data-v=' + q[0] + '><img src="/web/art/thumb/' + dir + q[0] + '.webp" alt=""><div class=n>' + q[1] + '<small>' + q[2] + '</small></div></div>', rng = (k, t, a, b, s, v, f) => '<div class=line><label class=k>' + t + '</label><input type=range data-r=' + k + ' min=' + a + ' max=' + b + ' step=' + s + ' value=' + v + '><output>' + f(v) + '</output></div>';
-const FMT = {hudX: v => (v > 0 ? '右 ' : v < 0 ? '左 ' : '') + Math.abs(v), hudY: v => (v > 0 ? '下 ' : v < 0 ? '上 ' : '') + Math.abs(v), hudZoom: v => Math.round(v * 100) + '%', hudDim: v => Math.round(v * 100) + '%'};
+const FMT = {wallDim: v => v > 0 ? Math.round(v * 100) + '%' : '不压', hudX: v => (v > 0 ? '右 ' : v < 0 ? '左 ' : '') + Math.abs(v), hudY: v => (v > 0 ? '下 ' : v < 0 ? '上 ' : '') + Math.abs(v), hudZoom: v => Math.round(v * 100) + '%', hudDim: v => Math.round(v * 100) + '%'};
 /* 旧版画法用的是另一套主题 */
 const scr = o => { const p = out(o).pick, q = (S.screens || []).filter(x => x.id === p)[0]; return q ? '屏 ' + q.id + '，' + q.w + '×' + q.h : '没有找到'; };
 const OLD = () => S.draw === 'old' ? '<div class=box><div class=line><div class=x>现在是旧版画法<small>旧版的主题在“采集和调试”里换，下面这些用不上</small></div><button data-do=tools>打开</button></div></div>' : '';
@@ -76,9 +78,15 @@ function zoneBox(kind, s) {
     + (cur ? '<h3 style="margin-top:16px">区域 ' + (st.sel + 1) + ' 显示什么　<small style="color:var(--dm);font-weight:400">(' + cur.x + ',' + cur.y + '　' + cur.w + '×' + cur.h + ')</small></h3><div class=zgrid>' + cfg.items.map(q => '<button data-zkind=' + kind + ' data-zwhat=' + q[0] + (cur.what === q[0] ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>' : '')
     + '</div>';
 }
+/* 背景会动的主题才有的设置。自选背景多几样：图从哪来、上面加什么、用哪套表 */
+function wallBox(s) {
+  const th = THEMES.filter(q => q[0] === s.theme)[0], own = s.theme === 'photo', list = own && s.photoSrc === 'list'; if (!th || !th[4] || s.clusterCustom) return '';
+  return '<div class=box style="margin-top:18px">' + (own ? '<h3>背景用什么</h3>' + seg('photoSrc', s.photoSrc || 'one', [['one', '一张图片'], ['list', '图片视频轮播']]) + (list ? (S.media || []).length ? '' : '<p style="margin-top:14px">下面还没有添加图片或视频，先显示那一张图片。</p>' : '<div class=line style="margin-top:12px"><div class=x>图片<small>' + (s.photo ? '已经选了一张' : '还没有选，先用自带的') + '</small></div><button data-do=photo>选图片</button></div><h3 style="margin-top:20px">图上加什么</h3>' + seg('photoFx', s.photoFx || 'dust', [['none', '不加'], ['dust', '光点'], ['rain', '雨'], ['snow', '雪']])) + '<h3 style="margin-top:20px">表的样式</h3>' + seg('photoSkin', s.photoSkin || 'dial', [['dial', '圆表'], ['armor', '机甲框'], ['ring', '红圈表'], ['arc', '大弧表']]) + '<div style="height:12px"></div>' : '')
+    + (list ? '' : '<div class=line><div class=x>背景动起来<small>' + (S.wall && s.motion !== false ? '现在没有动：' + esc(S.wall) : '关掉就是一张不动的图。车机带不动时会自己停') + '</small></div>' + sw('motion', s.motion !== false) + '</div>') + rng('wallDim', '压暗', 0, .6, .05, s.wallDim || 0, FMT.wallDim) + '</div>' + (list ? mediaBox(s) : '');
+}
 function mediaBox(s) {
   const list = S && S.media || [], ver = s.mediaVer ? '?v=' + encodeURIComponent(s.mediaVer) : '';
-  return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>轮播图片与短视频（' + list.length + ' / 24）</b><small>选“图片/视频”区域后按序轮播；静态图自动压缩至 720p，短视频单硬解零拷贝省资源</small></div><button class=go data-do=pickMedia>+ 上传图片/视频</button></div>'
+  return '<div class=box style="margin-top:18px"><div class=line><div class=x><b>轮播图片与短视频（' + list.length + ' / 24）</b><small>按顺序轮播。图片会缩到 1920×1080 以内，视频不出声音</small></div><button class=go data-do=pickMedia>+ 上传图片/视频</button></div>'
     + '<div style="margin-top:14px">' + seg('mediaSec', String(s.mediaSec || 8), [['5', '5 秒'], ['8', '8 秒'], ['15', '15 秒'], ['30', '30 秒']]) + '</div>'
     + '<div style="margin-top:10px">' + seg('mediaFit', s.mediaFit || 'cover', [['cover', '铺满裁切'], ['contain', '完整居中']]) + '</div>'
     + (list.length ? '<div class=mlist>' + list.map((m, i) => '<div class=mrow>'
@@ -105,7 +113,10 @@ function heatBox() {
     + '<button data-do=heatDump' + (!sh.service || sh.busy ? ' disabled' : '') + '>查看空调控件树</button></div></div>';
 }
 const PAGE = {
-  cluster: s => { const g = '<div class=grid>' + THEMES.map(q => card('theme', q, s.theme === q[0], '')).join('') + '</div>', z = zoneBox('cluster', s) + (s.clusterCustom ? mediaBox(s) : ''); return shot('cluster') + OLD() + (s.clusterCustom ? z + '<div style="margin-top:18px"></div>' + g : g + z) + '<div class=box style="margin-top:18px"><h3>动力表显示什么</h3>' + seg('meter', s.meter, [['output', '动力输出 %'], ['power', '电功率 kW'], ['rpm', '推算转速']]) + '<p style="margin-top:14px">' + (s.meter === 'rpm' ? '按 265/65 R18 轮胎和 9AT 齿比推算，仅 D/M 挡直驱行驶时显示数值（熄火显 0，怠速或 4L 显 --）' : s.meter === 'power' ? '只算电池这一侧，发动机驱动时几乎不动' : '和原厂动力表一样，发动机和电机都算。负数是能量回收') + '</p></div>' + (s.theme === 'photo' ? '<div class=box style="margin-top:18px"><div class=line><div class=x>背景图片<small>' + (s.photo ? '已经选了一张' : '还没有选，先用默认的') + '</small></div><button data-do=photo>选图片</button></div></div>' : ''); },
+  cluster: s => {
+    const cards = (m, c) => '<div class="grid' + c + '">' + THEMES.filter(q => !!q[4] === m).map(q => card('theme', q, s.theme === q[0], '')).join('') + '</div>', g = '<h3 class=cap>背景会动</h3>' + cards(true, ' h') + wallBox(s) + '<h3 class=cap>带三维车</h3>' + cards(false, ''), z = zoneBox('cluster', s) + (s.clusterCustom ? mediaBox(s) : '');
+    return shot('cluster') + OLD() + (s.clusterCustom ? z + '<div style="margin-top:18px"></div>' + g : g + z) + '<div class=box style="margin-top:18px"><h3>动力表显示什么</h3>' + seg('meter', s.meter, [['output', '动力输出 %'], ['power', '电功率 kW'], ['rpm', '推算转速']]) + '<p style="margin-top:14px">' + (s.meter === 'rpm' ? '按 265/65 R18 轮胎和 9AT 齿比推算，仅 D/M 挡直驱行驶时显示数值（熄火显 0，怠速或 4L 显 --）' : s.meter === 'power' ? '只算电池这一侧，发动机驱动时几乎不动' : '和原厂动力表一样，发动机和电机都算。负数是能量回收') + '</p></div>';
+  },
   hud: s => { const g = '<div class="grid h">' + HUDS.map(q => card('hud', q, s.hud === q[0], 'hud-')).join('') + '</div>', z = zoneBox('hud', s) + (s.hudCustom ? mediaBox(s) : ''); return shot('hud') + OLD() + (s.hudCustom ? z + '<div style="margin-top:18px"></div>' + g : g + z) + '<div class=box style="margin-top:18px"><h3>整体偏移和亮度</h3>' + rng('hudX', '左右', -60, 60, 1, s.hudX, FMT.hudX) + rng('hudY', '上下', -40, 40, 1, s.hudY, FMT.hudY) + rng('hudZoom', '大小', .8, 1.2, .01, s.hudZoom, FMT.hudZoom) + rng('hudDim', '亮度', .3, 1, .05, s.hudDim, FMT.hudDim) + '</div>' + (s.hudCustom ? '' : '<div class=box><div class=line><div class=x>整屏都给我们用（坦克 400 请保持关闭）<small>坦克 400 原厂 HUD 关掉总开关会直接灭屏且无法关单组件，关闭此项才会避开原厂字</small></div>' + sw('hudFree', s.hudFree) + '</div><p>原厂 HUD 硬件图层在安卓副屏之上，软件无法覆盖。保持关闭时，画面只显示在原厂车速、限速和辅助驾驶四周的避让区。</p></div>'); },
   nav: s => { const N = [['off', '不显示'], ['turn', '转向提示'], ['map', '地图画面']], n = S.nav || {}; return '<div class=box><h3>地图画面（推荐，兼容原厂高德）</h3><div class=line><div class=x>' + (s.mapOk ? '正在取中控屏上的画面' : '还没有允许，点右侧按钮开启') + '<small>把中控屏上的地图搬到仪表或 HUD，原厂高德和任意导航都能用（投地图时切回导航不会收回仪表）</small></div>' + (s.mapOk ? '<button data-do=mapStop>停止</button>' : '<button class=go data-do=mapAsk>允许地图画面</button>') + '</div><div style="margin-top:16px">' + seg('mapPart', s.mapPart, [['all', '整个屏'], ['left', '左边一半'], ['mid', '中间'], ['right', '右边一半']]) + '</div></div><div class=box><h3>仪表显示方式</h3>' + seg('clusterNav', s.clusterNav, N) + '</div><div class=box><h3>HUD 显示方式</h3>' + seg('hudNav', s.hudNav, N) + (s.hudNav === 'map' && !s.hudFree ? '<p style="margin-top:14px">原厂 HUD 无法关闭单个组件，HUD 仅右侧避让区可用于小窗地图；大尺寸地图建议投在仪表中间窗口。</p>' : '') + '</div>' + (s.clusterNav === 'off' && s.hudNav === 'off' ? '' : '<div class=box>' + LEAVE(S.fgOnly ? '现在一打开导航应用，仪表和 HUD 就变回原厂。要一直看转向提示，把它关掉。投地图画面时不会收回' : '') + '</div>') + '<div class=box><h3>转向提示（需高德公版广播）</h3><div class=line><div class=x>' + (D.nav.on ? '正在收到：' + esc(D.nav.road || '') : '现在没有收到') + '<small>' + esc(n.turn || '原厂「高德地图长城版」不发标准转向广播；用原厂导航请选上方「地图画面」，或另装高德车机公版') + '</small></div>' + (n.widget != null ? '<button data-do=widget>' + (n.widget ? '换一个来源' : '从原厂地图取') + '</button>' : '') + '</div></div>'; },
   car: s => heatBox() + '<div class=box><h3>车型</h3>' + CARS.map(c => c.id).concat(MINE.map(c => 'my.' + c.id)).map(id => { const t = tplOf[id] || {}; return '<div class=line><div class=x>' + esc(carName(id)) + '<small>' + esc(t.credit || (id.slice(0, 3) === 'my.' ? '自己导入的' : '')) + '</small></div>' + (id.slice(0, 3) === 'my.' ? '<button class=bad data-do=dropCar data-o="' + id.slice(3) + '">删除</button>' : '') + (s.car === id ? '<button class=go>正在用</button>' : '<button data-do=useCar data-o="' + id + '">使用</button>') + '</div>'; }).join('') + '</div><div class=box><h3>车身颜色</h3><div class=cols>' + PAINT.map(q => '<i data-paint="' + q[0] + '" title="' + q[2] + '"' + (s.paint === q[0] ? ' class=on' : '') + ' style="background:' + (q[0] ? q[1] : 'linear-gradient(135deg,#f1f2f3 50%,#33383d 50%)') + '"></i>').join('') + '</div></div><div class=box><h3>用别的车型</h3><div class=line><div class=x>导入车型文件<small>在电脑仿真器的“车型模板”里做好，把 .car 文件放进车机的 Download 文件夹</small></div><button data-do=carFiles>查找</button></div></div>',
@@ -289,7 +300,7 @@ const DO = {
 };
 /* 图片缩到 1920×720 再存，省内存 */
 function photo(f) { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { const c = document.createElement('canvas'), k = Math.max(1920 / i.width, 720 / i.height); c.width = 1920; c.height = 720; c.getContext('2d').drawImage(i, (1920 - i.width * k) / 2, (720 - i.height * k) / 2, i.width * k, i.height * k); URL.revokeObjectURL(u); const b = c.toDataURL('image/jpeg', .9); call({act: 'save', kind: 'photo', at: 0, last: true, data: b.slice(b.indexOf(',') + 1)}).then(() => web({photo: '' + Date.now()}), e => say(e.error)); }; i.onerror = () => say('这张图片打不开'); i.src = u; }
-/* 仿真器网页上传轮播图片/短视频：静态图先缩到 ≤1280×720，视频直接分块上传 */
+/* 仿真器网页上传轮播图片/短视频：图片先缩到 1920×1080 以内，视频直接分块上传 */
 function bytesToB64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, Math.min(u8.length, i + 8192))); return btoa(s); }
 function sendMediaBytes(name, u8) {
   const CHUNK = 196608;
@@ -315,7 +326,7 @@ function uploadMediaFiles(files) {
         return new Promise(res => {
           const u = URL.createObjectURL(f), img = new Image();
           img.onload = () => {
-            const k = Math.min(1, 1280 / img.width, 720 / img.height), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+            const k = Math.min(1, 1920 / img.width, 1080 / img.height), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
             const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); URL.revokeObjectURL(u);
             const png = /\.png$/.test(lo), du = c.toDataURL(png ? 'image/png' : 'image/jpeg', .86), raw = atob(du.slice(du.indexOf(',') + 1)), u8 = new Uint8Array(raw.length);
             for (let j = 0; j < raw.length; j++) u8[j] = raw.charCodeAt(j);

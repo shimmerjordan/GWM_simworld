@@ -4,11 +4,12 @@
 
 ![仿真器：仪表、HUD、中控三块屏一起跑](docs/图/仿真器.webp)
 
-## 现在到哪一步了（2026-12-30）
+## 现在到哪一步了（2026-12-31）
 
 - 仿真器的屏幕、图层和数据，都照实车量到的、录到的来。
-- 仪表 11 套主题、HUD 7 套、中控三维车、导航投屏，在仿真器和安卓 9 模拟器上都测过。
-- **这一版还没有上过实车。** 上一版在实车上证明了仪表和 HUD 都投得上去。
+- 仪表 14 套主题、HUD 7 套、中控三维车、导航投屏，在仿真器和安卓 9 模拟器上都测过。
+- 出击、红夜、夜骑三套和自选背景，背景铺满整块屏，而且会动：跟着车速、动力、刹车、转向灯和车灯变。
+- **会动的背景还没有上过实车。** 车机要是带不动，会自动退回不动的画面，也可以手动关掉。
 
 | 屏 | 能做什么 | 做不到什么 |
 |---|---|---|
@@ -25,7 +26,7 @@
 | | 用来做什么 | 在哪 |
 |---|---|---|
 | 仿真器 | 试画面、试功能、放实车录的数据 | 电脑上双击 `启动仿真器.bat` |
-| 车机应用“座舱工坊” | 投仪表、投 HUD、中控三维车、采集数据 | [发布页](https://github.com/shimmerjordan/tank400_simworld/releases/latest)里的 `cockpit-car-….apk` |
+| 车机应用“座舱工坊” | 投仪表、投 HUD、中控三维车、采集数据 | [发布页](https://github.com/shimmerjordan/GWM_simworld/releases/latest)里的 `cockpit-car-….apk` |
 | 手机应用“座舱助手” | 带着你采集、传文件、看日志 | 同一页的 `cockpit-phone-….apk` |
 
 第一次上车前先看[上车测试](docs/上车测试.md)。
@@ -105,7 +106,7 @@ python tools/emu.py stop
 
 ```
 python tools/build.py              构建两个安装包和仿真器，产物在 dist/
-python tools/build.py test         跑全部测试（205 项）
+python tools/build.py test         跑全部测试（211 项）
 python tools/build.py test 主题    只跑名字匹配的几组
 python tools/look.py 采集包.zip     看采集包：读到了什么，每个动作让哪些日志变了
 ```

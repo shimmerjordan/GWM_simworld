@@ -74,6 +74,10 @@ final class UpTests {
             asked.add(p + (range == null ? "" : " " + range));
             x.getRequestHeaders().forEach((k, v) -> heads.put(k.toLowerCase(), v.get(0)));
             try {
+                // 仓库改过名：旧地址都转到新的，接口那边转到的是编号
+                if (p.startsWith("/repos/o/old/")) { move(x, "/repositories/7" + p.substring(12)); return; }
+                if (p.startsWith("/o/old/")) { move(x, "/o/r" + p.substring(6)); return; }
+                if (p.startsWith("/repositories/7/")) p = "/repos/o/r" + p.substring(15);
                 if (p.equals("/repos/o/r/releases/latest")) {
                     if (api403 != 200) { say(x, api403, "{\"message\":\"rate limit\"}"); return; }
                     say(x, 200, Json.write(Json.map("tag_name", "v" + version, "body", notes, "assets", List.of(asset("phone"), asset("car"), Json.map("name", "update.json", "size", 3)))));
@@ -92,6 +96,11 @@ final class UpTests {
         private static void go(HttpExchange x, String to) throws IOException {
             x.getResponseHeaders().set("Location", to);
             x.sendResponseHeaders(302, -1);
+        }
+
+        private static void move(HttpExchange x, String to) throws IOException {
+            x.getResponseHeaders().set("Location", to);
+            x.sendResponseHeaders(301, -1);
         }
 
         private static void say(HttpExchange x, int code, String s) throws IOException {
@@ -226,6 +235,24 @@ final class UpTests {
                     Map<String, Object> q = look(new Home(), s, false).state();
                     eq("", q.get("why"));
                     eq("", q.get("step"));
+                }
+            });
+            g.test("仓库改了名，记着旧地址的应用照样查得到、下得下来", () -> {
+                try (Site s = new Site()) {
+                    for (int side = 0; side < 2; side++) {
+                        // 两条路都试：接口能查；接口不让查，改看 update.json
+                        s.api403 = side == 0 ? 200 : 403;
+                        Home h = new Home();
+                        Fetch f = new Fetch(s.at + "/repos/o/old", s.at + "/o/old");
+                        f.pauseMs = 40;
+                        Updater u = new Updater(h, f);
+                        u.look(false);
+                        rest(u);
+                        eq("0.4.1", u.state().get("ver"));
+                        u.act("get");
+                        await("换上", 8000, () -> h.used.size() == 1);
+                        eq(sha(s.body), sha(h.got));
+                    }
                 }
             });
             g.test("没有网、回答是乱的、最新一版里没有安装包", () -> {
