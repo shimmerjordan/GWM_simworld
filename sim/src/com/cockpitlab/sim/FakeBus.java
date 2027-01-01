@@ -12,6 +12,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -20,11 +22,13 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.ToDoubleFunction;
 
 /**
  * 假的车内总线：名字服务、转发 CAN 原始报文的服务、信号服务。
  * 消息的格式照公开的 fdbus（2020-09）写，和真的那一份逐字节比过；报文里各个数的位置照这台车的信号清单。
+ * 照实车的脾气：报文里的东西变了才转发（光是计数器走不算），连上以前的样子不补发。
  */
 public final class FakeBus implements Closeable {
     static final String FRAMES = "fdbus_mcu_ipc", SIGNALS = "fdbus_can_service";
@@ -47,6 +51,16 @@ public final class FakeBus implements Closeable {
     volatile String frames = "", signals = "";
     /** 转速放错地方：发动机停着也有一个大数 */
     volatile boolean wrong;
+    /** 脚和发动机一点不抖：数不变，就没有新报文 */
+    volatile boolean still;
+    /** 转速卡住，不再变 */
+    volatile boolean frozen;
+    /** 下一条转速报文写成这么多，只有一条 */
+    volatile double jump;
+    /** 数旁边的标志，键：rpm pedal pedal2。平时是 1，有效 */
+    final Map<String, Integer> flags = new ConcurrentHashMap<>();
+    /** 写成“没有”的数，键同 car */
+    final Set<String> none = ConcurrentHashMap.newKeySet();
 
     public FakeBus() throws IOException { this(0); }
 
@@ -159,36 +173,60 @@ public final class FakeBus implements Closeable {
         for (int i = len - 1, b = at; i >= 0; i--) { if ((v >> i & 1) != 0) d[b / 8] |= (byte) (1 << b % 8); b = b % 8 == 0 ? b + 15 : b - 1; }
     }
 
-    private long n(String k, double scale, double base) { return Math.round((car.applyAsDouble(k) - base) / scale); }
+    private long n(String k, double scale, double base) { return Math.round((now(k) - base) / scale); }
+
+    private final AtomicInteger beat = new AtomicInteger();
+    private volatile double stuck;
+
+    /** 转着的发动机、踩着的油门都在轻轻地抖 */
+    private double now(String k) {
+        double v = car.applyAsDouble(k), by = still || v == 0 ? 0 : beat.get() / 30 % 3 - 1;
+        if (k.equals("rpm")) return frozen ? stuck : (stuck = v + by);
+        return k.equals("pedal") || k.equals("throttle") ? Math.max(0, v + by * 0.4) : k.equals("steer") ? v + by * 0.1 : k.equals("torque") ? v + by * 0.02 : v;
+    }
+
+    private void flag(byte[] d, String k, int at, int len) { put(d, at, len, flags.getOrDefault(k, 1)); }
+    /** 一个字节的数，写着“没有”就是全 1 */
+    private void pct(byte[] d, String k, int at) { put(d, at, 8, none.contains(k) ? 255 : n(k, 100 / 254.0, 0)); }
 
     private byte[] data(int id) {
         byte[] d = new byte[id == 0x60 || id == 0x138 || id == 0x236 ? 64 : 8];
         switch (id) {
-            case 0x111 -> { if (wrong) put(d, 47, 16, 43690); else put(d, 47, 16, n("rpm", 0.125, 0)); }
-            case 0x60 -> put(d, 103, 8, n("pedal", 100 / 254.0, 0));
-            case 0x271 -> { put(d, 31, 8, n("pedal", 100 / 254.0, 0)); put(d, 39, 8, n("throttle", 100 / 254.0, 0)); }
+            case 0x111 -> { put(d, 47, 16, wrong ? 43690 + beat.get() / 30 % 3 : none.contains("rpm") ? 65535 : n("rpm", 0.125, 0)); flag(d, "rpm", 63, 2); }
+            case 0x60 -> { pct(d, "pedal", 103); pct(d, "pedal", 79); flag(d, "pedal", 127, 1); put(d, 85, 1, 1); }
+            case 0x271 -> { pct(d, "pedal", 31); pct(d, "throttle", 39); flag(d, "pedal2", 50, 2); put(d, 62, 2, car.applyAsDouble("rpm") > 400 ? 2 : 0); }
             case 0x82 -> put(d, 15, 16, n("torque", 100 / 32768.0, -100));
-            case 0xa1 -> { double a = car.applyAsDouble("steer"); put(d, 15, 15, Math.round(Math.abs(a) * 10)); put(d, 16, 1, a > 0 ? 1 : 0); }
+            case 0xa1 -> { double a = now("steer"); put(d, 15, 15, Math.round(Math.abs(a) * 10)); put(d, 16, 1, a > 0 ? 1 : 0); }
             case 0x231 -> { put(d, 12, 13, n("w0", 0.05625, 0)); put(d, 28, 13, n("w1", 0.05625, 0)); }
             case 0x246 -> { put(d, 12, 13, n("w2", 0.05625, 0)); put(d, 28, 13, n("w3", 0.05625, 0)); }
-            case 0x371 -> { put(d, 31, 8, 174); put(d, 15, 8, 101); }
-            case 0x385 -> put(d, 23, 8, 84);
-            default -> new Random(id).nextBytes(d);
+            case 0x371 -> { put(d, 31, 8, 174); put(d, 15, 8, 101); put(d, 63, 8, beat.get() / 40); }
+            case 0x385 -> { put(d, 23, 8, 84); put(d, 63, 8, beat.get() / 40); }
+            // 别的报文一直在变，总线不会没有动静
+            default -> new Random(id * 1000L + beat.get() / 40).nextBytes(d);
         }
         return d;
     }
 
     private static final int[] IDS = {0x111, 0x60, 0x271, 0x82, 0xa1, 0x231, 0x246, 0x371, 0x385, 0x14f, 0x2d3, 0x345, 0x3e1};
 
+    /** 计数器在最后一个字节的低四位，0 到 14 */
+    private static final Map<Integer, Integer> COUNTER = Map.of(0x111, 59, 0x271, 59, 0x82, 59, 0x60, 123);
+
     private void frames(Socket s, Set<Integer> want) throws IOException, InterruptedException {
+        Map<Integer, byte[]> was = new HashMap<>();
+        for (int id : IDS) was.put(id, data(id));
         for (int i = 0; ; i++) {
             Thread.sleep(3);
+            beat.incrementAndGet();
             if (!want.contains(0x0100) || frames.equals("none")) continue;
             if (frames.equals("refuse")) { ByteArrayOutputStream o = new ByteArrayOutputStream(); o.writeBytes(new byte[]{-2, -1, -1, -1, 1}); text(o, "no"); out(s, 7, 0x0100, o.toByteArray(), 0, new byte[0]); return; }
             if (frames.equals("junk")) { synchronized (s) { s.getOutputStream().write(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9}); } return; }
             if (frames.equals("cut") && i > 400) { drop(s); return; }
             int id = IDS[i % IDS.length];
             byte[] d = data(id);
+            if (id == 0x111 && jump > 0) { d = new byte[8]; put(d, 47, 16, Math.round(jump / 0.125)); flag(d, "rpm", 63, 2); jump = 0; }
+            if (Arrays.equals(d, was.put(id, d.clone()))) continue;
+            if (COUNTER.containsKey(id)) put(d, COUNTER.get(id), 4, i / IDS.length % 15);
             ByteArrayOutputStream o = new ByteArrayOutputStream();
             if (frames.equals("other")) o.writeBytes(new byte[]{(byte) id, (byte) (id >> 8), 0, 0, (byte) d.length});
             else o.writeBytes(new byte[]{0x0a, (byte) (d.length + 7), 1, 0, (byte) d.length, 0, 0, (byte) (id >> 8), (byte) id});
@@ -209,7 +247,7 @@ public final class FakeBus implements Closeable {
                 if (!want.contains(e.getKey())) continue;
                 Object[] x = e.getValue();
                 int k = (Integer) x[1];
-                long v = Math.round((Math.abs(x[0].equals("torque") ? 0 : car.applyAsDouble((String) x[0])) + (x[0].equals("torque") ? car.applyAsDouble("torque") : 0) - (Double) x[3]) / (Double) x[2]);
+                long v = Math.round((Math.abs(x[0].equals("torque") ? 0 : now((String) x[0])) + (x[0].equals("torque") ? car.applyAsDouble("torque") : 0) - (Double) x[3]) / (Double) x[2]);
                 ByteArrayOutputStream o = new ByteArrayOutputStream();
                 // 车上的格式没人知道。这里随便编一种：前面有编号，后面还跟着两个字节
                 o.writeBytes(ByteBuffer.allocate(4).putInt(e.getKey()).array());

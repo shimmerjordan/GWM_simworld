@@ -16,8 +16,9 @@ import java.util.TreeMap;
  *
  * 1. 只订阅，不发指令，Fdb 里没有发指令的代码。开关默认开着，车主可以关。
  * 2. 那边的服务还管着 HUD 和空调。收的线程只收，不干别的；没人看、没上电、日志断了，就马上断开。
- * 3. 头一次要停稳。头几次连之前先记一笔，车机因此重启过就锁住，等人点“再试”。
+ * 3. 头一次要停稳。头几次连之前先记一笔，车机因此重启过就锁住，等人点“再试”。只是应用自己没了，不锁。
  * 4. 先听 CAN 原始报文；格式不认识，再听信号服务。后一种的格式没有公开，拿日志里的方向盘角度去对，对上了才用。
+ * 5. 读来的数算不算数，由 {@link Valid} 判断。不算数的马上收回，连原因一起交给页面。
  */
 public final class BusFeed {
     public static final String LABEL = "内部总线", SRC = "总线";
@@ -27,7 +28,12 @@ public final class BusFeed {
     private static final int FRAME = 0x0100;
     /** 连了多久没事才算这次没事；多久没有用得上的数就算白连；多久没有日志就断开 */
     private static final long CALM = 20000, DULL = 8000, LINK = 6000;
+    /** 数没变也要隔这么久说一次：页面两秒没听到就当断了 */
+    private static final long AGAIN = 800;
     private static final long[] WAIT = {5000, 10000, 30000, 60000, 300000};
+    /** 读着的时候应用自己没了，第几次要歇多久再读。隔了半小时以上的不算“又” */
+    private static final long[] REST = {0, 30000, 120000, 600000};
+    private static final long AGO = 1800000;
     private static final String[] NAMES = {"转速", "油门", "油门", "节气门", "扭矩"};
 
     private final Cockpit c;
@@ -38,17 +44,36 @@ public final class BusFeed {
     /** 原始报文认不出来，这次运行里不再听它 */
     private volatile boolean strange;
     private volatile Tap tap;
-    private long clashAt;
-    private boolean clashed;
+    /** 上一次连接的判断：记过的事换一次连接不再记 */
+    private volatile Valid known;
+    /** 到这时才接着读 */
+    private volatile long rest;
+    /** 上次告诉页面的原因 */
+    private Map<String, Object> told;
 
     public BusFeed(Cockpit c) {
         this.c = c;
         lock = c.prefs.str("busLock", "");
+        // 0.6.0 和更早的，应用自己没了也锁
+        if (lock.contains("应用突然退出了")) { lock = ""; c.prefs.set("busLock", null); }
         Map<String, Object> m = Json.obj(c.prefs.raw("busMark"));
         if (m.isEmpty()) return;
-        lock = "上次读的时候，" + (c.pf.bootId().equals(Json.str(m, "boot", "")) ? "应用突然退出了" : "车机重启了") + "。自己熄火或者刚更新的话，点“再试”就行";
+        String boot = c.pf.bootId();
+        if (boot.equals(Json.str(m, "boot", ""))) { exited(boot); return; }
+        lock = "上次读的时候，车机重启了。自己熄火或者刚更新的话，点“再试”就行";
         c.prefs.set("busMark", null, "busLock", lock);
         c.box.warn(LABEL, lock);
+    }
+
+    /** 车机没重启，只是应用没了：和总线多半没关系，接着读。短时间里一再这样，就一次比一次等得久 */
+    private void exited(String boot) {
+        Map<String, Object> x = Json.obj(c.prefs.raw("busExit"));
+        long now = c.pf.up();
+        int n = boot.equals(Json.str(x, "boot", "")) && now - Json.num(x, "at", 0) < AGO ? (int) Json.num(x, "n", 0) + 1 : 0;
+        long ms = REST[Math.min(n, REST.length - 1)];
+        rest = now + ms;
+        c.prefs.set("busMark", null, "busExit", Json.map("boot", boot, "at", now, "n", n));
+        c.box.warn(LABEL, "上次读着的时候应用退出了" + (ms == 0 ? "，接着读" : "，连着第 " + (n + 1) + " 次，" + ms / 1000 + " 秒后再读"));
     }
 
     public synchronized void start() {
@@ -65,6 +90,12 @@ public final class BusFeed {
         mark(false);
     }
 
+    /** 车主关掉了 */
+    public synchronized void off() {
+        stop();
+        tell(all("内部总线关着"));
+    }
+
     /** 仿真器用它模拟断电和崩溃：那一笔留着 */
     public synchronized void kill() {
         worker = null;
@@ -77,13 +108,27 @@ public final class BusFeed {
         @Override public void run() {
             stop();
             lock = "";
-            strange = clashed = false;
-            c.prefs.set("busLock", null, "busGood", null);
+            rest = 0;
+            strange = false;
+            known = null;
+            c.prefs.set("busLock", null, "busGood", null, "busExit", null);
             start();
         }
     };
 
     private void say(String s, boolean stuck) { if (mine()) c.source(LABEL, s, stuck ? "再试" : null, stuck ? again : null); }
+
+    /** 还没连上，或者不该连：四项都没有数，是同一个原因。只要第一句 */
+    private static Map<String, Object> all(String why) {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        for (String k : Valid.KEYS) m.put(k, why.split("。")[0]);
+        return m;
+    }
+
+    /** 关掉以后，旧的线程不能再改它 */
+    private synchronized void why(Map<String, Object> m) { if (mine()) tell(m); }
+
+    private void tell(Map<String, Object> m) { if (!m.equals(told)) c.live.json("why", told = m, c.pf.up()); }
 
     private synchronized void mark(boolean on) {
         if (marked == on || on && c.prefs.num("busGood", 0) >= PROVEN) return;
@@ -96,6 +141,7 @@ public final class BusFeed {
         if (!lock.isEmpty()) return lock;
         if (c.guard.safeMode()) return "安全模式下不读";
         long now = c.pf.up(), link = c.live.link();
+        if (now < rest) return "应用连着退出了几次，过一会儿再读";
         if (link == 0 || now - link > LINK) return "等实车数据";
         SignalStore.Val ign = c.truth.last(Sig.IGNITION);
         if (ign != null && ign.num != 4) return "没上电";
@@ -108,7 +154,8 @@ public final class BusFeed {
         while (mine()) {
             String why = hold();
             if (why != null) {
-                say(why, !lock.isEmpty());
+                why(all(why));
+                say(why, !lock.isEmpty() || c.pf.up() < rest);
                 bad = 0;
                 nap(500);
                 continue;
@@ -121,10 +168,12 @@ public final class BusFeed {
                 long wait = WAIT[Math.min(bad++, WAIT.length - 1)];
                 c.box.warn(LABEL, "没读到：" + s);
                 say("没读到：" + s, true);
+                why(all("没读到：" + s));
                 for (long to = c.pf.up() + wait; mine() && c.pf.up() < to && hold() == null; ) nap(200);
             } catch (RuntimeException e) {
                 c.box.crash(LABEL, e);
                 say("出错了，先停下", true);
+                why(all("出错了，先停下"));
                 return;
             }
         }
@@ -134,6 +183,7 @@ public final class BusFeed {
 
     /** 从问地址到断开。正常断开就返回，没读到东西就抛异常 */
     private void session() throws IOException {
+        why(all("正在连接"));
         say("正在连接", false);
         mark(true);
         try {
@@ -164,7 +214,8 @@ public final class BusFeed {
 
     /** 连上一个服务，一直听到不该听了为止。返回有没有听到用得上的 */
     private boolean listen(String host, int port, boolean frames) {
-        final Tap t = tap = new Tap(host + ":" + port, frames);
+        final Tap t = tap = new Tap(host + ":" + port, frames, known);
+        known = t.valid;
         Fdb f = null;
         try {
             f = Fdb.open(host, port, 2000);
@@ -190,47 +241,49 @@ public final class BusFeed {
                 t.compare();
                 if (!t.good && now - t.from > DULL && (frames || t.n == 0)) { t.dull = true; t.why = t.n == 0 ? "连上了，但没有数据" : "报文的格式不认识"; break; }
                 if (t.same + t.off > 40 && t.off > t.same) { t.good = false; t.dull = true; t.why = "读到的数和仪表对不上"; break; }
-                say(clashAt > 0 && now - clashAt > 3000 ? "读到的转速和发动机状态对不上，没有显示" : t.state(), false);
-                if (!calm && now - t.from > CALM) { calm = true; mark(false); if (c.prefs.num("busGood", 0) < PROVEN) c.prefs.set("busGood", c.prefs.num("busGood", 0) + 1); }
+                say(t.state(log("eng")), false);
+                for (String s : t.valid.notes()) c.box.warn(LABEL, s);
+                if (!calm && now - t.from > CALM) { calm = true; mark(false); if (c.prefs.num("busGood", 0) < PROVEN) c.prefs.set("busGood", c.prefs.num("busGood", 0) + 1, "busExit", null); }
             }
         } catch (IOException e) { t.why = "端口 " + port + " 连不上"; }
         finally {
             t.on = false;
             if (f != null) f.close();
-            c.dropSource(SRC);
-            for (int i = Can.PEDAL; i < Can.SHOWN; i++) c.live.drop(Can.ALL[i].key);
+            for (int k = 0; k < Valid.KEYS.length; k++) drop(k);
             c.box.step(LABEL, "断开" + (t.why == null ? "" : "，" + t.why) + "。" + Json.write(t.facts()));
         }
         return t.good;
     }
 
-    /** 新来的数交给画面 */
+    /** 算数的交给画面，不算数的马上收回 */
     private void show(Tap t) {
-        double[] v;
-        long[] at;
-        long last;
-        synchronized (t) { v = t.v.clone(); at = t.at.clone(); last = t.last; }
-        long now = c.pf.up();
-        for (int i = 0; i < Can.SHOWN; i++) {
-            // 有的报文不变就不发。停在 0 的，只要总线还在走就还是 0
-            if (at[i] > 0 && v[i] == 0 && now - last < 500 && now - t.shown[i] > 400) at[i] = now;
-            if (at[i] <= t.shown[i] || i == Can.PEDAL2 && now - at[Can.PEDAL] < 1000) continue;
-            t.shown[i] = at[i];
-            if (i != Can.RPM) c.live.put(Can.ALL[i].key, v[i], at[i]);
-            else if (!clash(v[i], now)) c.feed(Sig.RPM, v[i], SRC, PRIO, at[i]);
+        long now = c.pf.up(), last;
+        synchronized (t) { last = t.last; }
+        t.valid.look(now, last, log("eng"), c.truth.num(Sig.SPEED, now), c.truth.text(Sig.GEAR, now), log("brake"));
+        for (int k = 0; k < Valid.KEYS.length; k++) {
+            double x = t.valid.num(k);
+            if (Double.isNaN(x)) {
+                if (t.told[k] > 0) drop(k);
+                t.told[k] = 0;
+                continue;
+            }
+            long at = t.valid.at(k);
+            boolean fresh = at > t.shown[k];
+            if (!fresh && x == t.was[k] && now - t.told[k] < AGAIN) continue;
+            if (fresh) t.shown[k] = at;
+            t.was[k] = x;
+            t.told[k] = now;
+            if (k == 0) c.feed(Sig.RPM, x, SRC, PRIO, fresh ? at : now); else c.live.put(Valid.KEYS[k], x, fresh ? at : now);
         }
+        why(t.valid.why());
     }
 
-    /** 和日志里“发动机转没转”连着几秒对不上，这个转速就不给人看 */
-    private boolean clash(double rpm, long now) {
-        Object e = c.live.get("eng");
-        double s = e instanceof Number ? ((Number) e).doubleValue() : -1;
-        if (!(s == 0 && rpm > 400 || s == 2 && rpm < 300)) { clashAt = 0; return false; }
-        if (clashAt == 0) clashAt = now;
-        if (now - clashAt < 3000) return false;
-        if (!clashed) c.box.warn(LABEL, "转速 " + Math.round(rpm) + " 和发动机状态 " + (int) s + " 对不上，不显示");
-        clashed = true;
-        return true;
+    private void drop(int k) { if (k == 0) c.dropSource(SRC); else c.live.drop(Valid.KEYS[k]); }
+
+    /** 日志里最后说的，没说过就是 NaN */
+    private double log(String k) {
+        Object o = c.live.get(k);
+        return o instanceof Number ? ((Number) o).doubleValue() : Double.NaN;
     }
 
     /** 给诊断看 */
@@ -243,9 +296,11 @@ public final class BusFeed {
     private final class Tap implements Fdb.Sink {
         final String place;
         final boolean frames;
-        final double[] v = new double[Can.ALL.length];
-        final long[] at = new long[v.length], shown = new long[Can.SHOWN];
+        final double[] v = new double[Can.ALL.length], was = new double[Valid.KEYS.length];
+        /** 每个数最后一次收到的时刻；交给画面的四项，各是哪一刻收到的、哪一刻说的 */
+        final long[] at = new long[v.length], shown = new long[Valid.KEYS.length], told = new long[Valid.KEYS.length];
         final long from = c.pf.up();
+        final Valid valid;
         /** good 是认得出格式，dull 是连得上但用不了 */
         volatile boolean on = true, good, dull;
         volatile String why;
@@ -255,11 +310,13 @@ public final class BusFeed {
         /** 报文编号 → 几条、最长隔多久、上次什么时候、通道、多长 */
         private final Map<Integer, long[]> ids = new TreeMap<Integer, long[]>();
         private final List<String> odd = new ArrayList<String>();
+        /** 不带数据的短消息，说的可能是“这个报文停了、又来了”：编号和最后一个字节 → 几次 */
+        private final Map<String, Integer> brief = new TreeMap<String, Integer>();
         /** 信号服务的消息里，数的后面还有几个字节。-1 是还不知道 */
         private int tail = -1, tries;
         private final int[] hits = new int[24];
 
-        Tap(String place, boolean frames) { this.place = place; this.frames = frames; }
+        Tap(String place, boolean frames, Valid before) { this.place = place; this.frames = frames; valid = new Valid(before); }
 
         void read(Fdb f) {
             try { while (on) if (!f.read(this)) { why = "对面断开了"; return; } }
@@ -283,10 +340,16 @@ public final class BusFeed {
                 int len = 0, s = 0;
                 p++;
                 do { len |= (b[p] & 127) << s; s += 7; } while (b[p++] < 0 && p < end && s < 21);
+                if (len == 6 && p + len <= end) {
+                    String k = "0x" + Integer.toHexString((b[p + 2] & 255) << 16 | (b[p + 3] & 255) << 8 | b[p + 4] & 255) + ":" + (b[p + 5] & 255);
+                    if (brief.containsKey(k) || brief.size() < 80) brief.put(k, brief.containsKey(k) ? brief.get(k) + 1 : 1);
+                    return true;
+                }
                 if (len < 8 || p + len > end || (b[p + 2] & 255) != len - 7) return any;
                 int id = (b[p + 4] & 255) << 16 | (b[p + 5] & 255) << 8 | b[p + 6] & 255;
                 note(id, b[p] & 255, len - 7, now);
                 for (int i = 0; i < v.length; i++) if (Can.ALL[i].id == id) keep(i, Can.ALL[i].raw(b, p + 7, len - 7), now);
+                valid.report(id, b, p + 7, len - 7, now);
                 p += len;
                 any = true;
             }
@@ -303,7 +366,9 @@ public final class BusFeed {
                 note(code, 0, len, now);
                 if (tail < 0 && i == Can.STEER) learn(b, off, len);
                 if (tail < 0 || len < tail + s.bytes()) continue;
-                keep(i, big(b, off + len - tail - s.bytes(), s.bytes()), now);
+                long raw = big(b, off + len - tail - s.bytes(), s.bytes());
+                keep(i, raw, now);
+                if (i < Can.SHOWN) valid.number(i, s.value(raw), now);
                 good = any = true;
             }
             return any;
@@ -352,10 +417,16 @@ public final class BusFeed {
             }
         }
 
-        synchronized String state() {
+        synchronized String state(double eng) {
+            if (n == 0) return "连上了，还没有数据";
+            if (!frames && tail < 0) return "连上了，转一下方向盘来核对";
+            if (!good) return "连上了，还没有转速";
+            if (Valid.CLASH.equals(valid.why().get(Valid.KEYS[0]))) return "读到的转速和发动机状态对不上，没有显示";
             StringBuilder s = new StringBuilder();
-            for (int i = 0; i < Can.SHOWN; i++) if (at[i] > 0 && s.indexOf(NAMES[i]) < 0) s.append(s.length() == 0 ? "" : "、").append(NAMES[i]);
-            return s.length() > 0 ? "正常，读到" + s : n == 0 ? "连上了，还没有数据" : !frames && tail < 0 ? "连上了，转一下方向盘来核对" : "连上了，还没有转速";
+            for (int i = 0; i < Can.SHOWN; i++) if (at[i] > 0 && s.indexOf(NAMES[i]) < 0) s.append(s.length() == 0 ? "正常：" : "、").append(NAMES[i]);
+            if (at[Can.RPM] > 0) return s.toString();
+            if (s.length() == 0) s.append("正常");
+            return s + (eng == 0 ? "。发动机没转，转速是 0" : !(eng > 0) ? "。发动机转起来才有转速" : c.pf.up() - from < 5000 ? "。还没有转速" : "。发动机转着，车上却没有发转速");
         }
 
         synchronized Map<String, Object> facts() {
@@ -364,8 +435,10 @@ public final class BusFeed {
             for (int i = 0; i < v.length; i++) if (at[i] > 0) x.put(Can.ALL[i].key + (i == Can.PEDAL2 ? "2" : ""), Math.round(v[i] * 100) / 100.0);
             for (Map.Entry<Integer, long[]> e : ids.entrySet()) { long[] y = e.getValue(); d.put("0x" + Integer.toHexString(e.getKey()), y[0] + "/" + y[1] + "/" + y[3] + "/" + y[4]); }
             m.put("now", x);
-            m.put("ids", d);
+            m.putAll(valid.facts());
             m.put("odd", new ArrayList<String>(odd));
+            m.put("ids", d);
+            m.put("brief", new LinkedHashMap<String, Object>(brief));
             return m;
         }
     }

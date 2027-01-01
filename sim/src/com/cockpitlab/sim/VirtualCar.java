@@ -73,9 +73,10 @@ public final class VirtualCar {
     /** 总线上的几个数，给 FakeBus 用 */
     synchronized double bus(String k) {
         switch (k) {
-            case "rpm": return on ? rpm : 0;
+            // 发动机转着，转速就一直在轻轻地抖；怠速时节气门也不全关
+            case "rpm": return !on ? 0 : rpm > 300 ? rpm + Math.random() * 8 - 4 : rpm;
             case "pedal": return foot;
-            case "throttle": return eng == 2 ? 6 + foot * 0.8 : 0;
+            case "throttle": return eng == 2 ? 6.7 + foot * 0.8 : 6.7;
             case "torque": return eng == 2 ? 12 + foot * 0.7 : 0;
             case "steer": return steer;
             default: return k.length() == 2 && k.charAt(0) == 'w' ? Math.abs(v + yaw * 0.8 * (k.charAt(1) % 2 == 0 ? 1 : -1)) * 3.6 : 0;
@@ -298,7 +299,7 @@ public final class VirtualCar {
 
     private void avasOther() {
         log.log(AVAS, "slog", String.format(Locale.US, "[writeData][358][AVAS-OTHER]receive mode:2, gear:%d, speed:%.3f, speedValid:1, engineRuning:%d, power mode:%d, powermodValid:1",
-                (int) in("lever"), v * 3.6, eng == 2 ? 1 : 0, on ? 2 : 0));
+                (int) in("lever"), v * 3.6, eng == 2 ? 3 : eng == 8 ? 6 : eng == 1 ? 2 : 1, on ? 2 : 0));
     }
 
     private static final int[] MODE_PRO = {28, 29, 2, 3, 4, 5}, MODE_KNOB = {10, 15, 12, 11, 13, 0}, MODE_CLST = {6, 8, 12, 5, 7, 9}, MODE_TT = {23, 24, 5, 6, 7, 8};

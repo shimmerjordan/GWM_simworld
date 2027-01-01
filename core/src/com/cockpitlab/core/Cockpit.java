@@ -166,7 +166,8 @@ public final class Cockpit {
         if (prefs.bool("carlink", false)) carLink(true); else linkSource();
         // 没让它断开过就一直连着，上车就有实车数据
         if (prefs.bool("qnxlink", pf.eager())) qnxLink(true); else qnxSource();
-        if (Boolean.TRUE.equals(busOn())) bus.start();
+        Boolean read = busOn();
+        if (read != null) if (read) bus.start(); else bus.off();
         pf.runUi(new Runnable() { @Override public void run() { uiThread = Thread.currentThread(); } });
         takeOver();
         spawn("cockpit-tick", new Runnable() { @Override public void run() { loop(); } });
@@ -510,7 +511,7 @@ public final class Cockpit {
     public void bus(boolean on) {
         prefs.set("bus", on);
         if (on) { bus.start(); return; }
-        bus.stop();
+        bus.off();
         source(BusFeed.LABEL, "已关掉");
     }
 
@@ -1182,7 +1183,7 @@ public final class Cockpit {
     public Map<String, Object> report() {
         Map<String, Object> m = state(), env = new LinkedHashMap<String, Object>();
         for (String k : new String[]{"pick.cluster", "pick.hud", "trust.cluster", "trust.hud", "lock.cluster", "lock.hud", "safe.cluster",
-                "safe.hud", "carlink", "qnxlink", "bus", "busGood", "busLock", "lock.carlink", "overlay", "auto", "fgOnly", "clear.cluster", "clear.hud", "starts"}) if (prefs.raw(k) != null) env.put(k, prefs.raw(k));
+                "safe.hud", "carlink", "qnxlink", "bus", "busGood", "busLock", "busExit", "lock.carlink", "overlay", "auto", "fgOnly", "clear.cluster", "clear.hud", "starts"}) if (prefs.raw(k) != null) env.put(k, prefs.raw(k));
         Reports.hide(m);
         m.put("settings", env);
         m.put("bus", bus.facts());

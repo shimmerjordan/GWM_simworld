@@ -18,13 +18,15 @@ const Values = (function () {
     ['导航和音乐', [['navIcon', '转向', v => TURN[v] || '编号 ' + v], ['navDist', '离转向', 'm'], ['navLeft', '剩余路程', v => (v / M).toFixed(1) + ' km'], ['navTime', '剩余时间', time], ['limit', '限速', 'km/h'], ['camDist', '离电子眼', 'm'], ['light', '红绿灯', v => (['', '红', '绿', '黄'][v.c] || '') + (v.s == null ? '' : ' ' + Math.round(v.s) + ' 秒')], ['lanes', '车道', v => v.length + ' 条'], ['title', '歌名'], ['mPos', '放到', v => time(v / M)], ['lyrics', '整首歌词', v => v.length + ' 句']]]
   ];
   /* 不用列的：路名是隐私，其余是别的项已经说过的 */
-  const SKIP = {navRoad: 1, navCur: 1, navNext: 1, artist: 1, mPic: 1, mDur: 1, mPlay: 1, lyric: 1, lights: 1, blink: 1, fuelIdle: 1, tmc: 1, accel: 1, demo: 1, avmView: 1, trip: 1, tripT: 1, tja: 1, hudDrv: 1, hudNavi: 1, evLamp: 1, lag: 1}, known = {}; for (const s of SETS) for (const q of s[1]) known[q[0]] = 1;
+  const SKIP = {navRoad: 1, navCur: 1, navNext: 1, artist: 1, mPic: 1, mDur: 1, mPlay: 1, lyric: 1, lights: 1, blink: 1, fuelIdle: 1, tmc: 1, accel: 1, demo: 1, avmView: 1, trip: 1, tripT: 1, tja: 1, hudDrv: 1, hudNavi: 1, evLamp: 1, lag: 1, why: 1}, known = {}; for (const s of SETS) for (const q of s[1]) known[q[0]] = 1;
   const say = (q, v) => { if (v == null) return '--'; const f = q[2]; if (typeof f === 'function') { const t = f(v); return t == null ? '--' : '' + t; } if (Array.isArray(f)) return f[+v] == null ? '' + v : f[+v]; if (typeof v === 'number') return v.toFixed(q[3] || 0).replace(/^-(0(\.0+)?)$/, '$1') + (f ? (f === '°' ? '' : ' ') + f : ''); return typeof v === 'string' ? v : JSON.stringify(v).slice(0, 40); };
   const ago = r => { const s = Math.max(0, (Live.now() - r[1]) / 1000); return s < 2 ? '刚刚' : s < 90 ? Math.round(s) + ' 秒前' : s < 5400 ? Math.round(s / 60) + ' 分钟前' : Math.round(s / 3600) + ' 小时前'; };
+  /* 总线上的那几项没有数时，车机那边说得出原因 */
+  const why = k => { const r = Live.raw.why; return r && r[0] && r[0][k]; };
   const rest = () => Object.keys(Live.raw).filter(k => !known[k] && !SKIP[k]).sort(), one = q => '<div class=val data-k="' + Sheet.esc(q[0]) + '"><label>' + Sheet.esc(q[1]) + '</label><b></b><small></small></div>';
   const box = (t, l) => '<div class=box><h3>' + t + '</h3><div class=vals>' + l.map(one).join('') + '</div></div>', find = {}; for (const s of SETS) for (const q of s[1]) find[q[0]] = q;
   return {
     html() { const l = rest(); return SETS.map(s => box(s[0], s[1])).join('') + (l.length ? box('别的', l.map(k => [k, k])) : ''); },
-    tick(host) { for (const e of host.querySelectorAll('.val')) { const k = e.dataset.k, r = Live.raw[k], v = Live.get(k), t = say(find[k] || [k, k], v), a = v == null ? r && r[1] ? '断了，' + ago(r) : '没有收到' : ago(r), b = e.children; if (b[1].textContent !== t) b[1].textContent = t; if (b[2].textContent !== a) b[2].textContent = a; const c = 'val' + (v == null ? ' off' : ''); if (e.className !== c) e.className = c; } }
+    tick(host) { for (const e of host.querySelectorAll('.val')) { const k = e.dataset.k, r = Live.raw[k], v = Live.get(k), t = say(find[k] || [k, k], v), a = v == null ? why(k) || (r && r[1] ? '断了，' + ago(r) : '没有收到') : ago(r), b = e.children; if (b[1].textContent !== t) b[1].textContent = t; if (b[2].textContent !== a) b[2].textContent = a; const c = 'val' + (v == null ? ' off' : ''); if (e.className !== c) e.className = c; } }
   };
 })();

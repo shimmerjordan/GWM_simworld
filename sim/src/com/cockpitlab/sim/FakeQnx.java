@@ -275,6 +275,8 @@ public final class FakeQnx implements Closeable {
                 log("PRO.1650808", "PRO", "broadcast 4194331,0 " + n + " ;  ");
                 log("PRO.1650808", "PRO", "broadcast 6619681,0 " + (n + 1) + " ;  ");
             }
+            // 发动机转起来、停下来，PRO 各写一行
+            case "rpm" -> { if ((old != null && old > 0) != v > 0) log("PRO.1650808", "PRO", "broadcast 4915229,0 " + (v > 0 ? 2 : 0) + " ;  "); }
             case "speed", "soc" -> { }
             default -> log("sim.1", "sim", "SIM_ONLY " + k + "=" + n);
         }

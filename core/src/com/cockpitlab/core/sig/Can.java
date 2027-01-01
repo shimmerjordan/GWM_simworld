@@ -35,6 +35,13 @@ final class Can {
             new Can("coolant", 0x371, 31, 8, 1, 0), new Can("baro", 0x371, 15, 8, 1, 0), new Can("outTemp", 0x385, 23, 8, 1, 0), new Can("gearOil", 0x236, 87, 8, 1, 0),
             new Can("ax", 0x245, 15, 16, 1, 0), new Can("ay", 0x245, 31, 16, 1, 0), new Can("hood", 0x19b, 21, 1, 1, 0), new Can("speedA", 0x138, 76, 13, 1, 0), new Can("speedB", 0x265, 12, 13, 1, 0)};
 
+    /**
+     * 数旁边说它“有没有效”的几位，和同一条报文里的第二份油门。只在原始报文里看，不去订阅，所以不在 ALL 里。
+     * 前四个这台车自己的信号清单里有；转速的那两位和发动机状态只有公开的长城 DBC 里有，这台车上还没见过。
+     */
+    static final Can PEDAL_OK = new Can("pedal", 0x060, 127, 1, 1, 0), DIAG = new Can("pedalDiag", 0x060, 79, 8, PCT, 0), DIAG_OK = new Can("pedalDiag", 0x060, 85, 1, 1, 0),
+            PEDAL2_OK = new Can("pedal2", 0x271, 50, 2, 1, 0), RPM_OK = new Can("rpm", 0x111, 63, 2, 1, 0), ENGINE = new Can("engine", 0x271, 62, 2, 1, 0);
+
     /** 信号服务里的编号 */
     int sid() { return id * 65536 + at * (32 << 31 - Integer.numberOfLeadingZeros(len)) + len * 16; }
 

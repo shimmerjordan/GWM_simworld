@@ -41,7 +41,7 @@ public final class QnxParser {
     private double hvVolt = Double.NaN, packCurr = Double.NaN;
     private double lastFuel = Double.NaN, lastSoc = Double.NaN, lastRange = Double.NaN, lastOdo = Double.NaN;
     private double lastSpeed = Double.NaN, lastPower = Double.NaN, lastOutput = Double.NaN, lastIgn = Double.NaN;
-    private long espAt, speedAt;
+    private long espAt, speedAt, engAt;
     private int turn, lamps;
     private boolean hasTurn;
     private long lampL, lampR;
@@ -55,7 +55,7 @@ public final class QnxParser {
         lever = null;
         curGear = -1;
         hvVolt = packCurr = lastFuel = lastSoc = lastRange = lastOdo = lastSpeed = lastPower = lastOutput = lastIgn = steer = Double.NaN;
-        espAt = speedAt = lampL = lampR = -100000;
+        espAt = speedAt = engAt = lampL = lampR = -100000;
         turn = lamps = 0;
         hasTurn = steerRight = false;
         targets.clear();
@@ -205,7 +205,7 @@ public final class QnxParser {
             case 3866778: out.live("low", i); return true;
             case 4194331: if (i == 0 || i == 1) { out.live("steerHeat", i); return true; } return false;
             case 7536642: out.live("brake", i); return true;
-            case 4915229: out.live("eng", i); return true;
+            case 4915229: engAt = now; out.live("eng", i); return true;
             case 6422537: out.live("hyb", i); return true;
             case 6488086: out.live("regen", i); return true;
             case 6488088: out.live("flow", i); return true;
@@ -347,6 +347,9 @@ public final class QnxParser {
         double spd = val(s, "speed:", k);
         if (!history && val(s, "speedValid:", k) > 0 && now - speedAt > 2000) speed(spd, now, out);
         if (val(s, "powermodValid:", k) > 0) ignition((int) val(s, "power mode:", k), out);
+        // 发动机变了 PRO 才写一行，连上以前变的就看不到，靠这里补。1 停着，3 转着，6 正在停：录下来的 44 行都和 PRO 的 0、2、8 一致
+        double run = val(s, "engineRuning:", k);
+        if (now - engAt > 3000 && (run == 1 || run == 3 || run == 6)) out.live("eng", run == 1 ? 0 : run == 3 ? 2 : 8);
         return true;
     }
 
@@ -441,8 +444,8 @@ public final class QnxParser {
             int i = (int) v;
             return mode(i == 6 ? "std" : i == 12 ? "snow" : i == 5 ? "mud" : i == 7 ? "sand" : i == 8 ? "4h" : i == 9 ? "low" : null, out);
         }
-        v = val(s, "ePowerMode =", p);
-        return !Double.isNaN(v) && ignition((int) v, out);
+        // 这里的 ePowerMode 是眼下那条提示的属性，不是电源挡位
+        return false;
     }
 
     private boolean hud(String s, int p, Sink out) {
@@ -534,8 +537,10 @@ public final class QnxParser {
         return true;
     }
 
-    /** 环视程序：五个门、360 开关和当前视角 */
+    /** 环视程序：五个门、360 开关和当前视角，还有电源挡位 */
     private boolean avm(String s, int p, Sink out) {
+        double power = val(s, "SysPowerMod value:", p);
+        if (!Double.isNaN(power)) return ignition((int) power, out);
         int k = s.indexOf("DriverDoorSts:", p);
         if (k > 0) {
             for (int i = 0; i < 5; i++) {
