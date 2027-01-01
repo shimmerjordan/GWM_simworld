@@ -329,7 +329,8 @@ final class Around implements AroundFeed.News {
         c.box.info("环视", label(i) + (me != null ? "程序还在跑（" + me.trim() + "）" : "程序已经没了") + "。画面文件" + (r.sized > 0 ? "第 " + (r.sized - r.at) / 1000 + " 秒时 " + big(r.file) + "，" : "") + "现在 " + big(file) + "。它说：" + brief(r.said));
         if (r.came && me != null && !others) return why;
         if (!r.came) {
-            if (c.prefs.raw("ringCame") != null) c.prefs.set("ringCame", null);
+            // 没成就把它说的话都留着，下次看得出原因
+            if (c.prefs.raw("ringCame") != null || c.prefs.raw("ringHush") != null) c.prefs.set("ringCame", null, "ringHush", null);
             if (!told) { told = true; page = 0; c.box.info("环视", counted(r, net, ms)); }
         }
         return AroundClue.verdict(others, me != null, AroundClue.words(r.said), came, got, AroundClue.stopped(r.net, net), ms, r.sized > 0 && file > Math.max(0, r.file));
@@ -439,8 +440,8 @@ final class Around implements AroundFeed.News {
             if (first) {
                 c.box.info("环视", label(i) + "开了 " + (up - r.at) / 1000 + " 秒，端口 " + feeds[i].port() + " 收到 " + feeds[i].came() + " 个包，" + (live ? "有画面" : "没有画面") + "。画面文件 " + big(file) + "，它说的话 " + big(log));
                 if (live && !quoted) { quoted = true; c.box.info("环视", label(i) + "有画面时它说：" + brief(read("cat " + CamCmd.log(cam), 5000, 2048))); }
-            // 两次都有画面，才看得出它长不长
-            } else if (live && r.live) grows(i, r, more > 1 << 20, more);
+            // 两次都有画面，也看得到文件，才知道它长不长
+            } else if (live && r.live && file >= 0) grows(i, r, more > 1 << 20, more);
             r.live = live;
             // 只在有画面时换：没有画面的马上就会停掉重来
             if (live && !first && Math.max(0, file) + Math.max(0, log) + more > FULL) { c.box.info("环视", label(i) + "画面文件 " + big(file) + "，换新的接着录"); plan.renew(i, c.pf.up()); }
@@ -518,11 +519,8 @@ final class Around implements AroundFeed.News {
         c.box.info("环视", label(i) + "已请它录，发到 " + me + " 的端口 " + port + "，用了 " + (r.at - from) + " 毫秒。别的在录的：" + (ours.isEmpty() ? "" : "我们的 " + ours.size() + " 路，") + (others ? "有别的应用" : "没有别的应用"));
     }
 
-    /** 一次录多少张。头几回和同款车上跑通过的一样；知道画面文件会不会变大以后，就录短一点 */
-    private int frames() {
-        Object o = c.prefs.raw("ringGrow");
-        return o == null ? CamCmd.ALWAYS : o.equals(true) ? CamCmd.SHORT : CamCmd.LONG;
-    }
+    /** 一次录多少张。看清楚画面文件不会变大，才录得久一点 */
+    private int frames() { return Boolean.FALSE.equals(c.prefs.raw("ringGrow")) ? CamCmd.LONG : CamCmd.SHORT; }
 
     /** 停掉这几路，删掉临时文件 */
     private void finish(int which) throws IOException {

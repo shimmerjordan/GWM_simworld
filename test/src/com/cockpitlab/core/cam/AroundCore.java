@@ -404,6 +404,22 @@ public final class AroundCore {
             eq(0, h.p.tries(0));
         });
 
+        g.test("等着再试的时候关掉又打开：前一个还没走也一样，最多等四秒", () -> {
+            Hand h = new Hand();
+            h.dumb = 1;
+            h.p.join(0, h.t);
+            h.run(61000);
+            // 这一次没成，本来要等 32 秒
+            eq("停1@60.2", h.did().replaceAll(".* ", ""));
+            h.p.join(0, h.t);
+            h.p.leave(0, h.t);
+            h.run(2000);
+            // 再来一个也不会更快
+            h.p.join(0, h.t);
+            h.run(5000);
+            eq("开0@64.2", h.did());
+        });
+
         g.test("播着播着断了：五秒没画面就重开", () -> {
             Hand h = new Hand();
             h.p.join(0, h.t);
@@ -560,6 +576,10 @@ public final class AroundCore {
             eq("[65012]", AroundClue.from(now, "193.18.1.201", 46001, AroundClue.ports(net)));
             // 开录之前没看过，就认不出来，不乱猜
             eq("[]", AroundClue.from(now, "193.18.1.201", 46001, null));
+            // 一下子冒出来好几个，多半是别的程序的
+            List<String> many = new ArrayList<>(now);
+            for (int i = 0; i < 4; i++) many.add("udp        0      0  *.6400" + i + "                *.*                               ");
+            eq("[]", AroundClue.from(many, "193.18.1.201", 46001, AroundClue.ports(net)));
             // 表里写着发给谁的，只信它
             now.add("udp        0      0  193.18.1.200.65013     193.18.1.201.46001                ");
             eq("[65013]", AroundClue.from(now, "193.18.1.201", 46001, AroundClue.ports(net)));
@@ -601,12 +621,12 @@ public final class AroundCore {
         });
 
         g.test("一句话说出卡在哪", () -> {
-            eq("别的应用正在录环视，先关掉那个应用", AroundClue.verdict(true, true, "", 0, 0, 0, 8000, false));
+            eq("别的应用正在录环视，先关掉它。已经关了的，打开再退出一次", AroundClue.verdict(true, true, "", 0, 0, 0, 8000, false));
             eq("录像程序自己退出了，没说为什么", AroundClue.verdict(false, false, "", 0, 0, 0, 8000, false));
             eq("录像程序自己退出了：open failed", AroundClue.verdict(false, false, "open failed", 0, 0, 0, 8000, false));
             eq("数据来了，但是拼不出画面", AroundClue.verdict(false, true, "", 900, 800, 0, 8000, true));
             eq("数据来了，但不是认得的画面格式", AroundClue.verdict(false, true, "", 900, 0, 0, 8000, true));
-            eq("画面到了车机的网口，被系统的防火墙挡住了", AroundClue.verdict(false, true, "", 0, 0, 900, 8000, true));
+            eq("画面多半到了车机的网口，被系统的防火墙挡住了", AroundClue.verdict(false, true, "", 0, 0, 900, 8000, true));
             eq("录像程序录到了画面，但没有发过来", AroundClue.verdict(false, true, "", 0, 0, 30, 8000, true));
             eq("录像程序在跑，画面没有从仪表系统发出来", AroundClue.verdict(false, true, "", 0, 0, 30, 8000, false));
             eq("录像程序在跑，但没有画面过来", AroundClue.verdict(false, true, "", 0, 0, -1, 8000, false));

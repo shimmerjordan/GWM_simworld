@@ -438,7 +438,7 @@ final class AroundLive {
                     FakeCamcorder other = c.q.stranger("/tmp/fe_1.cfg", OTHER);
                     c.q.cam.mute = 1 << 4;
                     Phone a = c.phone(4);
-                    c.wait("说原因", 14000, () -> a.said.contains("别的应用正在录环视，先关掉那个应用"));
+                    c.wait("说原因", 14000, () -> a.said.contains("别的应用正在录环视，先关掉它"));
                     yes(!other.dead, "把别人的停了");
                     yes(c.log().contains("别的应用也在录，不去动它：" + other.pid + " camcorder"), "没记下是谁：" + c.log());
                     other.kill();
@@ -450,15 +450,15 @@ final class AroundLive {
         });
 
         T.SUITES.put("环视内存", g -> {
-            g.test("画面文件在变大：头一次一直录，看清楚了就换成一次五分钟；长得再快也不过上限", () -> {
+            g.test("画面文件在变大：一次只录五分钟，长得再快也不过上限", () -> {
                 try (Car c = new Car().open()) {
                     c.q.cam.grow = 3000000;
                     Phone a = c.phone(4);
                     a.more(5);
-                    yes(c.q.file("/tmp/ck_cam4.cfg").contains("NumFrames=100000000\n"), "头一次和跑通过的不一样");
+                    yes(c.q.file("/tmp/ck_cam4.cfg").contains("NumFrames=9000\n"), "头一次就要有个头");
                     c.until("看清楚了", () -> Boolean.TRUE.equals(c.s.app().prefs.raw("ringGrow")));
-                    c.wait("换成短的", 5000, () -> String.valueOf(c.q.file("/tmp/ck_cam4.cfg")).contains("NumFrames=9000\n"));
                     a.more(10);
+                    eq(1, c.q.recorded.get());
                     yes(Json.num(c.run(4), "tries", 9) == 0, "换新的算成没成了");
                     int n = c.q.recorded.get();
                     c.q.cam.grow = 2000000000;

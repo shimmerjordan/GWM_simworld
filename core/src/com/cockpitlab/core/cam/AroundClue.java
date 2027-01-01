@@ -31,7 +31,7 @@ final class AroundClue {
         return a;
     }
 
-    /** 录像程序是从哪个端口往 to:port 发的。表里没写着对面是谁，就是开录以后新冒出来的那几个；before 是开录之前有的，没看过是 null */
+    /** 录像程序是从哪个端口往 to:port 发的。表里没写着对面是谁，就是开录以后新冒出来的那几个，多过我们能开的路数就不猜；before 是开录之前有的，没看过是 null */
     static List<Integer> from(List<String> netstat, String to, int port, Set<Integer> before) {
         List<Integer> sure = new ArrayList<Integer>(), maybe = new ArrayList<Integer>();
         for (String s : netstat) {
@@ -41,7 +41,7 @@ final class AroundClue {
             if (m.group(3).equals(to) && m.group(4).equals(String.valueOf(port))) sure.add(p);
             else if (before != null && m.group(4).equals("*") && !before.contains(p)) maybe.add(p);
         }
-        return sure.isEmpty() && maybe.size() <= 8 ? maybe : sure;
+        return sure.isEmpty() && maybe.size() <= 4 ? maybe : sure;
     }
 
     /** ls -l 里这个文件有多大，没有是 -1 */
@@ -127,11 +127,11 @@ final class AroundClue {
      * came、packets 收到几个包、认得几个；stopped 一共拦下几个，看不到是 -1；ms 开了多久；grew 它的画面文件在变大。
      */
     static String verdict(boolean others, boolean lives, String said, long came, long packets, long stopped, long ms, boolean grew) {
-        if (others) return "别的应用正在录环视，先关掉那个应用";
+        if (others) return "别的应用正在录环视，先关掉它。已经关了的，打开再退出一次";
         if (!lives) return said.isEmpty() ? "录像程序自己退出了，没说为什么" : "录像程序自己退出了：" + said;
         if (packets > 0) return "数据来了，但是拼不出画面";
         if (came > 0) return "数据来了，但不是认得的画面格式";
-        if (stopped * 1000 / Math.max(1, ms) >= MANY) return "画面到了车机的网口，被系统的防火墙挡住了";
+        if (stopped * 1000 / Math.max(1, ms) >= MANY) return "画面多半到了车机的网口，被系统的防火墙挡住了";
         if (grew) return "录像程序录到了画面，但没有发过来";
         return stopped < 0 ? "录像程序在跑，但没有画面过来" : "录像程序在跑，画面没有从仪表系统发出来";
     }

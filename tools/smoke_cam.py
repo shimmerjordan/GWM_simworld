@@ -6,6 +6,7 @@
   python tools/smoke_cam.py            全部
   python tools/smoke_cam.py old        只看安卓开放给应用的那几路
   python tools/smoke_cam.py around     只看环视四路：手机、设置页的小图、转向小窗、仪表的网页画面里的一块
+  python tools/smoke_cam.py why        只看环视没有画面的时候：说清卡在哪，要先敲门的防火墙；应用突然没了，下次启动收拾干净
   python tools/smoke_cam.py page       只看画面页自己放的摄像头：仪表和 HUD 换布局，谁盖着谁，不要了收不收
 
 环视的画面是假 QNX 里的录像程序用 UDP 发的。模拟器里的应用在一层路由后面，adb emu redir 转进去的包到不了它那里，
@@ -373,7 +374,16 @@ def waits(c, what):
     return [int(m[1]) for x in logs(c) for m in [re.search(what + r'等了 (\d+) 毫秒有画面', x)] if m]
 
 
-def around(q):
+def watch(cam, sec, into):
+    """看一路，记下每张等了几毫秒、有几张不对、来的都是什么"""
+    came = []
+    got = stream(cam, sec, raw='&raw=1', came=came)
+    want = clip(SEATS[cam])
+    into[cam] = (came, sum(d[4:] not in want for k, _, d in got if k in 'KP'), ''.join(k for k, _, _ in got), got)
+
+
+def ring(q):
+    """装好，在车机上打开环视。返回手机接口、中控页、各路的情况"""
     c, me = ready('appops set --user {me} {car} SYSTEM_ALERT_WINDOW allow')
     run = lambda: {x['id']: x['run'] for x in told(c)['list'] if 'run' in x}
     q.gear('P')
@@ -384,14 +394,13 @@ def around(q):
     note(f'查这台车能不能用，花了 {time.time() - t0:.1f} 秒')
     say([x['id'] for x in told(c)['list']] == list(SEATS), '换成了四路环视', str(told(c)['list'])[:300])
     say(wait(lambda: told(c)['hold'] is None, 12), '停着车，可以打开', str(told(c)['hold']))
+    return c, page, run
+
+
+def around(q):
+    c, page, run = ring(q)
 
     # ---------------------------------------------------------------- 手机：一路、四路一起
-    def watch(cam, sec, into):
-        came = []
-        got = stream(cam, sec, raw='&raw=1', came=came)
-        want = clip(SEATS[cam])
-        into[cam] = (came, sum(d[4:] not in want for k, _, d in got if k in 'KP'), ''.join(k for k, _, _ in got), got)
-
     one, all_ = {}, {}
     watch('q7', 6, one)
     came, odd, kinds, got = one['q7']
@@ -490,7 +499,7 @@ def around(q):
     say(wait(lambda: '最多' in state().get('4', [''])[0], 5), '要多了说得明白', str(state()))
     out.run('cam([])')
 
-    # ---------------------------------------------------------------- 丢包；应用突然没了
+    # ---------------------------------------------------------------- 丢包
     q.say('camLoss', 1.5)
     q.say('camSwap', 40)
     bad = {}
@@ -502,11 +511,15 @@ def around(q):
     c.do('camSet', set={'turn': False})
     c.do('stop', out='cluster')
     q.gear('P')
+    say(wait(lambda: not any(x['on'] for x in run().values()), 45, .5), '没人看了，四路自己停掉', str(run()))
+
+
+def why(q):
+    c, page, run = ring(q)
 
     # ---------------------------------------------------------------- 没有画面时说清卡在哪；要先敲门的防火墙
     idle = lambda: wait(lambda: not any(x['on'] for x in run().values()), 45, .5)
-    says = lambda got: [d.decode('utf-8', 'replace') for k, _, d in got if k == 'N']
-    say(idle(), '没人看了，四路自己停掉', str(run()))
+    says = lambda got: [d.decode('utf-8', 'replace') for k, _, d in got if k == 'N' and d]
     q.say('camQuit', 1)
     bad = {}
     watch('q5', 9, bad)
@@ -516,9 +529,9 @@ def around(q):
     q.say('camWall', 2)
     bad = {}
     watch('q5', 14, bad)
-    why = [x for x in says(bad['q5'][3]) if '正在' not in x]
-    say(why and not bad['q5'][0], '防火墙一直挡着：没有画面，写了原因', str(why))
-    note('手机上写的：' + '；'.join(why))
+    wrote = [x for x in says(bad['q5'][3]) if '正在' not in x]
+    say(wrote and not bad['q5'][0], '防火墙一直挡着：没有画面，写了原因', str(wrote))
+    note('手机上写的：' + '；'.join(wrote))
     for x in logs(c):
         if '这边的网口' in x or '还没有包过来' in x:
             note(x)
@@ -591,7 +604,7 @@ def page(q):
     say(wait(lambda: not any(users().values()), 8), '两块屏都换成没有摄像头的，就没人在看了', str(users()))
 
 
-PARTS = {'old': go, 'around': around, 'page': page}
+PARTS = {'old': go, 'around': around, 'why': why, 'page': page}
 
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'):

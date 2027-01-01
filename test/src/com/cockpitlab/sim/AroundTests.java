@@ -32,15 +32,15 @@ final class AroundTests {
                 start = Pattern.compile("camcorder -n VCAP_ENCODE -s 1 -c " + cfg + " > (?:/dev/null|/tmp/ck_cam[4-7]\\.log) 2>&1 &"),
                 clean = Pattern.compile("rm -f " + cfg + " /tmp/ck_cam[4-7]\\.h264 /tmp/ck_cam[4-7]\\.log /tmp/ck_cam[4-7]\\.out");
 
-        g.test("设置和同款车上跑通过的一字不差，只有文件名是自己的", () -> {
-            eq("QcarcamInput=4\nOutputFrameWidth=1280\nOutputFrameHeight=960\nFrameWidth=1280\nFrameHeight=960\nFPS=30\nBitrate=2000000\nNumFrames=100000000\nInputFormat=3\nOutFile=/tmp/ck_cam4.h264\n"
-                    + "EnableNetworkSink=1\nEnableRTP=1\nRemoteIP=193.18.1.201\nDestPort=46001\nPayLoadType=RTP_H264\nIFrameRequestPeriod=15", CamCmd.expect(4, "193.18.1.201", 46001, CamCmd.ALWAYS));
+        g.test("设置和同款车上跑通过的一字不差，只有文件名和一次录多久是自己的", () -> {
+            eq("QcarcamInput=4\nOutputFrameWidth=1280\nOutputFrameHeight=960\nFrameWidth=1280\nFrameHeight=960\nFPS=30\nBitrate=2000000\nNumFrames=9000\nInputFormat=3\nOutFile=/tmp/ck_cam4.h264\n"
+                    + "EnableNetworkSink=1\nEnableRTP=1\nRemoteIP=193.18.1.201\nDestPort=46001\nPayLoadType=RTP_H264\nIFrameRequestPeriod=15", CamCmd.expect(4, "193.18.1.201", 46001, CamCmd.SHORT));
             eq("camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam4.cfg > /tmp/ck_cam4.log 2>&1 &", CamCmd.start(4, true).toString());
             eq("camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam7.cfg > /dev/null 2>&1 &", CamCmd.start(7, false).toString());
         });
 
         g.test("只造得出这几种句子，每句终端都放得下", () -> {
-            for (int cam = 4; cam <= 7; cam++) for (int frames : new int[]{CamCmd.ALWAYS, CamCmd.LONG, CamCmd.SHORT}) {
+            for (int cam = 4; cam <= 7; cam++) for (int frames : new int[]{CamCmd.LONG, CamCmd.SHORT}) {
                 List<CamCmd> l = CamCmd.write(cam, "193.18.1.201", 46001 + cam, frames);
                 for (CamCmd c : l) yes(write.matcher(c.toString()).matches() && c.toString().length() < 215, "写设置：" + c);
                 yes(l.get(0).toString().indexOf(" >/tmp") > 0 && l.stream().skip(1).noneMatch(c -> c.toString().contains(" >/tmp")), "只有第一句能从头写");
@@ -60,7 +60,7 @@ final class AroundTests {
             }
             for (String ip : new String[]{"", "1.2.3", "1.2.3.4;reboot", "1.2.3.256", "a.b.c.d", "1.2.3.4 ", "$(x)", "1.2.3.4\nx", "::1"}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, ip, 46001, 100));
             for (int port : new int[]{0, 23, 1023, 65536, -5}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, "1.2.3.4", port, 100));
-            for (int n : new int[]{0, 29, 54001, 99999999, 100000001}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, "1.2.3.4", 46001, n));
+            for (int n : new int[]{0, 29, 54001, 100000000}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, "1.2.3.4", 46001, n));
         });
 
         g.test("只停得了自己开的：原厂的、别的应用的、名字像的都不行", () -> {

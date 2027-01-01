@@ -53,8 +53,9 @@ final class AroundPlan {
 
     synchronized void join(int i, long t) {
         One o = all[i];
-        // 刚有人要看，就不接着等了。不过才没成过的，还是隔一会儿
-        if (o.users++ == 0 && !o.on && o.again - t > AGAIN) o.again = Math.max(t, o.again - wait(o.tries) + AGAIN);
+        o.users++;
+        // 刚有人要看，就不接着等了。不过才没成过的，还是隔一会儿。别只看是不是头一个：刚关掉又打开时，前一个还没来得及走
+        if (!o.on && o.again - t > AGAIN) o.again = Math.max(t, o.again - wait(o.tries) + AGAIN);
         o.joined = t;
     }
 

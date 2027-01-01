@@ -11,13 +11,13 @@ import java.util.regex.Pattern;
  * 句子都写死，能变的只有第几路、端口、收画面的地址、录多少张，而且先查过才放进去。
  * 写的文件只有 /tmp/ck_cam 开头的，在内存里，断电就没了。停的只有用我们自己的设置文件启动的录像程序，原厂的一个不碰。
  *
- * 设置和启动的写法照同款车上跑通过的来，只有文件名是自己的。画面文件必须叫 .h264：设置里没有写编码格式，程序多半是看名字认的。
+ * 设置和启动的写法照同款车上跑通过的来，只有文件名和一次录多久是自己的。画面文件必须叫 .h264：设置里没有写编码格式，程序多半是看名字认的。
  */
 public final class CamCmd {
     /** 环视四个镜头在 QNX 里的编号 */
     public static final int FIRST = 4, LAST = 7;
-    /** 一次录多少张，30 张是一秒：和同款车上跑通过的一样，等于一直录；五分钟；半小时 */
-    public static final int ALWAYS = 100000000, SHORT = 9000, LONG = 54000;
+    /** 一次录多少张，30 张是一秒：五分钟；半小时。同款车上跑通过的是一直录，可应用万一突然没了，就没人去停它，所以都有个头 */
+    public static final int SHORT = 9000, LONG = 54000;
     /** 列出我们留在那边的文件 */
     public static final String LIST = "ls -l /tmp/ck_cam*";
     private static final String AT = "/tmp/ck_cam";
@@ -49,7 +49,7 @@ public final class CamCmd {
         for (int i = 1; good && i <= 4; i++) good = Integer.parseInt(m.group(i)) < 256;
         if (!good) throw new IllegalArgumentException("地址不对：" + to);
         if (port < 1024 || port > 65535) throw new IllegalArgumentException("端口不对：" + port);
-        if (frames != ALWAYS && (frames < 30 || frames > LONG)) throw new IllegalArgumentException("张数不对：" + frames);
+        if (frames < 30 || frames > LONG) throw new IllegalArgumentException("张数不对：" + frames);
         return new String[]{"QcarcamInput=" + ok(cam), "OutputFrameWidth=1280", "OutputFrameHeight=960", "FrameWidth=1280", "FrameHeight=960", "FPS=30", "Bitrate=2000000",
                 "NumFrames=" + frames, "InputFormat=3", "OutFile=" + file(cam), "EnableNetworkSink=1", "EnableRTP=1", "RemoteIP=" + to, "DestPort=" + port, "PayLoadType=RTP_H264", "IFrameRequestPeriod=15"};
     }
