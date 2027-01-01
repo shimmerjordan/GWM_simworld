@@ -3,7 +3,7 @@
 原模型：Sketchfab “Tank 400”，作者 teenlin3，CC BY 4.0，https://sketchfab.com/3d-models/5029bd364aa9408aace2e4254fb93e95
 改动：按真车尺寸校正比例；沿门缝切出四个车门、尾门（带备胎）、机盖和车轮；分出玻璃、灯和车牌；抹平乱码文字；补门板、门框和内饰；减面。
 
-用法：blender -b --factory-startup -P tools/model/tank400.py -- 下载的.glb web/models/tank400/model.bin
+用法：blender -b --factory-startup -P tools/model/tank400.py -- 下载的.glb 细的.bin，再用 light.py 减成 web/models/tank400/model.bin
 坐标（切割时）：车头朝 -y，z 向上，+x 是驾驶员一侧，单位米。
 """
 import math, os, sys, time

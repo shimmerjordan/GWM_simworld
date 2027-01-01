@@ -1,4 +1,4 @@
-"""建车模。用法：blender -b --factory-startup -P tools/model/suv.py -- web/models/suv/model.bin
+"""建车模。用法：blender -b --factory-startup -P tools/model/suv.py -- 细的.bin，再用 light.py 减成 web/models/suv/model.bin
 
 整车由一块块“面板”拼成：每块面板是二维轮廓，贴到车身曲面上，再给一圈倒角。面板之间天然有缝，车门能单独打开。
 坐标：x 向右，y 向前，z 向上，单位米。导出时换成网页用的 x 向右、y 向上、-z 向前。
