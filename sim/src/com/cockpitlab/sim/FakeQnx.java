@@ -287,12 +287,7 @@ public final class FakeQnx implements Closeable {
         if (old == null ? v == 0 && !k.equals("heat") : old == v) return;
         int n = (int) v;
         switch (k) {
-            case "gear" -> {
-                log("WHUD.630864", "WHUD", "[whudkanziStruct.h][244] tt_gear=" + n + " 1 255 0");
-                log("ANIMAI.421952", "ANIMAI", "[onBroadcast][545]Received gear message,the gear state is 1 and the gear value is " + n + ", animation playing status:153");
-                log("safteTT.430145", "safteTT", "(onBroadcast:183) tt_gear =" + n + " 1 255 0");
-                log("SAFETY.340022", "SAFETY", "[OnDataChangedSafetyGear][2849]SafetyApplication::OnDataChangedSafetyGear, gear_vlaue : " + n + ", gear_status : 1, gear_shift_value : 255");
-            }
+            case "gear" -> gear(n);
             case "door", "belt" -> log("HMI.467015", "HMI", "[WarningPageCtr.cpp][364] doorWarn=" + (int) get("door") + " seatWarn=" + (int) get("belt") + " m_doorWarn=0 m_seatWarn=0 value=" + (get("door") > 0 ? 1 : 3));
             case "turnL", "turnR" -> log("avasSvr.1753217", "slog", "[signalAdapter][1477]R_PBOX1_" + (k.equals("turnL") ? "L" : "R") + "TurnLmpSts_R_PBox value:" + n);
             case "lock" -> log("HMI.467015", "HMI", "[PowerManager.cpp][102] lock cur=" + n + ",pre=" + (1 - n));
@@ -308,6 +303,14 @@ public final class FakeQnx implements Closeable {
             case "speed", "soc" -> { }
             default -> log("sim.1", "sim", "SIM_ONLY " + k + "=" + n);
         }
+    }
+
+    /** 挂到一个挡时，四个程序各写一行：0 P、1 R、2 N、3 D */
+    private void gear(int n) {
+        log("WHUD.630864", "WHUD", "[whudkanziStruct.h][244] tt_gear=" + n + " 1 255 0");
+        log("ANIMAI.421952", "ANIMAI", "[onBroadcast][545]Received gear message,the gear state is 1 and the gear value is " + n + ", animation playing status:153");
+        log("safteTT.430145", "safteTT", "(onBroadcast:183) tt_gear =" + n + " 1 255 0");
+        log("SAFETY.340022", "SAFETY", "[OnDataChangedSafetyGear][2849]SafetyApplication::OnDataChangedSafetyGear, gear_vlaue : " + n + ", gear_status : 1, gear_shift_value : 255");
     }
 
     // ------------------------------------------------------------ 文件树
@@ -640,7 +643,7 @@ public final class FakeQnx implements Closeable {
             q.driven = true;
             new Replay(q, new File(a[1]), a.length > 2 ? Double.parseDouble(a[2]) : 0, null);
         }
-        // 从键盘这一头一行一个“名字 数”，比如 turnL 1。发过一次，挡位就不再自己换
+        // 从键盘这一头一行一个“名字 数”，比如 turnL 1。没发过就一直停着、挂 P 挡，隔几秒说一遍
         AtomicBoolean hand = new AtomicBoolean();
         Thread in = new Thread(() -> {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(System.in))) {
@@ -655,7 +658,6 @@ public final class FakeQnx implements Closeable {
         });
         in.setDaemon(true);
         in.start();
-        int gear = 0;
         Set<String> told = new TreeSet<>();
         String was = "";
         for (int i = 1; ; i++) {
@@ -664,7 +666,7 @@ public final class FakeQnx implements Closeable {
             for (FakeCamcorder x : q.recorders.values()) if (!x.dead) b.append(' ').append(x.cam);
             if (!b.toString().equals(was)) { was = b.toString(); System.out.println("正在录：" + (was.isEmpty() ? "没有" : was.trim())); }
             if (i % 10 != 0) continue;
-            if (!hand.get()) q.put("gear", ++gear % 4);
+            if (!hand.get()) q.gear(0);
             for (String c : q.ran) if (told.add(c)) System.out.println("收到 " + c);
         }
     }
