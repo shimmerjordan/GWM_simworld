@@ -2,7 +2,9 @@ package com.cockpitlab.core.sig;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 解析 2024 款坦克400 Hi4-T 车外 QNX 系统（slog2info）的只读实时日志。
@@ -45,22 +47,57 @@ public final class QnxParser {
     private int turn, lamps;
     private boolean hasTurn;
     private long lampL, lampR;
-    private boolean steerRight;
+    /** 方向盘往哪边打：1 左，-1 右，0 是还不知道 */
+    private int side;
     private double steer = Double.NaN;
-    private final List<Object> targets = new ArrayList<Object>();
-    private int targetAt = -1;
-    private final double[][] lines = new double[4][];
+    /** 旧日志里最后一次报的车速，和它是什么时候写的 */
+    private double pastSpeed = Double.NaN;
+    private long pastAt = -1, leverAt;
+    /** 车自己记的用电，千瓦时，开了电源从零记，每 0.01 写一次：空调、低压电器、对外放电 */
+    private static final String[] USED = {"acKwh", "lowKwh", "outKwh"};
+    /** 旧日志里的用电：[第几样, 千瓦时, 写下的时刻] */
+    private final List<double[]> used = new ArrayList<double[]>();
+    /** CLST 上次说眼下油耗的时刻 */
+    private long tcAt;
+    /** 挡位、车速、电源都有了准信 */
+    private boolean settled, drove;
 
     public synchronized void reset() {
+        forget();
+        lastFuel = lastSoc = lastRange = lastOdo = Double.NaN;
+        settled = true;
+    }
+
+    /** 新接上的：断开的时候挡位、电源、灯都可能变过，等它再说一遍。油量、里程这些变得慢的留着 */
+    public synchronized void forget() {
         lever = null;
         curGear = -1;
-        hvVolt = packCurr = lastFuel = lastSoc = lastRange = lastOdo = lastSpeed = lastPower = lastOutput = lastIgn = steer = Double.NaN;
-        espAt = speedAt = engAt = lampL = lampR = -100000;
-        turn = lamps = 0;
-        hasTurn = steerRight = false;
-        targets.clear();
-        targetAt = -1;
+        hvVolt = packCurr = lastSpeed = lastPower = lastOutput = lastIgn = steer = pastSpeed = Double.NaN;
+        espAt = speedAt = engAt = lampL = lampR = leverAt = -100000;
+        turn = lamps = side = 0;
+        pastAt = -1;
+        tcAt = -100000;
+        used.clear();
+        hasTurn = settled = false;
     }
+
+    /** 旧日志看完了。最后报的车速是 0，那就是停着：后来动过的话，后面还会有别的。不是 0 的不算数，等新的 */
+    public synchronized void caughtUp(long now, Sink out) {
+        if (lever != null && pastSpeed < 0.2) speed(0, now, out);
+        settled = lever != null && !Double.isNaN(lastIgn) && !Double.isNaN(pastSpeed);
+    }
+
+    /** 挡位、车速、电源是不是都有了准信 */
+    public synchronized boolean settled() { return settled; }
+
+    /** true 是不再等了，有什么算什么；false 是断过一小会儿，要再听它说一遍 */
+    public synchronized void settled(boolean on) { settled = on; }
+
+    /** 见过 PRO 写跑起来的车速 */
+    public synchronized boolean drove() { return drove; }
+
+    /** 这会儿断开一下不要紧：没打灯，也不是刚换过挡 */
+    public synchronized boolean calm(long now) { return turn == 0 && lamps == 0 && now - leverAt > 3000; }
 
     public QnxParser() { reset(); }
 
@@ -76,11 +113,11 @@ public final class QnxParser {
         if (p < 0) return false;
         if (line.startsWith("PRO.", p)) return pro(line, p, now, history, out);
         if (line.startsWith("avasSvr", p)) return avas(line, p, now, history, out);
-        if (line.startsWith("HMI.", p)) return hmi(line, p, history, out);
+        if (line.startsWith("HMI.", p)) return hmi(line, p, out);
         if (line.startsWith("CLST.", p)) return clst(line, p, now, history, out);
         if (line.startsWith("GAUGE.", p)) return gauge(line, p, now, history, out);
         if (line.startsWith("HUD.", p)) return hud(line, p, out);
-        if (line.startsWith("vt_avm", p)) return avm(line, p, out);
+        if (line.startsWith("vt_avm", p)) return avm(line, p, now, out);
         if (line.startsWith("SAFETY.", p)) return safety(line, p, now, history, out);
         return false;
     }
@@ -134,6 +171,7 @@ public final class QnxParser {
     // ------------------------------------------------------------ PRO：车辆信号总线，“broadcast 编号,区域 值…”
 
     private boolean pro(String s, int p, long now, boolean history, Sink out) {
+        if (!history && !used.isEmpty()) usedBefore(s, out);
         int b = s.indexOf("broadcast ", p);
         if (b < 0) return false;
         b += 10;
@@ -156,7 +194,9 @@ public final class QnxParser {
                 out.num(Sig.RPM, v);
                 return true;
             case 3342356:
-            case 65537: return !history && now - espAt > ESP_FRESH && speed(v, now, out);
+            case 65537:
+                if (v > 1) drove = true;
+                return history ? past(s, v) : now - espAt > ESP_FRESH && speed(v, now, out);
             case 7012371: if (!history) out.live("shown", v); return true;
             // 四个轮子各自的车速：左前、右前、左后、右后。转弯时里外本来就不一样
             case 65544:
@@ -177,7 +217,7 @@ public final class QnxParser {
                 return true;
             case 3997756: return soc(v, out);
             case 3997774: if (in(v, 0, 200)) out.live("kwh", v); return true;
-            case 4259857: return lever(i, out);
+            case 4259857: return lever(i, now, out);
             case 4259841:
                 if (i < 0 || i > 9) return false;
                 curGear = i;
@@ -219,9 +259,39 @@ public final class QnxParser {
             case 65575: out.live("belt", i); return true;
             case 65578: return doors(s, b, out);
             case 6553607: out.live("hudSw", i); return true;
-            case 9306201: if (in(v, 0, 20)) { out.live("acKw", v); return true; } return false;
+            case 9306201:
+            case 9306202:
+            case 9306203: return used(id - 9306201, v, s, history, out);
+            // 和 CLST 的 TC data 里那两个是同一个数，只晚不早，所以 CLST 在说就不用它
+            case 7012366: if (history || now - tcAt < 1500 || !in(v, 0, 99)) return false; out.live("fuelNow", v); return true;
+            case 7012367: if (history || now - tcAt < 1500 || i != 0 && i != 1) return false; out.live("fuelIdle", i); return true;
             default: return false;
         }
+    }
+
+    /** 旧日志里的先攒着：这时报上去，会被当成刚跳的 */
+    private boolean used(int i, double v, String s, boolean history, Sink out) {
+        if (!in(v, 0, 500)) return false;
+        if (history) used.add(new double[]{i, v, LogClock.stamp(s)}); else out.live(USED[i], v);
+        return true;
+    }
+
+    /** 新的一行来了，才算得出旧的几跳各在多少秒以前：{acKwh: [[千瓦时, 秒], …]}。给 Energy 用 */
+    private void usedBefore(String s, Sink out) {
+        long t = LogClock.stamp(s);
+        if (t < 0) return;
+        Map<String, List<Object>> m = new LinkedHashMap<String, List<Object>>();
+        double[] last = {Double.NaN, Double.NaN, Double.NaN};
+        for (double[] a : used) {
+            int i = (int) a[0];
+            last[i] = a[1];
+            if (a[2] < 0 || a[2] > t) continue;
+            if (!m.containsKey(USED[i])) m.put(USED[i], new ArrayList<Object>());
+            m.get(USED[i]).add(Arrays.<Object>asList(a[1], (t - a[2]) / 1000));
+        }
+        used.clear();
+        out.json("steps", m);
+        for (int i = 0; i < last.length; i++) if (!Double.isNaN(last[i])) out.live(USED[i], last[i]);
     }
 
     /** 尾门不在这一行里。机盖开没开，日志里没有，所以不报 */
@@ -242,8 +312,20 @@ public final class QnxParser {
         if (!in(v, 0, 400)) return false;
         lastSpeed = v < 0.2 ? 0 : v;
         speedAt = now;
-        out.num(Sig.SPEED, lastSpeed);
+        // 挂着 P 不会跑：换挡的那一行没收到，等它再说一遍
+        if (v > 3 && "P".equals(lever)) { lever = null; settled = false; }
+        if (sure()) out.num(Sig.SPEED, lastSpeed);
         return true;
+    }
+
+    /** 刚接上、还不知道挡位时，不报 0：没有挡位的 0 会被当成停好了，可等红灯也是 0 */
+    private boolean sure() { return settled || lever != null || lastSpeed >= 1; }
+
+    /** 旧日志里的车速不当成现在的，只记住最后一次。几个程序的日志是一份接一份来的，所以看写下的时刻 */
+    private boolean past(String s, double v) {
+        long t = LogClock.stamp(s);
+        if (in(v, 0, 400) && (pastAt < 0 || !LogClock.after(pastAt, t))) { pastAt = t; pastSpeed = v; }
+        return false;
     }
 
     private static boolean wheel(int i, double v, boolean history, Sink out) {
@@ -282,9 +364,10 @@ public final class QnxParser {
         return true;
     }
 
-    private boolean lever(int v, Sink out) {
+    private boolean lever(int v, long now, Sink out) {
         String g = mapLever(v);
         if (g == null) return false;
+        if (!g.equals(lever)) leverAt = now;
         lever = g;
         if (!"D".equals(g) && !"M".equals(g)) curGear = -1;
         out.text(Sig.GEAR, gearText());
@@ -296,8 +379,14 @@ public final class QnxParser {
         return m != null;
     }
 
-    /** 页面里往左为正。实车：符号 1 是右，0 是左（和转向灯对过八次） */
-    private void steer(Sink out) { if (!Double.isNaN(steer)) out.live("steer", steerRight ? -steer : steer); }
+    /** 页面里往左为正。实车：符号 1 是右，0 是左（和转向灯对过八次）。还不知道往哪边就不报，免得画反；差不多摆正的时候不分左右 */
+    private void steer(Sink out) { if (side != 0 && !Double.isNaN(steer)) out.live("steer", side * steer); else if (steer < 0.5) out.live("steer", 0); }
+
+    private boolean side(double v, Sink out) {
+        side = v > 0 ? -1 : 1;
+        steer(out);
+        return true;
+    }
 
     private void power(boolean history, Sink out) {
         if (Double.isNaN(hvVolt) || Double.isNaN(packCurr)) return;
@@ -325,16 +414,17 @@ public final class QnxParser {
             double v = num(s, k + 7);
             if (Double.isNaN(v)) return false;
             if (ends(s, k, "ESP_FD2_VehSpd")) {
-                if (history || !speed(v, now, out)) return false;
+                if (history) return past(s, v);
+                if (!speed(v, now, out)) return false;
                 espAt = now;
                 return true;
             }
             if (ends(s, k, "EdgesSum")) return false;
             if (ends(s, k, "LTurnLmpSts_R_PBox")) { lamp(true, v > 0, now, history, out); return true; }
             if (ends(s, k, "RTurnLmpSts_R_PBox")) { lamp(false, v > 0, now, history, out); return true; }
-            if (ends(s, k, "SteerWheelAngSign")) { steerRight = v > 0; steer(out); return true; }
+            if (ends(s, k, "SteerWheelAngSign")) return side(v, out);
             if (ends(s, k, "BrkPedalSts_BCM")) { out.live("brake", v); return true; }
-            if (ends(s, k, "DCT5_TGS_LEVER")) return lever((int) v, out);
+            if (ends(s, k, "DCT5_TGS_LEVER")) return lever((int) v, now, out);
             if (ends(s, k, "SysPowerMod")) return ignition((int) v, out);
             for (int i = 0; i < AVAS_DOORS.length; i++) if (ends(s, k, AVAS_DOORS[i])) { out.live(AVM_TO[i], v > 0 ? 1 : 0); return true; }
             for (int i = 0; i < AVAS_WHEELS.length; i++) if (ends(s, k, AVAS_WHEELS[i])) return wheel(i, v, history, out);
@@ -343,10 +433,11 @@ public final class QnxParser {
         k = s.indexOf("[AVAS-OTHER]", p);
         if (k < 0) return false;
         // 每三十秒一次，停着也有，用来确认挡位、零车速和电源
-        lever((int) val(s, "gear:", k), out);
-        double spd = val(s, "speed:", k);
-        if (!history && val(s, "speedValid:", k) > 0 && now - speedAt > 2000) speed(spd, now, out);
+        double gear = val(s, "gear:", k), spd = val(s, "speed:", k);
+        if (!Double.isNaN(gear)) lever((int) gear, now, out);
+        if (val(s, "speedValid:", k) > 0) if (history) past(s, spd); else if (now - speedAt > 2000) speed(spd, now, out);
         if (val(s, "powermodValid:", k) > 0) ignition((int) val(s, "power mode:", k), out);
+        if (!history) settled = true;
         // 发动机变了 PRO 才写一行，连上以前变的就看不到，靠这里补。1 停着，3 转着，6 正在停：录下来的 44 行都和 PRO 的 0、2、8 一致
         double run = val(s, "engineRuning:", k);
         if (now - engAt > 3000 && (run == 1 || run == 3 || run == 6)) out.live("eng", run == 1 ? 0 : run == 3 ? 2 : 8);
@@ -405,6 +496,15 @@ public final class QnxParser {
             lamp(false, val(s, "right:", k) > 0, now, history, out);
             return true;
         }
+        k = s.indexOf("ADAS CAN signale name: ", p);
+        if (k > 0) {
+            double v = val(s, ", value: ", k += 23);
+            if (Double.isNaN(v)) return false;
+            if (s.startsWith("SteerWheelAngSign,", k)) return side(v, out);
+            if (!s.startsWith("BrkPedalSts_BCM,", k)) return false;
+            out.live("brake", v);
+            return true;
+        }
         if (s.indexOf("[BroadcastTPMS]", p) > 0) {
             for (int i = 0; i < 4; i++) {
                 k = s.indexOf(WHEELS[i], p);
@@ -431,7 +531,7 @@ public final class QnxParser {
                 out.live("tripV", in(a[6], 0, 250) ? a[6] : -1);
                 if (in(a[3], 1, 500)) out.live("fuelAvg", a[3] / 10);
                 if (in(a[7], 1, 200)) out.live("speedAvg", a[7]);
-                if (in(a[4], 0, 990) && in(a[5], 0, 1)) { out.live("fuelNow", a[4] / 10); out.live("fuelIdle", a[5]); }
+                if (in(a[4], 0, 990) && in(a[5], 0, 1)) { tcAt = now; out.live("fuelNow", a[4] / 10); out.live("fuelIdle", a[5]); }
             }
             return a.length > 8 && range(a[8], out);
         }
@@ -476,15 +576,8 @@ public final class QnxParser {
         return true;
     }
 
-    private boolean hmi(String s, int p, boolean history, Sink out) {
-        int k = s.indexOf("NTF_", p);
-        if (k > 0) {
-            if (history) return false;
-            if (s.startsWith("NTF_AllTartgets i=", k)) return target(s, k, out);
-            if (s.startsWith("NTF_LineAndRoad i=", k)) return lane(s, k, out);
-            return false;
-        }
-        k = s.indexOf("[AlwaysOnCtrl.cpp]", p);
+    private boolean hmi(String s, int p, Sink out) {
+        int k = s.indexOf("[AlwaysOnCtrl.cpp]", p);
         if (k > 0) {
             k = s.indexOf("] ", k);
             if (k < 0) return false;
@@ -495,55 +588,18 @@ public final class QnxParser {
         return false;
     }
 
-    /** 周围的车。一批二十行，单位 0.1 米，往前、往右为正；从车头量起是推断 */
-    private boolean target(String s, int k, Sink out) {
-        int i = (int) num(s, k + 18);
-        if (i <= targetAt) targets.clear();
-        targetAt = i;
-        if (i > 0 && val(s, " d=", k) == 1) {
-            double x = val(s, " x=", k), y = val(s, " y=", k);
-            if (in(x, -500, 2500) && in(y, -300, 300) && (x != 0 || y != 0))
-                targets.add(Arrays.<Object>asList(y / 10, Math.round((x / 10 + 4.7) * 10) / 10.0, val(s, "[t=", k) == 2 ? 1 : 0, i == 1 ? 1 : 0));
-        }
-        if (i == 19) {
-            out.json("tgt", new ArrayList<Object>(targets));
-            targets.clear();
-            targetAt = -1;
-        }
-        return true;
-    }
-
-    /** 车道线。编号 0 到 3 是线，4、5 是路沿；横向单位厘米，往右为正 */
-    private boolean lane(String s, int k, Sink out) {
-        int i = (int) num(s, k + 18);
-        if (i < 0 || i > 5) return false;
-        if (i < 4) { lines[i] = new double[]{val(s, "c0=", k), val(s, " c2=", k)}; return true; }
-        if (i == 4) return true;
-        double l = Double.NaN, r = Double.NaN, c = 0;
-        int n = 0;
-        for (double[] a : lines) {
-            if (a == null || a[0] == 0 || Double.isNaN(a[0])) continue;
-            if (a[0] < 0 && !(l >= a[0])) l = a[0];
-            if (a[0] > 0 && !(r <= a[0])) r = a[0];
-            c += a[1];
-            n++;
-        }
-        // 没认出车道线时不报，页面按方向盘画弯
-        if (n > 0) {
-            java.util.Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
-            m.put("c", Math.max(-0.012, Math.min(0.012, c / n * 1e-6)));
-            m.put("l", Double.isNaN(l) ? 0 : 1);
-            m.put("r", Double.isNaN(r) ? 0 : 1);
-            out.json("lane", m);
-        }
-        return true;
-    }
-
-    /** 环视程序：五个门、360 开关和当前视角，还有电源挡位 */
-    private boolean avm(String s, int p, Sink out) {
+    /** 环视程序：五个门、360 开关和当前视角，还有挡位和电源挡位 */
+    private boolean avm(String s, int p, long now, Sink out) {
         double power = val(s, "SysPowerMod value:", p);
         if (!Double.isNaN(power)) return ignition((int) power, out);
-        int k = s.indexOf("DriverDoorSts:", p);
+        int k = s.indexOf("[VTHMI_SetVehclGearSts]", p);
+        if (k > 0) {
+            // 后面的方括号里是代码的行号，再后面才是挡位，和 PRO 4259857 是同一个数
+            k = s.indexOf(']', k + 23);
+            double v = k < 0 ? Double.NaN : num(s, k + 1);
+            return !Double.isNaN(v) && lever((int) v, now, out);
+        }
+        k = s.indexOf("DriverDoorSts:", p);
         if (k > 0) {
             for (int i = 0; i < 5; i++) {
                 double v = val(s, AVM_DOORS[i], k);
@@ -603,7 +659,7 @@ public final class QnxParser {
         if (lever != null) out.text(Sig.GEAR, gearText());
         if (hasTurn) out.num(Sig.TURN, turn);
         // 仅在确定停稳（0 km/h）时保活 0，避免等红灯/停车时车速闪烁成 --
-        if (lastSpeed == 0.0) out.num(Sig.SPEED, 0.0);
+        if (lastSpeed == 0.0 && sure()) out.num(Sig.SPEED, 0.0);
     }
 
     private String gearText() {

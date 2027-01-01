@@ -8,6 +8,7 @@ import com.cockpitlab.core.cam.TurnCam;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
 import com.cockpitlab.core.net.PageApi;
+import com.cockpitlab.core.sig.Needs;
 import com.cockpitlab.core.sig.Sig;
 
 import java.io.ByteArrayInputStream;
@@ -37,6 +38,11 @@ final class CamTests {
     /** 小图。还没有第一张就是 null */
     private static byte[] glance(NetTests.Rig r) throws Exception {
         try { return r.cli.bytes("/api/peek?id=1"); } catch (CarClient.ApiError e) { eq(404, e.code); return null; }
+    }
+
+    /** 手机上的网页改一样摄像头设置，返回车机的回答 */
+    private static String asked(NetTests.Rig r, String k, Object v) throws Exception {
+        return r.cli.text("/api/page", Json.write(Json.map("act", "camSet", "set", Json.map(k, v))), 5000);
     }
 
     static void add() {
@@ -234,11 +240,16 @@ final class CamTests {
                 c.onUi(() -> { c.onBackground(); return null; });
                 Thread.sleep(300);
                 yes(panes(s).containsKey("float"), "离开应用就没了");
+                // 小仪表上有转速，只有总线上有；换成摄像头就不用了
+                for (int i = 0; i < 24; i++) { s.machine.advance(1500); Thread.sleep(60); }
+                yes(c.needed(Needs.RPM) && !c.needed(Needs.PEDAL), "小仪表没要转速");
                 s.platform().eyes.moved("float", 100, 200);
                 await("记下位置", 2000, () -> Json.num(Json.obj(cams(p).get("set")), "floatX", 1) < .1);
                 eq(100, panes(s).get("float").x);
                 page(p, "act", "camSet", "set", Json.map("floatWhat", "rear"));
                 await("换成后视", 2000, () -> panes(s).get("float").cam.equals("0"));
+                for (int i = 0; i < 44; i++) { s.machine.advance(1500); Thread.sleep(60); }
+                yes(!c.needed(Needs.RPM), "看摄像头还要转速");
                 s.quit();
                 s.start();
                 await("重启还在", 3000, () -> panes(s).containsKey("float"));
@@ -336,14 +347,19 @@ final class CamTests {
                 NetTests.Rig r = new NetTests.Rig().pair();
                 PageApi p = ready(r.s);
                 eq(403, NetTests.code(() -> r.cli.post("/api/do", Json.map("act", "camSet", "set", Json.map("remote", false)))));
+                yes(asked(r, "remote", false).contains("只能在车机上改"), "手机从网页那条路关掉了");
                 try (CarClient.Stream in = r.cli.open("/api/cam?id=0&w=320", 5000)) {
                     CamWire.read(in.in);
-                    page(p, "act", "camSet", "set", Json.map("remote", false));
+                    eq("true", String.valueOf(page(p, "act", "camSet", "set", Json.map("remote", false)).get("ok")));
                     CamWire.Frame f;
-                    do f = CamWire.read(in.in); while (f != null && f.kind != 'E');
+                    long end = System.currentTimeMillis() + 9000;
+                    do f = CamWire.read(in.in); while (f != null && f.kind != 'E' && System.currentTimeMillis() < end);
                     yes(f != null && f.text().contains("关掉"), "没有说为什么断");
                 }
                 eq(403, NetTests.code(() -> r.cli.open("/api/cam?id=0&w=320", 3000)));
+                yes(asked(r, "remote", true).contains("只能在车机上改") && asked(r, "ring", true).contains("只能在车机上改"), "手机把车机上关掉的又打开了");
+                eq(403, NetTests.code(() -> r.cli.open("/api/cam?id=0&w=320", 3000)));
+                yes(!asked(r, "floatSize", 2).contains("error"), "别的设置手机也能改");
                 eq(404, NetTests.code(() -> { page(p, "act", "camSet", "set", Json.map("remote", true)); r.cli.open("/api/cam?id=7", 3000); }));
                 CarClient no = new CarClient("127.0.0.1", r.port, null, null);
                 eq(401, NetTests.code(() -> no.open("/api/cam?id=0", 3000)));

@@ -107,6 +107,7 @@ final class AndroidPlatform implements Platform {
     void attach(Cockpit c) {
         cockpit = c;
         cast = new MapCast(app, c);
+        if (cast.none) c.box.info("导航", Cockpit.NO_MAP);
         updates = new Updater(renew = new Renew(app, this, c), Self.net());
     }
 
@@ -127,6 +128,12 @@ final class AndroidPlatform implements Platform {
         }
         if (act.equals("mapStop")) return cockpit.onUi(() -> { cast.stop(); return Json.map("ok", true); });
         return null;
+    }
+
+    @Override public boolean mapNone() { return cast != null && cast.none; }
+
+    @Override public List<String> lines(String... cmd) {
+        try { return Collect.exec(cmd); } catch (java.io.IOException e) { return new ArrayList<String>(); }
     }
 
     private boolean web() { return !draw().equals("old") && WebView.getCurrentWebViewPackage() != null; }
@@ -395,6 +402,11 @@ final class AndroidPlatform implements Platform {
     private static final String[] CAR = {"android.car.permission.CAR_SPEED", "android.car.permission.CAR_ENERGY", "android.car.permission.CAR_POWERTRAIN",
             "android.car.permission.CAR_INFO", "android.car.permission.CAR_EXTERIOR_LIGHTS", "android.car.permission.CAR_ENGINE_DETAILED",
             "android.car.permission.CAR_MILEAGE", "android.car.permission.CAR_EXTERIOR_ENVIRONMENT"};
+
+    @Override public void sense(boolean gps, boolean tilt) {
+        Sources s = app.sources();
+        if (s != null) s.sense(gps, tilt);
+    }
 
     @Override public void carLink(boolean on) {
         if (link != null) link.stop();

@@ -4,6 +4,7 @@ import com.cockpitlab.core.Cockpit;
 import com.cockpitlab.core.Platform;
 import com.cockpitlab.core.guard.Guard;
 import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.sig.Needs;
 import com.cockpitlab.core.theme.Looks;
 import com.cockpitlab.core.theme.MediaBox;
 import com.cockpitlab.core.theme.Theme;
@@ -44,7 +45,12 @@ public final class PageApi {
             String act = Json.str(m, "act", "");
             // 让哪部手机连，只能在车里决定
             if (phone != null && act.equals("pair")) throw new HttpServer.Halt(403, "要在车机上操作");
-            r = run(act, m, phone == null ? "中控" : phone);
+            if (phone != null) {
+                c.need(Needs.ALL, Needs.PHONE);
+                // 只是看状况的不用等
+                if (!act.equals("state") && !act.equals("looks")) c.rouse();
+            }
+            r = run(act, m, phone == null ? "中控" : phone, phone == null);
         } catch (HttpServer.Halt e) {
             Map<String, Object> x = Json.map("error", e.getMessage());
             if (e.more != null) x.putAll(e.more);
@@ -56,7 +62,7 @@ public final class PageApi {
         return Json.write(r);
     }
 
-    private Object run(final String act, final Map<String, Object> m, String who) throws Exception {
+    private Object run(final String act, final Map<String, Object> m, String who, boolean car) throws Exception {
         if (act.equals("state")) return c.onUi(new Callable<Object>() { @Override public Object call() { return state(); } });
         if (act.equals("source")) return c.onUi(new Callable<Object>() {
             @Override public Object call() {
@@ -67,6 +73,13 @@ public final class PageApi {
         });
         if (act.equals("auto")) return c.onUi(new Callable<Object>() { @Override public Object call() { c.auto(Json.bool(m, "on", false)); return state(); } });
         if (act.equals("bus")) return c.onUi(new Callable<Object>() { @Override public Object call() { c.bus(Json.bool(m, "on", true)); return state(); } });
+        if (act.equals("bench")) return c.onUi(new Callable<Object>() {
+            @Override public Object call() throws Exception {
+                String why = c.bench(Json.bool(m, "on", false));
+                if (!why.isEmpty()) throw new HttpServer.Halt(409, why);
+                return state();
+            }
+        });
         if (act.equals("restoreAll")) return c.onUi(new Callable<Object>() {
             @Override public Object call() {
                 for (Guard.Out o : c.guard.all()) if (!o.name.equals(Guard.LINK)) c.restoreScreen(o.name);
@@ -75,7 +88,7 @@ public final class PageApi {
         });
         if (act.startsWith("cam")) return c.onUi(new Callable<Object>() {
             @Override public Object call() throws Exception {
-                Object v = c.cams.act(act, m, true);
+                Object v = c.cams.act(act, m, car);
                 if (v == null) throw new HttpServer.Halt(400, "没有这个动作：" + act);
                 return v;
             }
@@ -128,7 +141,7 @@ public final class PageApi {
         for (Map.Entry<String, Cockpit.Src> e : c.sources().entrySet())
             src.add(Json.map("name", e.getKey(), "state", e.getValue().state, "action", e.getValue().action));
         Map<String, Object> r = Json.map("version", c.pf.version(), "outs", outs, "screens", scr, "sources", src, "demo", c.sig.isDemo(), "qnx", c.qnxOn(), "bus", c.busOn(),
-                "parked", c.truth.parked(c.pf.up()), "auto", c.autoEnabled(), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "set", c.web(), "layouts", c.layouts(), "media", c.media.list(), "mediaMax", MediaBox.MAX_BYTES, "steerHeat", c.steerHeat.state(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
+                "parked", c.truth.parked(c.pf.up()), "auto", c.autoEnabled(), "held", c.held(), "fgOnly", c.foregroundOnly(), "capture", c.cap.phase(), "say", Arrays.asList(c.ui.said()), "wall", c.wallNote(), "bench", c.benchFacts(), "set", c.web(), "layouts", c.layouts(), "media", c.media.list(), "mediaMax", MediaBox.MAX_BYTES, "steerHeat", c.steerHeat.state(), "cams", c.cams.state(), "job", c.desk.state(), "tell", c.reports.state(),
                 "notice", !c.pf.version().equals(c.prefs.str("noticed", "")), "guided", c.prefs.bool("guided", false), "song", Json.map("online", c.song.online(), "asked", c.song.asked()), "up", c.update());
         Extra e = extra;
         // 平台自己的状况：用哪种画法，能不能用系统的选图

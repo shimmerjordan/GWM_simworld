@@ -7,6 +7,7 @@ import com.cockpitlab.core.net.Garage;
 import com.cockpitlab.core.net.PageApi;
 import com.cockpitlab.core.sig.Live;
 import com.cockpitlab.core.sig.LogClock;
+import com.cockpitlab.core.sig.Needs;
 import com.cockpitlab.core.sig.QnxFeed;
 import com.cockpitlab.core.sig.QnxParser;
 import com.cockpitlab.core.sig.Sig;
@@ -44,6 +45,11 @@ final class LiveTests {
 
     private static String avas(String s) { return "Dec 29 18:31:15.557                avasSvr.1757312                 slog      0  [signalAdapter][243]" + s; }
     private static String pro(String s) { return "Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast " + s + " ;  "; }
+    private static String clst(String s) { return "Dec 29 18:31:07.283                    CLST.471108                 CLST      0  [ADASCANSignalLogHandle][5427]ADAS CAN signale name: " + s; }
+    private static String avm(String s) { return "Dec 29 18:31:06.120               vt_avm.380992..0                 slog      0  " + s; }
+    private static final String LESS = "slog2info -b PRO,CLST,GAUGE,HUD,SAFETY,vt_avm", MORE = LESS + ",avasSvr",
+            STOOD = "[writeData][358][AVAS-OTHER]receive mode:2, gear:0, speed:0.000, speedValid:1, engineRuning:1, power mode:2, powermodValid:1";
+    private static double speed(Sim s) { return s.app().truth.num(Sig.SPEED, s.app().pf.up()); }
     private static String door(int fl, int fr, int rl, int rr, int t) {
         return "Dec 29 18:25:33.876               vt_avm.380992..0                 slog      0  [VTHMI_SetVehclDoorSts][3178]DriverDoorSts:" + fl + ",LHRDoorSts:" + rl + ",PsngrDoorSts:" + fr + ",RHRDoorSts:" + rr + ",TrunkDoorSts:" + t;
     }
@@ -76,11 +82,20 @@ final class LiveTests {
 
     /** 一台只接了假 QNX 的车机。日志里先有电量和挡杆 */
     private static Sim linked(FakeQnx f) throws IOException {
+        // 先说好由测试来写：建文件夹有时要一百多毫秒，它会抢先写几行
+        f.driven = true;
+        return linked(f, tmp());
+    }
+
+    private static Sim linked(FakeQnx f, File dir) throws IOException { return linked(f, dir, "1553"); }
+
+    private static Sim linked(FakeQnx f, File dir, String build) throws IOException {
         f.driven = true;
         f.log("GAUGE.614475", "GAUGE", "ProcessNewEnergy energyPre.PowerPointer 100 energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent 66 energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254");
         f.log("PRO.1654907", "PRO", "broadcast 4259857,0 0 ;  ");
-        Sim s = new Sim(tmp(), UiTests.SCREENS);
+        Sim s = new Sim(dir, UiTests.SCREENS);
         s.qnx(f);
+        s.machine.build = build;
         s.onStart = c -> c.qnxLink(true);
         s.start();
         return s;
@@ -224,7 +239,7 @@ final class LiveTests {
                 eq("right", o.v.get("avmView"));
                 eq(1.0, o.v.get("acOn"));
                 eq(4.0, o.v.get("acFan"));
-                eq(0.01, o.v.get("acKw"));
+                eq(0.01, o.v.get("acKwh"));
                 eq(1.0, o.v.get("lockR"));
                 eq(0.0, o.v.get("evLamp"));
             });
@@ -274,7 +289,7 @@ final class LiveTests {
                 eq(4.0, o.v.get("acRearFan"));
                 eq(1.0, o.v.get("acSync"));
                 eq(1.0, o.v.get("acRearAuto"));
-                eq(1.25, o.v.get("acKw"));
+                eq(1.25, o.v.get("acKwh"));
                 // 360 环视开/关与四视角
                 p.feed("Dec 30 15:48:04.588               vt_avm.413756..0                 slog      0  [VTVDO_DisplayOnOff][631]1", 3000, false, o);
                 eq(1.0, o.v.get("avmOn"));
@@ -305,11 +320,63 @@ final class LiveTests {
                 p.feed(avas("EPB value:0"), t + 600, false, o);
                 eq(0.0, o.v.get("turn"));
             });
-            g.test("周围的车：空位不算，往前往右为正", () -> {
+            g.test("只读几份日志：方向盘往哪边、刹车、挡位、电源都还有；不知道往哪边就不报", () -> {
                 QnxParser p = new QnxParser();
                 Got o = new Got();
-                for (int i = 0; i < 20; i++) p.feed("Dec 29 18:31:10.197                     HMI.471110                  HMI      0  [adasDps.hpp][68] NTF_AllTartgets i=" + i + (i == 1 ? " [t= 1 x=45 y=-3 h=0 d=1 c=6" : i == 3 ? " [t= 2 x=120 y=34 h=0 d=1 c=6" : i > 5 ? " [t= 1 x=4095 y=0 h=0 d=0 c=0" : " [t= 1 x=0 y=0 h=0 d=0 c=0"), 1000, false, o);
-                eq("[[-0.3,9.2,0,1],[3.4,16.7,1,0]]", Json.write(o.v.get("tgt")));
+                p.forget();
+                p.feed(pro("4194329,0 37.500000"), 1000, false, o);
+                yes(!o.v.containsKey("steer"), "不知道左右就报了 " + o.v);
+                p.feed(clst("SteerWheelAngSign, value: 1"), 1010, false, o);
+                eq(-37.5, o.v.get("steer"));
+                p.feed(clst("SteerWheelAngSign, value: 0"), 1020, false, o);
+                eq(37.5, o.v.get("steer"));
+                p.feed(clst("BrkPedalSts_BCM, value: 1"), 1030, false, o);
+                eq(1.0, o.v.get("brake"));
+                p.feed(clst("Other_Sts, value: 1"), 1040, false, o);
+                p.feed(avm("[VTHMI_SetVehclGearSts][3618]7"), 1050, false, o);
+                eq("R", o.v.get("gear"));
+                p.feed(avm("[VTHMI_SetVehclGearSts][3618]"), 1060, false, o);
+                eq("R", o.v.get("gear"));
+                p.feed(avm("[signalAdapter][1032]PEPS2_SysPowerMod value:0"), 1070, false, o);
+                eq(2.0, o.v.get("ignition"));
+                yes(!o.v.containsKey("tgt") && !o.v.containsKey("lane"), "还在报周围的车");
+            });
+            g.test("刚接上：旧日志里最后是 0 才算停着，没有挡位不报 0，P 挡在跑就重新认", () -> {
+                QnxParser p = new QnxParser();
+                Got o = new Got();
+                p.forget();
+                // 一份接一份来的，写得最晚的才算
+                p.feed(pro("65537,0 0.000000"), 1000, true, o);
+                p.feed("Dec 29 18:31:05.557                avasSvr.1757312                 slog      0  [signalAdapter][243]ESP_FD2_VehSpd value:12.5", 1000, true, o);
+                p.caughtUp(1000, o);
+                yes(!o.v.containsKey("speed") && !p.settled(), "没有挡位也报了 0 " + o.v);
+                p.feed(avm("[VTHMI_SetVehclGearSts][3618]5"), 1000, true, o);
+                p.caughtUp(1000, o);
+                eq(0.0, o.v.get("speed"));
+                yes(!p.settled(), "还不知道电源");
+                p.feed(avm("[signalAdapter][1032]PEPS2_SysPowerMod value:2"), 1000, true, o);
+                p.caughtUp(1000, o);
+                yes(p.settled() && !p.calm(2000) && p.calm(4500), "该有准信了");
+                // 断了再接：挡位重新听，没有挡位的 0 不报，跑起来的照报
+                p.forget();
+                o.v.clear();
+                p.feed(pro("65537,0 0.000000"), 9000, false, o);
+                p.keepAlive(o);
+                yes(!o.v.containsKey("speed") && !o.v.containsKey("gear"), "没有准信就报了 " + o.v);
+                p.feed(pro("65537,0 2.400000"), 9500, false, o);
+                eq(2.4, o.v.get("speed"));
+                // 实在等不到挡位，有什么算什么
+                p.settled(true);
+                p.feed(pro("65537,0 0.000000"), 9900, false, o);
+                eq(0.0, o.v.get("speed"));
+                // P 挡跑到 20：换挡那一行漏了，等它再说一遍
+                p.feed(pro("4259857,0 0"), 10000, false, o);
+                p.feed(pro("65537,0 20.000000"), 10500, false, o);
+                o.v.clear();
+                p.keepAlive(o);
+                yes(!p.settled() && !o.v.containsKey("gear"), "还当它是 P 挡 " + o.v);
+                p.feed("Dec 29 18:30:20.257                avasSvr.1757312                 slog      0  [writeData][358][AVAS-OTHER]receive mode:2, gear:5, speed:20.000, speedValid:1, engineRuning:1, power mode:2, powermodValid:1", 10600, false, o);
+                yes(p.settled() && "D".equals(o.v.get("gear")), "说过一遍还不认 " + o.v);
             });
             g.test("车速：先到的那路优先，断了换另一路，历史的不算", () -> {
                 QnxParser p = new QnxParser();
@@ -554,10 +621,49 @@ final class LiveTests {
                     f.pace = 300000;
                     Sim s = linked(f);
                     await("油量、电量、挡杆都有了", 4000, () -> s.app().live.get("soc") != null && s.app().live.get("gear") != null);
-                    await("跟着读", 3000, () -> f.ran.contains("slog2info -W"));
-                    eq(List.of("uname -a", "slog2info -b PRO,avasSvr,HMI,CLST,GAUGE,HUD,SAFETY,vt_avm", "slog2info -W"), f.ran);
+                    await("跟着读", 3000, () -> f.ran.contains(MORE + " -W"));
+                    eq(List.of("uname -a", MORE, MORE + " -W"), f.ran);
+                    // 每 30 秒那一行来了，挡位、车速、电源都有了准信：不再看话最多的那一份
+                    Thread.sleep(3200);
+                    f.log("avasSvr.1753217", "slog", STOOD);
+                    await("换成少的几份", 3000, () -> f.ran.contains(LESS + " -W"));
+                    f.log("avasSvr.1753217", "slog", "[signalAdapter][243]ESP_FD2_VehSpd value:33.5");
+                    f.log("PRO.1654907", "PRO", "broadcast 65537,0 21.500000 ;  ");
+                    await("车速", 2000, () -> speed(s) == 21.5);
+                    Thread.sleep(300);
+                    eq(21.5, speed(s));
+                    eq(1, f.logins());
                     yes(says(s, "看了旧日志：").matches(".*行，认得 [1-9]\\d* 行，用了 \\d+ 毫秒"), says(s, "看了旧日志："));
                     s.quit();
+                }
+            });
+            g.test("没核对过的车机版本：没见过 PRO 写车速，就一直带着话多的那一份；见过就换，下次记得", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    File dir = tmp();
+                    f.log("avasSvr.1753217", "slog", STOOD);
+                    Sim s = linked(f, dir, "1600");
+                    await("跟着读", 4000, () -> f.ran.size() > 2);
+                    f.log("PRO.1654907", "PRO", "broadcast 4259857,0 5 ;  ");
+                    for (int i = 0; i < 80; i++) { f.log("avasSvr.1753217", "slog", "[signalAdapter][222]ESP_FD2_VehSpd value:40.500000"); f.log("CLST.471108", "CLST", "SIM_ONLY alive"); Thread.sleep(50); }
+                    eq(40.5, speed(s));
+                    eq(List.of("uname -a", MORE, MORE + " -W"), f.ran);
+                    f.log("PRO.1654907", "PRO", "broadcast 65537,0 41.000000 ;  ");
+                    f.log("CLST.471108", "CLST", "SIM_ONLY alive");
+                    await("换成少的几份", 3000, () -> f.ran.contains(LESS + " -W"));
+                    await("记下了", 2000, () -> "1600".equals(s.app().prefs.str("logSpeed", "")));
+                    s.quit();
+                    f.wipe();
+                    f.ran.clear();
+                    f.log("avasSvr.1753217", "slog", STOOD);
+                    Sim n = linked(f, dir, "1600");
+                    await("记得", 4000, () -> f.ran.contains(LESS + " -W"));
+                    yes(!f.ran.contains(MORE + " -W"), "又从头来 " + f.ran);
+                    n.quit();
+                    // 车机升级了，重新看
+                    f.ran.clear();
+                    Sim u = linked(f, dir, "1700");
+                    await("跟着读", 4000, () -> f.ran.contains(MORE + " -W"));
+                    u.quit();
                 }
             });
             g.test("不认 -b 的车：倒全部，慢也等它倒完，不断线，只试一次", () -> {
@@ -568,17 +674,258 @@ final class LiveTests {
                     Sim s = linked(f);
                     await("跟着读", 15000, () -> f.ran.contains("slog2info -W"));
                     yes(s.app().live.get("soc") != null, "没有电量");
+                    yes(!says(s, "这次改成跟全部的日志").isEmpty(), "没有说一声");
                     yes(says(s, "看了全部旧日志：").matches(".*用了 ([5-9]|1\\d)\\d{3} 毫秒"), says(s, "看了全部旧日志："));
                     eq("", says(s, "断了"));
                     f.bulk = 0;
                     f.dropAll();
                     await("断了再连上", 9000, () -> f.ran.stream().filter(x -> x.equals("slog2info -W")).count() == 2);
-                    eq(1L, f.ran.stream().filter(x -> x.startsWith("slog2info -b")).count());
+                    // 看旧的试过一次，跟着读试过一次，以后都不再试
+                    eq(2L, f.ran.stream().filter(x -> x.startsWith("slog2info -b")).count());
                     s.quit();
                 }
             });
+            g.test("挑着跟不管用：不认、不出声、倒一遍就完，都改成跟全部的；先倒旧的，旧车速不算", () -> {
+                for (String how : new String[]{"refuse", "mute", "end", "old"}) try (FakeQnx f = new FakeQnx(0, false)) {
+                    f.mix = how;
+                    String ago = new java.text.SimpleDateFormat("MMM dd HH:mm:ss.SSS", Locale.US).format(new java.util.Date(System.currentTimeMillis() - 60000));
+                    f.replay(ago + "                    PRO.1654907                  PRO      0  broadcast 65537,0 44.500000 ;  ", false);
+                    Sim s = linked(f);
+                    boolean old = how.equals("old");
+                    await("跟着读", 3000, () -> f.ran.size() > 2);
+                    List<Double> seen = new ArrayList<>();
+                    for (long to = System.nanoTime() + 11_000_000_000L * SLOW; System.nanoTime() < to && (old ? seen.size() < 20 : speed(s) != 21.5 || !f.ran.contains("slog2info -W")); Thread.sleep(50)) {
+                        f.log("PRO.1654907", "PRO", "broadcast 65537,0 21.500000 ;  ");
+                        f.log("CLST.471108", "CLST", "SIM_ONLY alive");
+                        seen.add(speed(s));
+                    }
+                    eq(21.5, speed(s));
+                    yes(!seen.contains(44.5), how + "：旧车速当成新的了 " + seen);
+                    eq(how + !old, how + f.ran.contains("slog2info -W"));
+                    eq(how + !old, how + !says(s, "这次改成跟全部的日志").isEmpty());
+                    eq(1, f.logins());
+                    s.quit();
+                }
+            });
+            g.test("那边的钟没对好、往回拨过：两三秒就认出新的，不把旧的 0 一直当真", () -> {
+                // 一到六月和七到十二月，1 月 1 日一个像以前、一个像以后
+                java.util.Calendar oct = java.util.Calendar.getInstance();
+                oct.set(java.util.Calendar.MONTH, java.util.Calendar.OCTOBER);
+                long fall = oct.getTimeInMillis() - System.currentTimeMillis();
+                for (String how : new String[]{"开机头几秒没对好", "拨回两分钟", "拨回八小时"}) try (FakeQnx f = new FakeQnx(0, false)) {
+                    boolean boot = how.startsWith("开机");
+                    long now = boot ? fall : 0;
+                    f.skew = boot ? now : how.equals("拨回两分钟") ? 120000 : 8 * 3600000L;
+                    if (boot) f.replay("Jan 01 08:00:02.367                 vt_avm.380992               vt_avm      0  vt_avm slog register SUCCESS", false);
+                    f.log("PRO.1654907", "PRO", "broadcast 65537,0 0.000000 ;  ");
+                    Sim s = linked(f);
+                    await("跟着读", 4000, () -> f.ran.size() > 2);
+                    f.skew = now;
+                    long from = System.nanoTime();
+                    List<String> seen = new ArrayList<>();
+                    while (speed(s) != 21.5 && System.nanoTime() - from < 9_000_000_000L * SLOW) {
+                        f.log("PRO.1654907", "PRO", "broadcast 65537,0 21.500000 ;  ");
+                        f.log("PRO.1654907", "PRO", "broadcast 4259857,0 5 ;  ");
+                        f.log("CLST.471108", "CLST", "SIM_ONLY alive");
+                        seen.add(speed(s) + "");
+                        Thread.sleep(50);
+                    }
+                    yes(speed(s) == 21.5 && System.nanoTime() - from < 3_500_000_000L * SLOW, how + "：" + (System.nanoTime() - from) / 1000000 + " 毫秒还是 " + speed(s) + " " + seen.size());
+                    eq("D", s.app().truth.text(Sig.GEAR, s.app().pf.up()));
+                    // 挡位、车速、电源都听到了，换成少的几份：这一下不再跳
+                    f.log("avasSvr.1753217", "slog", STOOD.replace("gear:0", "gear:5"));
+                    from = System.nanoTime();
+                    while (how.equals("拨回两分钟") && System.nanoTime() - from < 4_500_000_000L * SLOW) {
+                        f.log("PRO.1654907", "PRO", "broadcast 65537,0 33.500000 ;  ");
+                        f.log("CLST.471108", "CLST", "SIM_ONLY alive");
+                        Thread.sleep(50);
+                        if (System.nanoTime() - from > 1_000_000_000L * SLOW) eq(33.5, speed(s));
+                    }
+                    if (how.equals("拨回两分钟")) yes(f.ran.contains(LESS + " -W"), "没有换跟法 " + f.ran);
+                    eq("", says(s, "断了"));
+                    eq(1, f.logins());
+                    s.quit();
+                }
+            });
+            g.test("跟着读的时候钟往回拨：当成日志晚到，重新接，十来秒里接上", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    f.log("avasSvr.1753217", "slog", STOOD);
+                    Sim s = linked(f);
+                    double[] v = {21.5};
+                    Runnable go = () -> { f.log("PRO.1654907", "PRO", "broadcast 65537,0 " + v[0] + "00000 ;  "); f.log("CLST.471108", "CLST", "SIM_ONLY alive"); };
+                    await("有车速", 6000, () -> { go.run(); Thread.sleep(40); return speed(s) == 21.5; });
+                    f.skew = -60000;
+                    v[0] = 33.5;
+                    long from = System.nanoTime();
+                    int old = 0;
+                    while (speed(s) != 33.5 && System.nanoTime() - from < 20_000_000_000L * SLOW) { go.run(); if (speed(s) == 21.5) old++; Thread.sleep(50); }
+                    eq(33.5, speed(s));
+                    yes(System.nanoTime() - from < 13_000_000_000L * SLOW, "太慢 " + (System.nanoTime() - from) / 1000000);
+                    yes(old < 70, "旧车速留了 " + old * 50 + " 毫秒");
+                    yes(says(s, "日志晚到").contains("重新接"), "没有说");
+                    s.quit();
+                }
+            });
+            g.test("那几个程序自己不写了：先跟全部的，它们又写了就接着挑", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    f.log("avasSvr.1753217", "slog", STOOD);
+                    f.log("vt_avm.380992..0", "slog", "[signalAdapter][1032]PEPS2_SysPowerMod value:2");
+                    Sim s = linked(f);
+                    await("挑着跟", 4000, () -> f.ran.contains(LESS + " -W"));
+                    await("没声音，跟全部的", 9000 * SLOW, () -> f.ran.contains("slog2info -W"));
+                    // 别的程序还在写：连接好好的，不算断
+                    for (int i = 0; i < 35; i++) { f.log("eth.1", "slog", "SIM_ONLY other"); Thread.sleep(100); }
+                    int n = f.ran.size();
+                    f.log("PRO.1654907", "PRO", "broadcast 4194329,0 7.500000 ;  ");
+                    await("接着挑", 3000, () -> f.ran.size() > n && f.ran.get(f.ran.size() - 1).equals(LESS + " -W"));
+                    eq("", says(s, "这次改成跟全部的日志"));
+                    eq("", says(s, "断了"));
+                    eq(1, f.logins());
+                    s.quit();
+                }
+            });
+            g.test("没人要就断开歇着，有人要马上接着读；歇过的挡位和车门重新听", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    f.log("vt_avm.380992..0", "slog", "[VTHMI_SetVehclDoorSts][3178]DriverDoorSts:1,LHRDoorSts:0,PsngrDoorSts:0,RHRDoorSts:0,TrunkDoorSts:0");
+                    Sim s = linked(f);
+                    Cockpit c = s.app();
+                    await("连上了", 4000, () -> c.live.get("dFL") != null && "P".equals(c.truth.text(Sig.GEAR, c.pf.up())));
+                    eq(1, f.logins());
+                    c.onUi(() -> { c.onBackground(); return null; });
+                    Thread.sleep(1300);
+                    eq(1, f.logins());
+                    s.machine.advance(Needs.KEEP);
+                    await("退出登录", 4000, () -> f.logins() == 0);
+                    eq("没有画面要用，先歇着", c.sources().get(QnxFeed.LABEL).state);
+                    yes(c.truth.last(Sig.GEAR) == null && c.live.get("gear") == null, "挡位还留着");
+                    Thread.sleep(1200);
+                    eq(0, f.logins());
+                    // 歇着的时候门关上了，挡位换了，日志里都还有
+                    s.machine.advance(Needs.KEEP * 2);
+                    f.log("vt_avm.380992..0", "slog", "[VTHMI_SetVehclDoorSts][3178]DriverDoorSts:0,LHRDoorSts:0,PsngrDoorSts:0,RHRDoorSts:0,TrunkDoorSts:0");
+                    f.log("PRO.1654907", "PRO", "broadcast 4259857,0 5 ;  ");
+                    long from = System.nanoTime();
+                    // 手机来更新：先等到知道车停没停
+                    yes(c.truth.parked(c.pf.up()) == null, "歇着还知道车停没停");
+                    c.rouse();
+                    eq(false, c.truth.parked(c.pf.up()));
+                    eq("停好车、挂 P 挡以后再换", c.holdUpdate());
+                    yes(System.nanoTime() - from < 4_000_000_000L * SLOW, "醒得太慢");
+                    await("门关着", 2000, () -> Long.valueOf(0).equals(c.live.get("dFL")));
+                    // 手机看着，一直读；不看了又歇
+                    s.machine.advance(Needs.KEEP);
+                    Thread.sleep(1500);
+                    eq(1, f.logins());
+                    s.machine.advance(Needs.PHONE);
+                    await("又歇了", 4000, () -> f.logins() == 0);
+                    c.onUi(() -> { c.onForeground(); return null; });
+                    await("回到应用，马上接着读", 4000, () -> "D".equals(c.truth.text(Sig.GEAR, c.pf.up())));
+                    s.quit();
+                }
+            });
+            g.test("还没找准水平：投着画面就先开着定位和姿态找，不管画面用不用", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    Sim s = linked(f);
+                    Cockpit c = s.app();
+                    SimPlatform pf = s.platform();
+                    c.onUi(() -> { c.foregroundOnly(false); c.project("cluster", c.target("cluster").id, true); c.confirm("cluster"); c.onBackground(); return null; });
+                    for (int i = 0; i < 24; i++) { c.stat("cluster", Json.map("need", "")); c.feed(Sig.SPEED, 0, QnxParser.SRC, QnxParser.PRIO); s.machine.advance(1500); Thread.sleep(60); }
+                    yes(pf.gps && pf.tilt, "没接着找 " + pf.gps + " " + pf.tilt);
+                    c.onUi(() -> { c.stopByHand("cluster", "不看了"); return null; });
+                    for (int i = 0; i < 24; i++) { s.machine.advance(1500); Thread.sleep(60); }
+                    yes(!pf.gps && !pf.tilt, "没有画面了还开着 " + pf.gps + " " + pf.tilt);
+                    s.quit();
+                }
+            });
+            g.test("投着的画面用得到才开定位和姿态；日志说不出车速，定位顶上；手机来看就全开", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    File dir = tmp();
+                    new File(dir, "app").mkdirs();
+                    new com.cockpitlab.core.guard.Prefs(new File(dir, "app/settings.json")).set("levelAuto", PoseTests.found());
+                    Sim s = linked(f, dir);
+                    Cockpit c = s.app();
+                    SimPlatform pf = s.platform();
+                    // 快进的时候日志的时刻跟不上，车速直接给
+                    Runnable speed = () -> c.feed(Sig.SPEED, 0, QnxParser.SRC, QnxParser.PRIO);
+                    await("连上了", 4000, () -> "P".equals(c.truth.text(Sig.GEAR, c.pf.up())));
+                    yes(pf.gps && pf.tilt, "应用开着，没有全开");
+                    c.onUi(() -> { c.foregroundOnly(false); c.project("cluster", c.target("cluster").id, true); c.confirm("cluster"); c.onBackground(); return null; });
+                    c.stat("cluster", Json.map("need", "tilt"));
+                    // 一直有车速，过半分钟只剩姿态开着
+                    for (int i = 0; i < 24; i++) { speed.run(); s.machine.advance(1500); Thread.sleep(120); }
+                    yes(pf.tilt && !pf.gps, "定位没关 " + pf.gps + " " + pf.tilt);
+                    eq(1, f.logins());
+                    c.stat("cluster", Json.map("need", "gps rpm"));
+                    await("定位马上开", 2000, () -> pf.gps);
+                    for (int i = 0; i < 24; i++) { speed.run(); s.machine.advance(1500); Thread.sleep(120); }
+                    yes(pf.gps && !pf.tilt, "姿态没关 " + pf.gps + " " + pf.tilt);
+                    c.stat("cluster", Json.map("need", ""));
+                    for (int i = 0; i < 24; i++) { speed.run(); s.machine.advance(1500); Thread.sleep(120); }
+                    yes(!pf.gps && !pf.tilt, "都没关 " + pf.gps + " " + pf.tilt);
+                    // 日志里没有车速了
+                    s.machine.advance(6000);
+                    await("定位顶上", 3000, () -> pf.gps);
+                    yes(!pf.tilt, "姿态也开了");
+                    for (int i = 0; i < 24; i++) { speed.run(); s.machine.advance(1500); Thread.sleep(120); }
+                    yes(!pf.gps, "又有了，定位没关");
+                    // 车在走，定位先开着：日志断了两秒就由它接上。停稳一分多钟再关
+                    for (int i = 0; i < 24; i++) { c.feed(Sig.SPEED, 40, QnxParser.SRC, QnxParser.PRIO); s.machine.advance(1500); Thread.sleep(60); }
+                    yes(pf.gps, "开着车定位没开");
+                    c.pose.fix(38, 90, 50);
+                    eq(40.0, speed(s));
+                    s.machine.advance(2500);
+                    c.pose.fix(38, 90, 50);
+                    eq(38.0, speed(s));
+                    for (int i = 0; i < 70; i++) { speed.run(); s.machine.advance(1500); Thread.sleep(60); }
+                    yes(!pf.gps, "停了一分多钟，定位没关");
+                    // 手机打开实时画面
+                    c.need(Needs.ALL, Needs.PHONE);
+                    await("全开", 3000, () -> pf.tilt && c.needed(Needs.BUS));
+                    s.quit();
+                }
+            });
+            g.test("刚醒还不知道挡位：定位说的 0 不算停好，要更新、要记水平的先等一下", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    Sim s = linked(f);
+                    Cockpit c = s.app();
+                    await("连上了", 4000, () -> c.truth.text(Sig.GEAR, c.pf.up()) != null);
+                    c.onUi(() -> { c.onBackground(); return null; });
+                    s.machine.advance(Needs.KEEP);
+                    await("歇着", 4000, () -> f.logins() == 0);
+                    f.wipe();
+                    s.machine.advance(5000);
+                    c.onUi(() -> { c.onForeground(); return null; });
+                    c.feed(Sig.SPEED, 0, "定位", 5);
+                    eq(null, c.truth.parked(c.pf.up()));
+                    eq("正在看车停好没有，过几秒再点", c.holdUpdate());
+                    eq("正在看车停好没有，过几秒再点", c.pose.levelNow());
+                    await("连上了", 4000, () -> f.ran.get(f.ran.size() - 1).equals(MORE + " -W"));
+                    c.feed(Sig.SPEED, 0, "定位", 5);
+                    eq(null, c.truth.parked(c.pf.up()));
+                    f.log("avasSvr.1753217", "slog", STOOD);
+                    await("停好了", 3000, () -> Boolean.TRUE.equals(c.truth.parked(c.pf.up())));
+                    eq(null, c.holdUpdate());
+                    s.quit();
+                }
+            });
+            g.test("连不上、断了：用中文说，原话只写进日志", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    Sim s = linked(f);
+                    await("连上了", 4000, () -> s.app().live.get("gear") != null);
+                    f.dropAll();
+                    await("断了", 4000, () -> !says(s, "断了：").isEmpty());
+                    for (var l : s.app().box.after(0, 1000)) if (l.msg.startsWith("实车数据：")) yes(!l.msg.matches(".*[a-z]{3}.*"), l.msg);
+                    s.quit();
+                }
+                Sim s = new Sim(tmp(), UiTests.SCREENS);
+                s.onStart = c -> c.qnxLink(true);
+                s.start();
+                await("连不上", 20000, () -> s.app().sources().get(QnxFeed.LABEL).state.equals("连不上仪表系统。车机刚开机时要等一会儿，会自动再试"));
+                await("日志里有原话", 1000, () -> says(s, "连不上：").contains("onnect"));
+                s.quit();
+            });
             g.test("后起的程序看不到：听不见就重新接，越等越久", () -> {
-                String p = pro("4194329,0 7.500000"), a = avas("EPB value:0"), x = "Dec 29 18:31:10.197                     HMI.471110                  HMI      0  x";
+                String p = pro("4194329,0 7.500000"), a = clst("EPB, value: 0"), x = "Dec 29 18:31:10.197                     HMI.471110                  HMI      0  x";
                 QnxFeed.Ears e = new QnxFeed.Ears(0);
                 for (int t = 100; t < 100000; t += 100) yes(!e.deaf(t % 200 == 0 ? p : a, t), "都在说话也重接 " + t);
                 // PRO 不说了：20 秒后重接一次，再过 40 秒、80 秒
@@ -638,9 +985,9 @@ final class LiveTests {
             });
             g.test("虚拟车开起来，页面跟着变", () -> {
                 doit(at, "{\"do\":\"scene\",\"id\":\"highway\"}");
-                Map<String, Object> v = until(at, "车速上来", 25000, x -> num(x, "speed") > 20 && x.containsKey("gear") && x.containsKey("tgt") && x.containsKey("odo"));
+                Map<String, Object> v = until(at, "车速上来", 25000, x -> num(x, "speed") > 20 && x.containsKey("gear") && x.containsKey("odo"));
                 yes(String.valueOf(((List<?>) v.get("gear")).get(0)).startsWith("D"), "挡位 " + v.get("gear"));
-                for (String k : new String[]{"power", "output", "steer", "soc", "fuel", "odo", "volt", "eng", "hyb", "mode", "four", "tgt", "dFL"}) yes(v.containsKey(k), "没有 " + k);
+                for (String k : new String[]{"power", "output", "steer", "soc", "fuel", "odo", "volt", "eng", "hyb", "mode", "four", "dFL"}) yes(v.containsKey(k), "没有 " + k);
                 until(at, "动力表动了", 15000, x -> num(x, "output") > 3);
                 until(at, "发动机转起来，转速和油门从总线上来", 25000, x -> num(x, "eng") == 2 && num(x, "rpm") > 1000 && num(x, "pedal") > 1 && num(x, "torque") > 5);
             });
@@ -697,7 +1044,7 @@ final class LiveTests {
                 yes(d.mkdirs(), "建不了 " + d);
                 StringBuilder b = new StringBuilder();
                 // 前一段要长过重新连上的时间
-                for (int i = 0; i < 400; i++) b.append("Q ").append(i * 20).append(' ').append(avas("ESP_FD2_VehSpd value:" + (i < 350 ? "33.500000" : "44.500000"))).append('\n');
+                for (int i = 0; i < 400; i++) b.append("Q ").append(i * 20).append(' ').append(pro("65537,0 " + (i < 350 ? "33.500000" : "44.500000"))).append('\n');
                 Files.writeString(f.toPath(), b);
                 Replay r = new Replay(q, f, 0, null);
                 try {
@@ -706,6 +1053,10 @@ final class LiveTests {
                     eq("两段", r.state().get("id"));
                     eq("", r.state().get("error"));
                 } finally { r.stop = true; }
+                // 录下的车速是挂着 P 跑的，应用不再信这个 P。重新上电，挡位会再说一遍
+                doit(at, "{\"set\":{\"power\":0}}");
+                Thread.sleep(300);
+                doit(at, "{\"set\":{\"power\":1}}");
             });
             g.test("网页要几块摄像头：照它的大小给，只热着的没有画面，不要了就收掉", () -> {
                 doit(at, "{\"do\":\"scene\",\"id\":\"park\"}");
@@ -770,7 +1121,7 @@ final class LiveTests {
         File d = new File(dir, name);
         yes(d.mkdirs(), "建不了 " + d);
         StringBuilder b = new StringBuilder();
-        for (int i = 0; i < lines; i++) b.append("Q ").append(i * 20).append(' ').append(avas("ESP_FD2_VehSpd value:33.500000")).append('\n');
+        for (int i = 0; i < lines; i++) b.append("Q ").append(i * 20).append(' ').append(pro("65537,0 33.500000")).append('\n');
         Files.writeString(new File(d, "timeline.txt").toPath(), b);
     }
 

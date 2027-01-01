@@ -13,6 +13,8 @@ Soft.probe(function () {
   if (edit) window.moving = () => st.moving();
   /* 停着没事时一秒看十次，不看的预览一秒四次。数据要一直取，断了三秒外面会当这一页死了 */
   const next = () => { const ms = window.held ? 250 : edit ? window.calm || 0 : st.idle && !still ? 100 : 0; if (ms > 20) setTimeout(tick, ms); else requestAnimationFrame(tick); };
-  let on = 0; function tick() { next(); if (window.held) return; Live.frame(); if (Live.set && !own) st.config(Live.set); if (Live.set) st.mapOk = !!Live.set.mapOk; if (!own && !Live.set) return; st.frame(); if (!on) { on = 1; if (!edit && window.Bridge && Bridge.ready) Bridge.ready(); } } requestAnimationFrame(tick);
+  /* 测画面快慢的时候，仪表放正在测的那个主题，也不自己降帧 */
+  let was = null, test = null; const mine = () => { const a = Live.set, b = s === 'cluster' && a.bench; st.test = !!b; if (b && was !== a) { test = Object.assign({}, a, {theme: b, cluster: ''}); st.slow = false; } was = a; return b ? test : a; };
+  let on = 0; function tick() { next(); if (window.held || !st.due()) return; Live.frame(); if (Live.set && !own) st.config(mine()); if (Live.set) st.mapOk = !!Live.set.mapOk; if (!own && !Live.set) return; st.frame(); if (!on) { on = 1; if (!edit && window.Bridge && Bridge.ready) Bridge.ready(); } } requestAnimationFrame(tick);
   if (!edit) setInterval(() => { if (window.Bridge && Bridge.stat) Bridge.stat(JSON.stringify(Object.assign(st.stat(), {view: st.view, theme: s === 'hud' ? Live.set && Live.set.hud : st.id, board: st.board.items.length, tris: st.car ? st.car.tris : 0, soft: (Soft.two ? 2 : 0) + (Soft.three ? 3 : 0), wall: (st.wallError || '').slice(0, 80), err: st.glError || st.wallError || '', need: st.need().join(' ')}))); }, 2000);
 });

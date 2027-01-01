@@ -44,8 +44,16 @@ final class MapCast {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Map<String, Show> shows = new HashMap<String, Show>();
     private MediaProjection p;
+    /** 系统里没有截屏确认框。坦克400 的车机就没有 */
+    final boolean none;
 
-    MapCast(App app, Cockpit c) { this.app = app; this.c = c; }
+    MapCast(App app, Cockpit c) {
+        this.app = app;
+        this.c = c;
+        none = page(manager().createScreenCaptureIntent()) == null;
+    }
+
+    private ResolveInfo page(Intent i) { return app.getPackageManager().resolveActivity(i, 0); }
 
     private MediaProjectionManager manager() { return (MediaProjectionManager) app.getSystemService(Context.MEDIA_PROJECTION_SERVICE); }
 
@@ -63,13 +71,13 @@ final class MapCast {
 
     /** 画面里有地图、授权还留着：不打扰人，自己接上 */
     void quiet() {
-        if (p != null || !kept()) return;
+        if (p != null || none || !kept()) return;
         app.startActivity(new Intent(app, MapConsentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
     }
 
     Intent consent() {
         Intent i = manager().createScreenCaptureIntent();
-        ResolveInfo r = app.getPackageManager().resolveActivity(i, 0);
+        ResolveInfo r = page(i);
         c.box.step("导航", "要截屏授权：" + (r == null ? "系统没有这一页" : r.activityInfo.packageName + "/" + r.activityInfo.name + "，打开方式 " + r.activityInfo.launchMode) + (kept() ? "，以前允许过" : ""));
         return i;
     }

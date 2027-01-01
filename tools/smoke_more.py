@@ -341,7 +341,8 @@ def boot(c, q, me):
     up = time.time()
     emu.screens('tank400')
     c = smoke.link(120)
-    say(wait(lambda: state(c)['state'] == 'on', 60, 1), '重启后没人碰，仪表自己投上', str(state(c)))
+    # 用着用着重启的，应用会多等一会儿：启动一分钟后才投
+    say(wait(lambda: state(c)['state'] == 'on', 100, 1), '重启后没人碰，仪表自己投上', str(state(c)))
     note(f'屏接上后 {time.time() - up:.0f} 秒投上')
     say(not re.search(CAR + '/.MainActivity', sh('dumpsys activity activities | grep mResumedActivity')), '没有自己打开界面')
     say(wait(lambda: signals(c).get('gear') == 'P', 30), '实车数据也接上了', str(signals(c)))

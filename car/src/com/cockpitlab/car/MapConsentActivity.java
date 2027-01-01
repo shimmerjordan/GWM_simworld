@@ -7,6 +7,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import com.cockpitlab.core.Cockpit;
+
 /**
  * 透明的一页：向系统要一次“截取屏幕”，拿到结果就关。
  * 有的车机把确认框开在别的任务里，框还没点就先回一个“取消”。遇到这种，等框关了再要一次。
@@ -35,7 +37,7 @@ public final class MapConsentActivity extends Activity {
         at = SystemClock.elapsedRealtime();
         tries++;
         try { startActivityForResult(cast.consent(), MapCast.ASK); }
-        catch (RuntimeException e) { cast.failed("这台车机没有截屏确认框，地图画面用不了", e); finish(); }
+        catch (RuntimeException e) { cast.failed(Cockpit.NO_MAP, e); finish(); }
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {

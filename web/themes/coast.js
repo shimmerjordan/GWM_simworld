@@ -9,11 +9,18 @@
   const up = z => z >= 0 ? 132 * (1 - Math.exp(-z / 48)) : Math.max(-36, z * 2.4), stars = D => !D.over ? 0 : Math.min(5, 1 + Math.floor((D.spd - D.limit) / 10));
   /* 一句话里几种颜色，居中，太长就整句压窄 */
   function say(g, parts, x, y, size, max) { const w = parts.map(p => P2.w(g, p[0], size, T)), all = w.reduce((a, b) => a + b, 0), k = Math.min(1, max / all); g.save(); g.translate(x - all * k / 2, y); g.scale(k, 1); let q = 0; parts.forEach((p, i) => { P2.t(g, p[0], q, 0, size, p[1], L({a: 'l', line: [K, 7]})); q += w[i]; }); g.restore(); }
+  /* 停着又没别的要说时，底下那句说电用到哪去了。变得勤，单独一块 */
+  const rest = (D, S) => D.pw.id === 'use' && D.us.on && !D.warn.length && D.gear !== 'R' && !S.nav();
+  /* 一行：左边名字右边数，底下一条；z 是零在几成的地方，k 是 −1 到 1 */
+  function row(g, y, q, u, z, k, col) {
+    const t = q[2] ? GN : WH; P2.t(g, q[1], X0, y, 21, q[2] ? GN : '#ffe9f4', L({a: 'l'})); P2.rich(g, q[0] + ' ' + u, X0 + PW, y - 1, 31, t, {a: 'r', num: I, zh: T, line: [K, 6], small: 20});
+    g.fillStyle = K; g.fillRect(X0 - 3, y + 14, PW + 6, 15); g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(X0, y + 17, PW, 9); const x = X0 + PW * z, w = (k < 0 ? z : 1 - z) * PW * k; g.fillStyle = k < 0 ? GN : col; g.fillRect(Math.min(x, x + w), y + 17, Math.abs(w), 9); if (z) { g.fillStyle = WH; g.fillRect(x - 1.5, y + 13, 3, 17); }
+  }
   const cut = (s, n) => s && s.length > n ? s.slice(0, n - 1) + '…' : s || '';
   Theme('coast', {
     name: '海岸', tip: '日落海滨大道，小地图加星级', color: '#ff8a5c', window: {x: 640, y: 130, w: 640, h: 440},
     need: ['gps'],
-    car: {box: [590, 118, 740, 602], look: {sky: '#6a4a9a', hor: '#ffb48a', gnd: '#2a1a30', key: '#ffc79a', keyDir: [-.5, .42, -.62], box: 1.1, exposure: 1.15, shadow: .92}, cam: {yaw: .56, pitch: .11, dist: 13.5, fov: .449, hor: .2857}},
+    car: {box: [652, 150, 616, 534], look: {sky: '#6a4a9a', hor: '#ffb48a', gnd: '#2a1a30', key: '#ffc79a', keyDir: [-.5, .42, -.62], box: 1.1, exposure: 1.15, shadow: .92}, cam: {yaw: .56, pitch: .11, dist: 13.5, fov: .4, hor: .2622}},
     wall: {pic: 'wall.webp', over: 0},
     /* 字底下压一层很淡的暗，天多亮都看得清 */
     base(g) { const p = (x0, x1, y0, h, a) => { const q = P2.lg(g, x0, 0, x1, 0, ['rgba(16,8,34,0)', [.45, 'rgba(16,8,34,' + a * .72 + ')'], 'rgba(16,8,34,' + a + ')']); g.fillStyle = q; g.fillRect(Math.min(x0, x1), y0, Math.abs(x1 - x0), h); }; p(1180, 1920, 0, 720, .58); p(720, 0, 0, 720, .34); },
@@ -29,21 +36,21 @@
       /* 右上：钟、绿色的总里程 */
       P2.t(g, D.clock, 1682, 204, 44, WH, N({a: 'r', max: 200})); P2.t(g, (D.odo == null ? '-------' : ('0000000' + Math.round(D.odo)).slice(-7)) + ' km', 1708, 250, 36, GN, N({a: 'r', max: 270})); P2.t(g, '本次 ' + P2.n(D.trip, 1), 1708, 288, 21, WH, L({a: 'r'})); P2.t(g, D.air, 1572, 288, 21, '#ffd9c2', L({a: 'r'}));
       /* 右下：现在的路、挡位、模式。中间夹着方向盘加热的小牌子，开着时上下让开一点 */
-      if (D.nav.cur) P2.t(g, D.nav.cur, 1654, 436, 24, '#ffe2c4', L({a: 'r', max: 300})); P2.t(g, D.pw.name, 1336, 470, 19, '#f3dcea', L({a: 'l'})); P2.t(g, q ? q + (D.gearN || '') : '--', 1336, D.steerHeat ? 545 : 552, 62, q === 'R' ? RD : YE, N({a: 'l', max: 92})); P2.t(g, (D.mode || '--') + ' · ' + (D.four || '--') + ' · ' + (D.hyb || '--'), 1336, D.steerHeat ? 615 : 610, 21, WH, L({a: 'l', max: 196})); P2.t(g, 'km/h', 1652, 612, 24, WH, N({a: 'r', line: [K, 5]}));
+      if (D.nav.cur) P2.t(g, D.nav.cur, 1654, D.split ? 342 : 396, 24, '#ffe2c4', L({a: 'r', max: 300})); P2.t(g, q ? q + (D.gearN || '') : '--', 1336, D.steerHeat ? 545 : 552, 62, q === 'R' ? RD : YE, N({a: 'l', max: 92})); P2.t(g, (D.mode || '--') + ' · ' + (D.four || '--') + ' · ' + (D.hyb || '--'), 1336, D.steerHeat ? 615 : 610, 21, WH, L({a: 'l', max: 196})); P2.t(g, 'km/h', 1652, 612, 24, WH, N({a: 'r', line: [K, 5]}));
       radio(g, D);
       /* 底下一句话：提醒最先，其次怎么走 */
       const Y = 618; if (w.length) { P2.icon(g, 'warn', 960 - Math.min(330, P2.w(g, w.slice(0, 3).join('，'), 27, T) / 2) - 26, Y - 1, 28, YE); say(g, [[w.slice(0, 3).join('，'), YE]], 960, Y, 27, 640); }
       else if (q === 'R') say(g, n && n.icon === 'rear' ? [['倒车，后方 ', WH], [n.dist.toFixed(1) + ' m', n.dist < .5 ? RD : YE]] : [['倒车', WH]], 960, Y, 27, 640);
       else if (n) say(g, [[P2.dist(n.dist) + '后', WH], [WAY[n.icon] || '继续走', YE], [n.road ? '，进入 ' : '', WH], [cut(n.road, 14), '#8fe0ff']], 960, Y, 27, 660);
-      else if (D.acc.on) say(g, [['巡航 ', WH], [P2.n(D.acc.set) + ' km/h', GN]], 960, Y, 27, 640); else if (D.range != null) say(g, [['总续航 ', WH], [P2.n(D.range) + ' km', GN]], 960, Y, 27, 640);
+      else if (D.acc.on) say(g, [['巡航 ', WH], [P2.n(D.acc.set) + ' km/h', GN]], 960, Y, 27, 640); else if (D.range != null && !rest(D, S)) say(g, [['总续航 ', WH], [P2.n(D.range) + ' km', GN]], 960, Y, 27, 640);
     },
     fast: [
       {box: [M.x - 1, M.y - 1, M.w + 2, M.h + 2], key: (D, S) => { const n = way(D, S); return 'm' + (D.heading == null ? '' : P2.step(D.heading, .5)) + (n ? '|' + n.icon + '|' + P2.step(Math.min(n.dist, 260), 2) : ''); }, draw: map},
-      /* 动力：左边绿的是回收，右边往粉里走 */
-      {box: [X0 - 6, 454, PW + 12, 52], key: D => D.pw.text + D.pw.u + P2.step(D.pw.on ? D.pw.k : 0, 1 / 320), draw(g, D) {
-        const k = D.pw.on ? D.pw.k : 0, z = X0 + PW * .3; g.fillStyle = K; g.fillRect(X0 - 3, 486, PW + 6, 16); g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(X0, 489, PW, 10); if (k < 0) { g.fillStyle = GN; g.fillRect(z + k * PW * .3, 489, -k * PW * .3, 10); } else { g.fillStyle = k > .7 ? PK : OR; g.fillRect(z, 489, k * PW * .7, 10); } g.fillStyle = WH; g.fillRect(z - 1.5, 485, 3, 18);
-        P2.t(g, D.pw.text + ' ' + D.pw.u, X0 + PW, 470, 21, WH, L({a: 'r', max: 200}));
-      }},
+      /* 动力：转速一条，电功率一条，左边绿的是往电池里充；纯电和停着时只有一条 */
+      {box: [X0 - 6, 364, PW + 12, 48], key: D => D.split ? D.rp.text + ',' + P2.step(D.rp.k, 1 / 320) : '', draw: (g, D, S) => row(g, 382, [D.rp.text, '转速'], 'rpm', 0, Math.max(D.rp.k, S.sweep), D.rp.k > 5 / 6 ? RD : OR)},
+      {box: [X0 - 6, 414, PW + 12, 48], key: D => (D.split ? P2.el(D) + ',' + P2.step(D.el.k, 1 / 200) : P2.pw(D) + ',' + P2.step(D.pw.on ? D.pw.k : 0, 1 / 220)), draw(g, D, S) { const s = D.split, k = S.sweep > 0 ? S.sweep : s ? D.el.k : D.pw.on ? D.pw.k : 0; row(g, 432, s ? P2.el(D) : P2.pw(D), s ? 'kW' : D.pw.u, 1 / 3, k, k > .7 ? PK : OR); }},
+      {box: [X0 - 6, 468, PW + 12, 32], key: D => (P2.facts(D)[0] || []).join(), draw(g, D) { const f = P2.facts(D)[0]; P2.t(g, f[0], X0, 485, 21, '#ffe9f4', L({a: 'l'})); P2.rich(g, (f[1] + ' ' + f[2]).trim(), X0 + PW, 484, 27, WH, {a: 'r', num: I, zh: T, line: [K, 6], small: 20}); }},
+      {box: [620, 596, 680, 44], key: (D, S) => rest(D, S) ? P2.facts(D).slice(1).join() : '', draw(g, D) { const l = []; P2.facts(D).slice(1).forEach((f, i) => l.push([(i ? '，' : '') + f[0] + ' ', WH], [(f[1] + ' ' + f[2]).trim(), YE])); say(g, l, 960, 618, 27, 660); }},
       {box: [1436, 490, 252, 122], key: D => D.kmh + (D.over ? '!' : ''), draw(g, D) { P2.t(g, D.kmh, 1562, 552, 104, D.over ? RD : WH, N({max: 190, line: [K, 11]})); }},
       {box: [1420, 128, 230, 48], key: D => { const n = stars(D); return n + (P2.flash('coast', n ? 'over' : '', D.t) ? '*' : ''); }, draw(g, D) { const n = stars(D), hot = P2.flash('coast', n ? 'over' : '', D.t); for (let i = 0; i < 5; i++) star(g, 1444 + i * 45, 152, i < n, hot); }}
     ]

@@ -104,7 +104,7 @@ final class CarLink implements ServiceConnection {
         } catch (Exception | LinkageError e) {
             Throwable t = cause(e);
             c.box.crash("连接车辆接口", t);
-            c.linkState("连不上：" + t.getClass().getSimpleName());
+            c.linkState("连不上车辆服务");
         }
     }
 

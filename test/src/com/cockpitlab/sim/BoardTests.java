@@ -93,6 +93,19 @@ final class BoardTests {
                 for (String k : new String[]{"hudNav", "hudCustom", "clusterCustom", "clusterZones", "zoneFrame"}) yes(!w.containsKey(k), "还留着 " + k);
                 s.quit();
             });
+            g.test("0.6 存下的“背景动起来”关掉一次，别的不动；自己再打开就留着", () -> {
+                File dir = tmp(), f = new File(dir, "app/settings.json");
+                f.getParentFile().mkdirs();
+                Files.write(f.toPath(), "{\"web\":{\"theme\":\"rider\",\"motion\":true}}".getBytes(StandardCharsets.UTF_8));
+                Sim s = new Sim(dir, UiTests.SCREENS);
+                s.start();
+                eq("rider false", s.app().web().get("theme") + " " + s.app().web().get("motion"));
+                s.app().web(Json.map("motion", true));
+                s.quit();
+                s.start();
+                eq(true, s.app().web().get("motion"));
+                s.quit();
+            });
             g.test("改排法、存成模板、删掉；换回模板时自己改过的还在", () -> {
                 Sim s = UiTests.sim();
                 PageApi api = new PageApi(s.app());

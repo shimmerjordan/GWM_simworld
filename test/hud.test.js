@@ -1,4 +1,4 @@
-/* node --test test/hud.test.js  HUD 的模板让不让得开原厂的字，平时和原厂只留车速限速时都查。无需车机或网络。 */
+/* node --test test/hud.test.js  HUD 的模板让不让得开原厂的字，平时和原厂只留车速限速时都查；再把每个模板画一遍，看写了什么、多大、挤不挤。无需车机或网络。 */
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -6,10 +6,11 @@ const {readFileSync} = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const c = vm.createContext({document: {createElement: () => ({getContext: () => null}), fonts: {load() {}, check: () => true}}});
+let clock = 60000;
+const c = vm.createContext({performance: {now: () => clock}, document: {createElement: () => ({getContext: () => null}), fonts: {load() {}, check: () => true}}});
 c.window = c;
-for (const f of ['draw', 'parts', 'factory', 'templates']) vm.runInContext(readFileSync(path.join(__dirname, '../web/js', f + '.js'), 'utf8'), c, {filename: f + '.js'});
-const {Templates, Factory, Parts, P2} = vm.runInContext('({Templates, Factory, Parts, P2})', c), BOX = Factory.BOX;
+for (const f of ['live', 'draw', 'skin', 'parts', 'hudparts', 'factory', 'templates']) vm.runInContext(readFileSync(path.join(__dirname, '../web/js', f + '.js'), 'utf8'), c, {filename: f + '.js'});
+const {Templates, Factory, Parts, P2, Live} = vm.runInContext('({Templates, Factory, Parts, P2, Live})', c), BOX = Factory.BOX;
 
 const ids = Templates.list('hud').map(t => t.id), plain = x => JSON.parse(JSON.stringify(x));
 const set = (o = {}) => Object.assign({hud: 'clean', hudMid: true, hudX: 0, hudY: 0, hudZoom: 1}, ...Object.keys(BOX).map(k => ({[k]: BOX[k][0]})), o);
@@ -84,6 +85,136 @@ test('自己拼的排法不跟着换；网页不认识的组件丢掉', () => {
   for (const w of ['cluster', 'hud']) for (const t of Templates.list(w)) for (const mid of [false, true]) for (const q of Templates.get(w, t.id, set({hudMid: mid})).items) assert.ok(Parts.all[q.k], t.id + ' 用了没有的组件 ' + q.k);
 });
 
+/* ---------------------------------------------------------------- 画出来是什么样 */
+/* 只记字的画笔：写了什么、在哪、多高、多宽、什么颜色。汉字一个字宽，别的按半个多一点算，1 窄一些，和真字体差不多。一位一位写的数连起来记成一段，head 是头一位的中间 */
+function pen() {
+  const said = [], keep = [], me = {said, marks: 0, font: '10px x', fillStyle: '', globalAlpha: 1, m: [1, 0, 1, 0], textAlign: 'left'}, size = () => +/([\d.]+)px/.exec(me.font)[1];
+  const wide = t => [...t].reduce((a, q) => a + (/[\u2e80-\uffff]/.test(q) ? 1 : /[. ·:]/.test(q) ? .25 : q === '1' ? .34 : .52), 0) * size();
+  Object.assign(me, {
+    save() { keep.push([me.m.slice(), me.font, me.fillStyle, me.globalAlpha, me.textAlign]); }, restore() { [me.m, me.font, me.fillStyle, me.globalAlpha, me.textAlign] = keep.pop(); },
+    translate(x, y) { me.m[1] += me.m[0] * x; me.m[3] += me.m[2] * y; }, scale(x, y) { me.m[0] *= x; me.m[2] *= y; }, measureText: t => ({width: wide(t)}),
+    fillText(t, x, y) {
+      me.marks++; const mid = me.textAlign === 'center', w = wide(t) * Math.abs(me.m[0]), q = {t, x: me.m[1] + me.m[0] * x - (mid ? w / 2 : 0), y: me.m[3] + me.m[2] * y, z: size() * Math.abs(me.m[2]), w, col: me.fillStyle, a: me.globalAlpha, mid}, p = said[said.length - 1]; q.head = q.x + w / 2;
+      if (mid && p && p.mid && p.y === q.y && p.z === q.z && Math.abs(q.x - p.x - p.w) < q.z * .3) { p.t += t; p.w = q.x + w - p.x; } else said.push(q);
+    }, fill() { me.marks++; }, stroke() { me.marks++; }, fillRect() { me.marks++; },
+    createLinearGradient: () => ({addColorStop() {}}), createRadialGradient: () => ({addColorStop() {}})
+  });
+  return new Proxy(me, {get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => { o[k] = v; return true; }});
+}
+const S = {which: 'hud', sweep: 0, nav: () => Live.D.nav.on ? Live.D.nav : null};
+/* 演示第 26 秒在路上、有导航，再改掉几项。走 2 秒，等数稳下来 */
+const no = s => s.split(' ').reduce((o, k) => Object.assign(o, {[k]: null}), {}), noNav = no('navIcon navDist navRoad navCur navLeft navTime navNext navAll navExit navRound navLamps lanes tmc light lights cam section sapa');
+function drive(fix, scene = '') {
+  Live.demo(true, scene); Live.at = 26; Live.fix = Object.assign({speed: 80}, fix); Live.step = .1;
+  for (let i = 0; i < 20; i++) { clock += 100; Live.frame(); }
+  return Live.D;
+}
+/* 车上什么数都没来 */
+function silent() {
+  Live.demo(false); Live.fix = null; clock += 1e6; Live.apply({now: clock, link: 0, v: {}, clear: true, set: {}});
+  for (let i = 0; i < 20; i++) { clock += 100; Live.frame(); }
+}
+const park = (use, fix) => drive(Object.assign({}, noNav, {speed: 0, gear: 'P', rpm: 0, eng: 0, use}, fix));
+const GO = {
+  油电都在用: {rpm: 1850, eng: 2, output: 32, power: 18.4}, 发动机停着: {rpm: 0, eng: 0, output: 12, power: 26.3}, 转得慢: {rpm: 850, eng: 2, output: 5, power: 3}, 地板油: {rpm: 5200, eng: 2, output: 100, power: 118},
+  回收: {rpm: 0, eng: 0, output: -18, power: -12.4}, 边开边充: {rpm: 1650, eng: 2, output: 18, power: -6.2}
+}, STOP = {停着: {k: 'park', kw: 2.63, ac: 2.1, kwh: .84, min: 35, left: 16}, 停了很久: {k: 'park', kw: .4, ac: 0, kwh: 12.84, min: 900}, 发动机在充: {k: 'park', kw: -5.2, kwh: 1.1, min: 20}};
+const draw = (it, L) => { const g = pen(); Parts.draw(g, it, Live.D, L.skin, L.c, S); return g; };
+const power = (w, h, s, skin = 'clean') => draw({k: 'power', x: 0, y: 0, w, h, p: {s}}, {skin, c: ''}).said, all = l => l.map(q => q.t).join(' ');
+/* 模板里放“动力”的每种大小 */
+const sizes = () => { const o = {}; for (const id of ids) for (const hudMid of [false, true]) { const l = Templates.get('hud', id, set({hudMid})); for (const q of l.items) if (q.k === 'power') o[[q.w, q.h, q.p && q.p.s || 'bar', l.skin]] = 1; } return Object.keys(o).map(k => k.split(',')).map(k => [+k[0], +k[1], k[2], k[3]]); };
+
+test('三个数：数怎么变，单位都不挪；往回充不写负号，“回收”只写一次', () => {
+  assert.ok(sizes().length >= 8);
+  for (const [w, h, s, skin] of sizes()) {
+    const who = JSON.stringify([w, h, s, skin]); let was = null;
+    for (const k in GO) {
+      drive(GO[k]); const l = power(w, h, s, skin), at = ['rpm', '%', 'kW'].map(u => l.filter(q => q.t === u).map(q => [Math.round(q.x), Math.round(q.y)]).join()), t = all(l);
+      assert.ok(at.every(Boolean), k + ' 少了一个数：' + t + ' ' + who);
+      if (was) assert.deepEqual(at, was, k + ' 的单位挪了 ' + who); was = at;
+      assert.ok(!/-/.test(t), '写了负号：' + t);
+      assert.equal(t.split('回收').length - 1, k === '回收' ? 1 : 0, k + '：' + t);
+      assert.equal(/充/.test(t), k === '边开边充', k + '：' + t);
+    }
+  }
+});
+
+test('数在变时，每一位都在原地', () => {
+  for (const [w, h, s, skin] of sizes()) {
+    const at = [2000, 2100, 1100, 1750, 2450].map(rpm => { drive({rpm, eng: 2, output: 32, power: 18.4}); const q = power(w, h, s, skin).find(q => q.t === '' + rpm); assert.ok(q, rpm + ' 没写 ' + [w, h, s, skin]); return +q.head.toFixed(1); });
+    assert.deepEqual(at, at.map(() => at[0]), '头一位挪了 ' + [w, h, s, skin]);
+  }
+});
+
+test('纯电只写两个数，没有空着的转速；车上没给转速的，不写推算的', () => {
+  for (const [w, h, s, skin] of sizes()) {
+    drive({hyb: 1, rpm: 0, eng: 0, output: 9, power: 13});
+    const t = all(power(w, h, s, skin)); assert.ok(/输出/.test(t) && /\b9\b/.test(t) && /13/.test(t) && !/rpm|转速/.test(t), t);
+  }
+  drive({rpm: null, eng: 2, output: 30, power: 5}); for (let i = 0; i < 40; i++) { clock += 100; Live.frame(); }
+  assert.ok(Live.D.rpmEst > 0, '这一条要在能推算时查'); assert.ok(!/rpm|转速/.test(all(power(380, 29, 'bar'))));
+});
+
+test('停在 P 挡看用电，充电时看充了多少', () => {
+  for (const [w, h, s, skin] of sizes()) {
+    const say = use => { park(use); return all(power(w, h, s, skin)); };
+    let t = say(STOP.停着); for (const q of ['2.6', '2.1', '0.84', 'kWh']) assert.ok(t.includes(q), q + ' 没写：' + t); if (w > 108) for (const q of ['空调', '用了'].concat(w > 300 || h >= 60 ? '现在' : [])) assert.ok(t.includes(q), q + ' 没写：' + t);
+    t = say(STOP.发动机在充); assert.ok(/充/.test(t) && t.includes('5.2') && !/-|现在|空调/.test(t), t);
+    t = say({k: 'charge', kw: -52.31, kwh: 18.42, min: 22}); for (const q of ['52.3', '18.4', '71', '%']) assert.ok(t.includes(q), q + ' 没写：' + t); assert.ok(!/-|空调/.test(t), t);
+  }
+});
+
+test('以前放得小的“动力”也排得下，数不挤在一起', () => {
+  for (const [w, h] of [[150, 28], [212, 24], [288, 28], [78, 78], [120, 90], [200, 66], [300, 66], [90, 40]]) for (const s of ['bar', 'num']) for (const fix of Object.keys(GO).map(k => GO[k]).concat(Object.keys(STOP).map(k => STOP[k]))) {
+    if (fix.k) park(fix); else drive(fix);
+    const l = power(w, h, s); assert.ok(l.length >= 2, '什么都没写 ' + [w, h]);
+    for (const a of l) {
+      assert.ok(a.x >= -1.5 && a.x + a.w <= w + 1.5, a.t + ' 出了框 ' + [w, h, s] + ' ' + all(l));
+      for (const b of l) if (a !== b && Math.abs(a.y - b.y) < 6) assert.ok(a.x + a.w <= b.x + .5 || b.x + b.w <= a.x + .5, a.t + ' 压着 ' + b.t + ' ' + [w, h, s] + ' ' + all(l));
+    }
+    /* 太小的框里写不下“回收”，至少是绿的 */
+    if (fix === GO.回收) assert.ok(w < 200 && l.some(q => q.t === 'kW' && q.col === '#4fe3a4') || /回收|充/.test(all(l)), '看不出是往回充 ' + [w, h, s] + ' ' + all(l));
+  }
+});
+
+test('每个模板在每种情况下：字够大、够亮，没有数就空着，同一处不画两样', () => {
+  const states = [];
+  for (const nav of [0, 1]) for (const dir of [0, 1]) for (const lane of [0, 1]) for (const warn of [0, 1]) for (const still of [0, 1]) {
+    if (lane && !nav) continue; const f = Object.assign({}, nav ? {} : noNav, lane ? {} : {lanes: null}, dir ? {} : {heading: null}, warn ? {dT: 1, tp0: 170} : {cam: null});
+    states.push([JSON.stringify({nav, dir, lane, warn, still}), () => still ? drive(Object.assign(f, {speed: 0, gear: 'P', rpm: 0, eng: 0, use: STOP.停着})) : drive(Object.assign(f, GO.油电都在用))]);
+  }
+  states.push(['什么数都没有', silent]);
+  for (const [what, go] of states) {
+    go();
+    for (const id of ids) for (const hudMid of [false, true]) {
+      const l = Templates.get('hud', id, set({hudMid})), on = [];
+      for (const it of l.items) {
+        const g = draw(it, l), who = id + ' 的 ' + it.k + '，' + (hudMid ? '大' : '平时') + '，' + what;
+        for (const q of g.said) {
+          assert.ok(q.z >= (/\d/.test(q.t) ? 17.95 : 15.95), '字小了：' + q.t + ' ' + q.z.toFixed(1) + '，' + who);
+          assert.ok(!/--|没有|undefined|NaN|null/.test(q.t), '没有数还写：' + q.t + '，' + who);
+          const a = /rgba\(.*,([\d.]+)\)/.exec(q.col); assert.ok(!a || a[1] >= .85, '字暗了：' + q.t + ' ' + q.col + '，' + who);
+        }
+        if (g.marks) on.push(it);
+      }
+      for (const a of on) for (const b of on) if (a.i < b.i || on.indexOf(a) < on.indexOf(b)) assert.ok(!hits(a, [b.x, b.y, b.w, b.h], 3), id + '：' + a.k + ' 和 ' + b.k + ' 画在一处，' + (hudMid ? '大' : '平时') + '，' + what);
+    }
+  }
+});
+
+test('自己往 HUD 上加哪个组件、哪种样式，没有数都是空着', () => {
+  silent(); const wrong = [];
+  for (const k of Parts.ids) for (const [s] of Parts.all[k].styles) { const [w, h] = Parts.all[k].size.h, t = draw({k, x: 0, y: 0, w, h, p: {s}}, {skin: 'clean', c: ''}).said.map(q => q.t); if (t.some(q => /--|没有|undefined|NaN|null/.test(q))) wrong.push(k + ' ' + s + '：' + t.join(' ')); }
+  assert.deepEqual(wrong, []);
+});
+
+test('让位、出来、换词的那一刻都会重画', () => {
+  const key = p => Parts.all.power.key(Live.D, p, S), num = {s: 'num', rest: 'alert'};
+  drive({cam: null}); const a = key(num), b = key({only: 'park'}); drive({cam: null, dT: 1}); assert.notEqual(key(num), a); assert.equal(key({only: 'park'}), b);
+  park(STOP.停着); assert.notEqual(key({only: 'park'}), b);
+  drive(Object.assign({cam: null}, GO.边开边充)); const c = key(num); assert.equal(Live.D.el.word, '充电'); Live.D.el.word = ''; assert.notEqual(key(num), c);
+});
+
 test('示意的原厂 HUD：照实拍的位置画；两个显示都关掉，车速和限速挪到框的中间', () => {
   /* 记下每段字写在屏上哪里 */
   const said = []; let at = [0, 0]; const g = new Proxy({}, {get: (_, k) => (x, y) => { if (k === 'save' || k === 'restore') at = [0, 0]; if (k === 'translate') at = [x, y]; }, set: () => true});
@@ -98,11 +229,11 @@ test('示意的原厂 HUD：照实拍的位置画；两个显示都关掉，车�
   assert.ok(Math.abs(x[0] + x[2] - 480) < .1 && x[0] - half >= b[0] && x[2] + half <= b[0] + b[2], '三位数的车速出了框：' + x);
   /* 预览照设置里的框画 */
   Factory.use(set({hudBoxX: 210, hudBoxY: 150}));
-  const s = Factory.from({spd: 88, limit: 60, cars: []}), box = [140, 95, 140, 110];
+  const s = Factory.from({spd: 88, limit: 60}), box = [140, 95, 140, 110];
   assert.equal(s.in.hudDrv + s.in.hudNavi, 0);
   said.length = 0; at = [0, 0];
   Factory.hudOver(g, s);
   for (const q of said) assert.ok(q[1] > box[0] && q[1] < box[0] + box[2] && q[2] > box[1] && q[2] < box[1] + box[3], '不在框里：' + q);
   Factory.use(set({hudMid: false}));
-  assert.equal(Factory.from({spd: 1, cars: []}).in.hudDrv, 1);
+  assert.equal(Factory.from({spd: 1}).in.hudDrv, 1);
 });

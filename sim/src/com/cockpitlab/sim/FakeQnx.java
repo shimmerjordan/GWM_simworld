@@ -44,10 +44,16 @@ public final class FakeQnx implements Closeable {
     private final Map<String, String> files = new TreeMap<>();
     private final Map<String, Double> car = new ConcurrentHashMap<>();
     private final List<Tail> tails = new CopyOnWriteArrayList<>();
-    /** 一个跟着读的人。who 不是 null 就只给这几个程序的 */
-    private record Tail(BlockingQueue<String> q, Set<String> who) { }
+    /** 一个跟着读的人。who 是开始时就在的程序，some 是他挑的几份，不是 null 才管用 */
+    private record Tail(BlockingQueue<String> q, Set<String> who, Set<String> some) {
+        boolean takes(String proc) { return (who == null || who.contains(proc)) && (some == null || some.contains(name(proc))); }
+    }
+
+    private static String name(String proc) { return proc.replaceAll("\\..*", ""); }
     /** 每个程序的日志各存各的，和真车一样：话多的程序冲不掉话少的 */
     private final Map<String, ArrayDeque<Row>> rings = new HashMap<>();
+    /** 每个程序开始写日志的时刻。有人跟着读，就先补一遍 */
+    private final Map<String, String> born = new java.util.LinkedHashMap<>();
     private long rows;
     private final AtomicInteger logins = new AtomicInteger();
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
@@ -77,10 +83,14 @@ public final class FakeQnx implements Closeable {
     volatile int pace;
     /** slog2info 不认 -b */
     volatile boolean noPick;
+    /** 挑着跟（-b 和 -W 一起用）会怎样：refuse 不认，mute 不出声，end 倒一遍旧的就完了，old 先倒一遍旧的再跟；空的是好的 */
+    volatile String mix = "";
     /** 正在倒的日志不理 Ctrl+C，倒完才停 */
     volatile boolean stubborn;
     /** 跟着读只看得到开始时已经写过日志的程序，和真车一样 */
     volatile boolean late;
+    /** 那边的钟比这边快多少毫秒 */
+    volatile long skew;
     /** 没有录像程序的车 */
     volatile boolean noCam;
 
@@ -182,8 +192,12 @@ public final class FakeQnx implements Closeable {
     private static final ThreadLocal<SimpleDateFormat> STAMP = ThreadLocal.withInitial(() -> new SimpleDateFormat("MMM dd HH:mm:ss.SSS", Locale.US));
 
     /** 程序名、缓冲区名各占一栏，右对齐 */
-    private static String row(String proc, String buf, String text) {
-        StringBuilder b = new StringBuilder(STAMP.get().format(new Date()));
+    private String row(String proc, String buf, String text) { return row(stamp(), proc, buf, text); }
+
+    private String stamp() { return STAMP.get().format(new Date(System.currentTimeMillis() + skew)); }
+
+    private static String row(String stamp, String proc, String buf, String text) {
+        StringBuilder b = new StringBuilder(stamp);
         for (int i = proc.length(); i < 31; i++) b.append(' ');
         b.append(proc);
         for (int i = buf.length(); i < 21; i++) b.append(' ');
@@ -195,22 +209,24 @@ public final class FakeQnx implements Closeable {
 
     private void push(String proc, String l) {
         synchronized (rings) {
+            born.putIfAbsent(proc, l.substring(0, 19));
             ArrayDeque<Row> q = rings.computeIfAbsent(proc, k -> new ArrayDeque<>());
             q.add(new Row(rows++, l));
             if (q.size() > 1500) q.poll();
         }
-        for (Tail t : tails) if (t.who == null || t.who.contains(proc)) t.q.offer(l);
+        for (Tail t : tails) if (t.takes(proc)) t.q.offer(l);
     }
 
     /** 放一行录下来的实车日志：时刻换成现在。live 为 false 时只进缓冲，不实时往外送 */
     void replay(String l, boolean live) {
         if (l.length() < 20) return;
-        String t = STAMP.get().format(new Date()) + l.substring(19), proc = t.substring(19).trim();
+        String t = stamp() + l.substring(19), proc = t.substring(19).trim();
         int k = proc.indexOf(' ');
         if (k < 0) return;
         proc = proc.substring(0, k);
         if (live) { push(proc, t); return; }
         synchronized (rings) {
+            born.putIfAbsent(proc, l.substring(0, 19));
             ArrayDeque<Row> q = rings.computeIfAbsent(proc, x -> new ArrayDeque<>());
             q.add(new Row(rows++, l));
             if (q.size() > 1500) q.poll();
@@ -223,7 +239,7 @@ public final class FakeQnx implements Closeable {
     /** 已经写下的日志，最旧的在前。some 是只要哪几份，null 是全部 */
     private List<String> history(Set<String> some) {
         List<Row> a = new ArrayList<>();
-        synchronized (rings) { rings.forEach((k, q) -> { if (some == null || some.contains(k.replaceAll("\\..*", ""))) a.addAll(q); }); }
+        synchronized (rings) { rings.forEach((k, q) -> { if (some == null || some.contains(name(k))) a.addAll(q); }); }
         a.sort(java.util.Comparator.comparingLong(Row::n));
         List<String> o = new ArrayList<>(a.size());
         if (some == null) for (int i = 0; i < bulk; i++) o.add(row("watchdog.49188", "slog", "SIM_ONLY other program, line " + i + ", nothing the app needs from here"));
@@ -241,6 +257,9 @@ public final class FakeQnx implements Closeable {
         for (int i = 0; !closed; i++) {
             try { Thread.sleep(100); } catch (InterruptedException e) { return; }
             if (driven) continue;
+            // 实车上着电时 CLST 每秒都写，PRO 隔一两秒
+            if (i % 10 == 0) log("CLST.614474", "CLST", "SIM_ONLY alive");
+            if (i % 15 == 0) log("PRO.1650808", "PRO", "onSubscribe SIM_ONLY alive");
             if (spam) for (int k = 0; k < 3; k++) log("avasSvr.1753217", "slog", "[onBroadcast][507]onBroadcast msg_code:" + new int[]{38084352, 36779904, 10555376}[k] + ".");
             if (i % 50 == 0) log("GAUGE.614475", "GAUGE", "ProcessNewEnergy energyPre.PowerPointer 100 energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent "
                     + Math.round(get("soc")) + " energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254");
@@ -491,10 +510,17 @@ public final class FakeQnx implements Closeable {
         }
 
         int cmd(String c) throws IOException, InterruptedException {
-            if (c.equals("slog2info -W")) {
+            boolean pick = c.startsWith("slog2info -b ") && c.endsWith(" -W") && !noPick && !mix.equals("refuse");
+            if (c.equals("slog2info -W") || pick) {
+                Set<String> some = pick ? Set.of(c.substring(13, c.length() - 3).split(",")) : null;
+                if (pick && (mix.equals("end") || mix.equals("old"))) dump(history(some));
+                if (pick && mix.equals("end")) return 0;
                 BlockingQueue<String> q = new LinkedBlockingQueue<>();
                 Tail me;
-                synchronized (rings) { me = new Tail(q, late ? Set.copyOf(rings.keySet()) : null); }
+                synchronized (rings) {
+                    me = new Tail(q, late ? Set.copyOf(rings.keySet()) : null, pick && mix.equals("mute") ? Set.of() : some);
+                    for (Map.Entry<String, String> e : born.entrySet()) if (some == null || some.contains(name(e.getKey()))) q.add(row(e.getValue(), e.getKey(), "", "-----ONLINE-----"));
+                }
                 tails.add(me);
                 try {
                     while (!intr && !gone) {
@@ -513,7 +539,7 @@ public final class FakeQnx implements Closeable {
             if (c.equals("uname -a")) o.add("QNX sim 7.0.0 2026/01/01-00:00:00EST SA8155P_v3.0 aarch64le");
             else if (c.equals("date")) o.add(new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy", Locale.US).format(new Date()));
             else if (c.equals("slog2info")) o.addAll(history(null));
-            else if (c.startsWith("slog2info -b ") && !noPick) o.addAll(history(Set.of(c.substring(13).split(","))));
+            else if (c.startsWith("slog2info -b ") && !c.endsWith(" -W") && !noPick) o.addAll(history(Set.of(c.substring(13).split(","))));
             // 实车上不认的选项就是这么回的
             else if (c.startsWith("slog2info -")) { o.add("Error with argument '" + c.charAt(11) + "'"); o.add(""); o.add("To get help, type \"use slog2info\""); rc = 1; }
             else if (c.equals("pidin ar")) {

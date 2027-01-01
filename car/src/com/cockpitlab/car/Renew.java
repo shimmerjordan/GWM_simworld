@@ -21,7 +21,11 @@ final class Renew extends Self {
     @Override public String app() { return "car"; }
     @Override public String recall(String k) { return c.prefs.str("up." + k, ""); }
     @Override public void keep(String k, String v) { c.prefs.set("up." + k, v.isEmpty() ? null : v); }
-    @Override public String hold() { return c.holdUpdate(); }
+    @Override public String hold() {
+        // 在更新自己的线程上，等得起
+        c.rouse();
+        return c.holdUpdate();
+    }
     @Override public void log(String s, boolean bad) { if (bad) c.box.warn("更新", s); else c.box.info("更新", s); }
 
     @Override public String use(final File f, Release r, CarClient.Progress pr) throws Exception {

@@ -110,6 +110,10 @@ public final class Reports {
         }
         for (Map.Entry<String, Object> x : Json.obj(m.get("sources")).entrySet()) s.append(x.getKey()).append("：").append(x.getValue()).append('\n');
         for (Object o : Json.arr(m.get("findings"))) s.append(o).append('\n');
+        String how = Json.str(Json.obj(m.get("last")), "how", "");
+        if (!how.isEmpty()) s.append(how).append('\n');
+        List<Object> l = Json.arr(m.get("smooth"));
+        if (!l.isEmpty()) s.append(Json.str(Json.obj(l.get(l.size() - 1)), "say", "")).append('\n');
         return s.toString();
     }
 

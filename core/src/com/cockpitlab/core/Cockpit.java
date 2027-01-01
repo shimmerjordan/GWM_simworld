@@ -8,7 +8,10 @@ import com.cockpitlab.core.gfx.Painter;
 import com.cockpitlab.core.guard.Guard;
 import com.cockpitlab.core.guard.Prefs;
 import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.log.Bench;
 import com.cockpitlab.core.log.BlackBox;
+import com.cockpitlab.core.log.LastRun;
+import com.cockpitlab.core.log.Smooth;
 import com.cockpitlab.core.net.DebugApi;
 import com.cockpitlab.core.net.Discovery;
 import com.cockpitlab.core.net.FileBox;
@@ -18,13 +21,15 @@ import com.cockpitlab.core.net.Pairing;
 import com.cockpitlab.core.net.Reports;
 import com.cockpitlab.core.sig.Amap;
 import com.cockpitlab.core.sig.BusFeed;
+import com.cockpitlab.core.sig.Energy;
 import com.cockpitlab.core.sig.Live;
+import com.cockpitlab.core.sig.Needs;
+import com.cockpitlab.core.sig.Pose;
 import com.cockpitlab.core.sig.QnxFeed;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.SignalStore;
 import com.cockpitlab.core.sig.Song;
 import com.cockpitlab.core.sig.SteerHeat;
-import com.cockpitlab.core.sig.Tilt;
 import com.cockpitlab.core.theme.Layout;
 import com.cockpitlab.core.theme.Looks;
 import com.cockpitlab.core.theme.MediaBox;
@@ -85,6 +90,13 @@ public final class Cockpit {
     public final CenterUi ui;
     /** 网页画面用的实时数据 */
     public final Live live;
+    private final Energy energy = new Energy();
+    /** 车头朝哪、车身斜多少 */
+    public final Pose pose;
+    /** 上次是怎么结束的 */
+    public final LastRun past;
+    private final Smooth smooth = new Smooth(new File("/"));
+    private final Bench bench = new Bench();
 
     private final HttpServer http;
     private final Discovery discovery = new Discovery();
@@ -117,14 +129,19 @@ public final class Cockpit {
         box = new BlackBox(new File(pf.dir(), "logs"), new BlackBox.Clock() {
             @Override public long wall() { return p.wall(); }
         });
+        past = new LastRun(new File(pf.dir(), "alive.json"), box, pf);
         prefs = new Prefs(new File(pf.dir(), "settings.json"));
         guard = new Guard(prefs, pf, Theme.CLUSTER, Theme.HUD);
+        held = twice();
         themes = new ThemeStore(new File(pf.dir(), "themes"));
         media = new MediaBox(new File(pf.dir(), "garage/media"), prefs);
         theme = themes.orDefault(prefs.str("theme", "rings"));
         pairing = new Pairing(prefs);
         live = new Live(run);
         live.load(memory());
+        energy.load(spent(), pf.up(), pf.wall());
+        pose = new Pose(this);
+        calm();
         upgradeWeb();
         live.settings(web());
         files.root("inbox", "收到的文件", pf.inbox(), true);
@@ -163,6 +180,8 @@ public final class Cockpit {
         sig.setDemo(false);
         if (prefs.bool("demo", false)) prefs.set("demo", false);
         live.settings(web());
+        spedAt = pf.up();
+        needs.ask(front ? Needs.ALL : Needs.LOG, pf.up(), Needs.KEEP);
         if (prefs.bool("debug", false)) debug(true);
         if (prefs.bool("carlink", false)) carLink(true); else linkSource();
         // 没让它断开过就一直连着，上车就有实车数据
@@ -173,6 +192,7 @@ public final class Cockpit {
         takeOver();
         spawn("cockpit-tick", new Runnable() { @Override public void run() { loop(); } });
         spawn("cockpit-disk", new Runnable() { @Override public void run() { disk(); } });
+        spawn("cockpit-past", new Runnable() { @Override public void run() { past.tell(); } });
     }
 
     private static Thread spawn(String name, Runnable r) {
@@ -191,7 +211,8 @@ public final class Cockpit {
         if (qnxFeed.enabled()) qnxFeed.stop();
         if (carOn()) { pf.carLink(false); guard.end(Guard.LINK); }
         guard.quit();
-        remember();
+        remember(true);
+        past.bye(leaving ? "换了新版" : "正常退出");
         halt();
         box.step("退出", "正常退出");
         box.close();
@@ -205,6 +226,7 @@ public final class Cockpit {
     /** 现在不能换新版的原因，能换就是 null */
     public String holdUpdate() {
         if (Boolean.FALSE.equals(truth.parked(pf.up()))) return "停好车、挂 P 挡以后再换";
+        if (waking()) return WAKING;
         return cap.busy() ? "正在采集，采完再换" : null;
     }
 
@@ -279,6 +301,7 @@ public final class Cockpit {
         Thread t = spawn("cockpit-last", new Runnable() {
             @Override public void run() {
                 box.bad("看门狗", "界面 " + sec + " 秒没有响应，退出应用，让原车画面回来。卡在\n" + at);
+                past.bye("界面 " + sec + " 秒没有响应，自己退出了");
                 guard.leaving("界面 " + sec + " 秒没有响应");
             }
         });
@@ -293,18 +316,31 @@ public final class Cockpit {
         while (running) {
             box.flush();
             long up = pf.up(), slow = prefs.slowest();
-            if (up - lastSecond >= 1000) { lastSecond = up; guard.beat(); cams.tick(up); }
-            if (up - saved >= 30000) { saved = up; remember(); }
+            if (up - lastSecond >= 1000) { lastSecond = up; guard.beat(); cams.tick(up); alive(up); }
+            if (up - saved >= 30000) { saved = up; remember(false); }
             if (slow >= told * 2) { told = slow; box.warn("存储", "车机存储很慢，存一次设置花了 " + slow + " 毫秒"); }
             try { Thread.sleep(100); } catch (InterruptedException e) { return; }
         }
     }
 
+    /** 还活着，画得怎么样 */
+    private void alive(long up) {
+        long shown = 0;
+        for (Guard.Out o : guard.all()) if (live(o) && (shown == 0 || o.openedUp < shown)) shown = o.openedUp;
+        past.beat(up, shown);
+        String s = smooth.step(up, pf.wall(), shown > 0, qnxFeed.lines(), bus.heard());
+        if (s != null) box.info("流畅", s);
+    }
+
     private void second() {
+        look();
         qnxFeed.tick();
+        use(pf.up());
+        pose.second(pf.up());
         amap.tick(pf.up());
         if (oemHud.turned(Json.obj(prefs.raw("web")), live.get("hudFw"), pf.up())) live.settings(web());
         if (backAt > 0 && pf.up() - backAt > BACK_WAIT) { backAt = 0; comeBack(); }
+        if (bench.step(pf.up())) benchNext();
         for (String name : guard.tick()) {
             stopOut(name, "试投时间到，没有确认，已自动收回");
             ui.toast(Theme.join(Theme.screenName(name), "没有确认，已自动收回"));
@@ -344,9 +380,13 @@ public final class Cockpit {
     /** now 是这个值产生的时刻，不是收到的时刻 */
     public void feed(Sig s, double v, String src, int prio, long now) {
         cap.fed(s, v, src);
+        // 日志刚开始接，还不知道挡位：定位说的 0 先不算，等红灯也是 0
+        if (s == Sig.SPEED && v < 1 && prio <= 5 && qnxFeed.waking()) return;
         if (!truth.put(s, v, src, prio, now)) return;
         sig.put(s, v, src, prio, now);
         live.put(s.key, v, now);
+        if (s == Sig.SPEED) pose.moved(v, now);
+        if (s == Sig.POWER) energy.power(v, live.at("amp"));
         if (s == Sig.ODO) live.trip(now, pf.wall());
         if (s == Sig.TURN) cams.turned((int) v, now);
         if (s == Sig.SPEED && v >= 1 && sig.isDemo()) {
@@ -378,55 +418,26 @@ public final class Cockpit {
         }
     };
 
+    /** 电耗一秒算一次。日志断了就收回，免得停在旧数上 */
+    private void use(long now) {
+        Map<String, Object> m = now - live.link() < 6000 ? energy.tick(live, now) : null;
+        if (m != null) live.json("use", m, now); else if (live.get("use") != null) live.drop("use");
+    }
+
     private File memory() { return new File(pf.dir(), "last.json"); }
+    private File spent() { return new File(pf.dir(), "energy.json"); }
 
-    /** 油量、里程、胎压这些停车也要看的，记下来下次开机先用 */
-    private void remember() {
-        try { live.save(memory()); }
-        catch (IOException e) { box.warn("存储", "上次的油量和里程没有存下：" + e.getMessage()); }
-    }
+    private final Object saving = new Object();
 
-    // ------------------------------------------------------------ 姿态
-
-    private final Tilt tilt = new Tilt();
-
-    /** 重力方向，单位 m/s²，安卓传感器坐标 */
-    public void feedGravity(double x, double y, double z, String src) {
-        double p, r;
-        synchronized (tilt) {
-            double[] g = tilt.feed(x, y, z, pf.up());
-            if (!tilt.ready()) {
-                List<Object> a = Json.arr(prefs.raw("level"));
-                if (a.size() != 3 || !tilt.level(new double[]{num(a.get(0)), num(a.get(1)), num(a.get(2))})) {
-                    source("姿态", "有传感器。停在平地后点一下", "设为水平", level);
-                    return;
-                }
-            }
-            p = tilt.pitch(g);
-            r = tilt.roll(g);
+    /** 油量、里程、胎压这些停车也要看的，记下来下次开机先用。平时在写盘的线程上，退出时在界面线程上，不能一起写 */
+    private void remember(boolean last) {
+        synchronized (saving) {
+            pose.save(last);
+            try { live.save(memory()); }
+            catch (IOException e) { box.warn("存储", "上次的油量和里程没有存下：" + e.getMessage()); }
+            try { energy.save(spent(), pf.up(), pf.wall()); }
+            catch (IOException e) { box.warn("存储", "这次用的电没有存下：" + e.getMessage()); }
         }
-        source("姿态", src, "重设水平", level);
-        feed(Sig.PITCH, p, src, 5);
-        feed(Sig.ROLL, r, src, 5);
-    }
-
-    private final Runnable level = new Runnable() { @Override public void run() { ui.toast(levelNow()); } };
-
-    private static double num(Object o) { return o instanceof Number ? ((Number) o).doubleValue() : Double.NaN; }
-
-    /** 把现在的姿态记成水平。返回给用户看的话 */
-    public String levelNow() {
-        if (Boolean.FALSE.equals(truth.parked(pf.up()))) return "先停在平地、挂 P 挡再点";
-        synchronized (tilt) {
-            double[] g = tilt.current();
-            if (g == null) return "这台车机没有姿态传感器";
-            if (!tilt.level(g)) return "传感器读数不正常，没有记下";
-            List<Object> a = new ArrayList<Object>();
-            for (double v : g) a.add(Math.round(v * 1000) / 1000.0);
-            prefs.set("level", a);
-        }
-        box.step("姿态", "已记下水平位置");
-        return "已记下，现在算水平";
     }
 
     public void dropSource(String src) {
@@ -440,11 +451,34 @@ public final class Cockpit {
     public void demo(boolean on) {
         Boolean p = truth.parked(pf.up());
         if (on && Boolean.FALSE.equals(p)) { ui.toast("行驶中不能开演示数据"); return; }
+        if (on && waking()) { ui.toast(WAKING); return; }
+        if (!on) bench.stop();
         sig.setDemo(on);
         live.settings(web());
         for (Painter x : painters.values()) x.forget();
         box.step("数据", on ? "切到演示数据" : "切到实车数据");
     }
+
+    /** 测画面快慢，on 是开始，不然是停下。返回现在不能测的原因，空的就是好了 */
+    public String bench(boolean on) {
+        if (!on) { if (!bench.now().isEmpty()) demo(false); return ""; }
+        if (oldDraw() || !live(guard.out(Theme.CLUSTER))) return "先把仪表投上";
+        if (waking()) return WAKING;
+        Boolean p = truth.parked(pf.up());
+        if (!Boolean.TRUE.equals(p)) return p == null ? "还不知道车停好没有，先连上实车数据" : "停好车再测";
+        bench.start(Json.arr(Looks.all().get("theme")), pf.wall());
+        demo(true);
+        return "";
+    }
+
+    /** 换下一个主题。测完了，或者仪表收回了，就回到原来的画面 */
+    private void benchNext() {
+        if (bench.now().isEmpty()) box.info("流畅", bench.say());
+        if (bench.now().isEmpty() || !live(guard.out(Theme.CLUSTER)) || !Boolean.TRUE.equals(truth.parked(pf.up()))) demo(false);
+        else live.settings(web());
+    }
+
+    public Map<String, Object> benchFacts() { return bench.facts(); }
 
     // ------------------------------------------------------------ 车辆接口
 
@@ -470,7 +504,7 @@ public final class Cockpit {
         catch (RuntimeException e) {
             guard.end(Guard.LINK);
             box.crash("连接车辆接口", e);
-            source("车辆接口", "连不上：" + e.getMessage(), "再试", linkOn);
+            source("车辆接口", "连不上车辆服务", "再试", linkOn);
         }
     }
 
@@ -517,8 +551,72 @@ public final class Cockpit {
         source(BusFeed.LABEL, "已关掉");
     }
 
-    /** 有没有画面要用数据：应用开着，或者投着屏 */
-    public boolean watched() { return !away || anyLive(); }
+    // ------------------------------------------------------------ 谁要用数据
+
+    public static final String WAKING = "正在看车停好没有，过几秒再点";
+    private final Needs needs = new Needs();
+    /** 应用开在前面。页面上什么都能看，所以全要 */
+    private volatile boolean front = true;
+    /** 上次有准的车速是什么时候，上次看到车在走是什么时候 */
+    private long spedAt, wentAt = -WENT;
+    /** 停下这么久以后，才把定位关掉 */
+    private static final long WENT = 60000;
+
+    /** 开机时自己起来的，没有人打开应用。在 start 之前说 */
+    public void behind() { front = false; }
+
+    /** 这几样还有没有人要 */
+    public boolean needed(int what) { return needs.any(what, pf.up()); }
+
+    /** 投着的画面自己报了要用这个 */
+    public boolean shows(int what) { return needs.said(what); }
+
+    /** 这几样还要用 ms 毫秒。日志歇着的话马上接着读。任何线程 */
+    public void need(int what, long ms) {
+        needs.ask(what, pf.up(), ms);
+        qnxFeed.look();
+    }
+
+    /** 每秒看一次谁要用什么。没人要的，过半分钟停下。在界面线程上 */
+    private void look() {
+        long up = pf.up();
+        if (front || cap.busy()) needs.ask(Needs.ALL, up, Needs.KEEP);
+        for (Guard.Out o : guard.all()) if (live(o)) needs.ask(oldDraw() ? Needs.ALL : needs.of(o.name, up), up, Needs.KEEP); else needs.gone(o.name);
+        // 转向小窗要看转向灯，小窗里有车速，方向盘加热要看车停没停
+        if (cams.busy() || steerHeat.busy()) needs.ask(Needs.LOG, up, Needs.KEEP);
+        if (cams.gauge()) needs.ask(Needs.RPM, up, Needs.KEEP);
+        // 还没找准水平：有画面投着就一直找，前十公里左右的事
+        if (showing && pose.wants()) needs.ask(Needs.TILT | Needs.GPS, up, Needs.KEEP);
+        // 日志给不出车速的时候，拿定位的顶上。车在走就先开着它：日志一断马上接得上，不用等它找卫星
+        SignalStore.Val v = truth.last(Sig.SPEED);
+        if (v != null && up - v.at < 3000) {
+            if (v.prio > 5) spedAt = up;
+            if (v.num >= 1) wentAt = up;
+        }
+        if (needed(Needs.LOG) && (up - spedAt > 5000 || up - wentAt < WENT)) needs.ask(Needs.GPS, up, 5000);
+        qnxFeed.look();
+        pf.sense(needed(Needs.GPS), needed(Needs.TILT));
+    }
+
+    /** 投着的画面每两秒报一次自己的情况。任何线程 */
+    public void stat(String out, Map<String, Object> m) {
+        if (out.equals(Theme.CLUSTER)) wallNote(Json.str(m, "wall", ""));
+        smooth.stat(out, m);
+        bench.stat(out, m, pf.up());
+        int want = Needs.of(m.get("need"));
+        needs.told(out, want, pf.up());
+        need(want, Needs.KEEP);
+    }
+
+    /** 日志歇过、刚醒，车停没停还不知道。问“停好了吗”的都先等一下，不能当成停好了 */
+    public boolean waking() { return qnxFeed.waking() && truth.parked(pf.up()) == null; }
+
+    /** 手机来办事、换新版之前：叫醒日志，等到知道车停没停，最多五秒。不能在界面线程上调用 */
+    public void rouse() {
+        need(Needs.LOG, Needs.PHONE);
+        for (long to = pf.up() + 5000; waking() && pf.up() < to; )
+            try { Thread.sleep(50); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+    }
 
     private volatile boolean away;
     /** 离开应用时收回的屏，回到应用再投上 */
@@ -535,6 +633,7 @@ public final class Cockpit {
     /** 应用退到后台或关闭时由 Activity 调用 */
     public void onBackground() {
         away = true;
+        front = false;
         if (sig.isDemo()) demo(false);
         leave();
     }
@@ -542,11 +641,13 @@ public final class Cockpit {
     /** 应用回到前台时由 Activity 调用，把离开时收回的投回去。倒车影像盖住中控也算离开，不能每次都让人重新点 */
     public void onForeground() {
         away = false;
+        front = true;
+        look();
         back();
         // 这次开机还没投过：打开应用就投，不用再点
         if (greeted) return;
         greeted = true;
-        if (!autoEnabled()) return;
+        if (!autoEnabled() || held) return;
         for (Guard.Out o : guard.all()) if (o.state.equals(Guard.OFF) && !byHand(o.name)) lost.add(o.name);
         if (!lost.isEmpty()) backAt = pf.up() - BACK_WAIT + OPEN_WAIT;
     }
@@ -685,6 +786,7 @@ public final class Cockpit {
         try { state = guard.begin(out, s.id, s.sign(), truth.parked(pf.up()), saidParked); }
         catch (Guard.Refused r) { box.warn("投屏", who + "：没有投。" + r.getMessage()); throw r; }
         showing = true;
+        if (held) { held = false; prefs.set("held", null); }
         lost.remove(out);
         byHand(out, false);
         try { pf.open(out, s, overlay); }
@@ -776,10 +878,29 @@ public final class Cockpit {
     /** 开机后自动投。那块屏还没起来的，等它接上再投 */
     public void autoProject() {
         if (!autoEnabled() || guard.safeMode() || cap.busy()) return;
+        if (held) { box.warn("自动投屏", "投着屏的时候车机十分钟里重启了两次，这次开机不自己投，等人来点"); return; }
         for (Guard.Out o : guard.all()) {
             if (!o.state.equals(Guard.OFF) || byHand(o.name)) continue;
             if (picked(o.name) == null) lost.add(o.name); else again(o);
         }
+    }
+
+    /** 投着屏的时候车机重启，十分钟里两次，这次开机就不自己投，等人来点。说不准是不是画面引起的，先不碰它 */
+    private volatile boolean held;
+
+    public boolean held() { return held && !anyLive(); }
+
+    /** 开机后等多久再投。上次用着用着重启的，多等一会儿，让系统先忙完 */
+    public long autoWait() { return past.cut ? 60000 : 20000; }
+
+    /** 又重启了。记着是哪次开机，应用中间退出过也还算 */
+    private boolean twice() {
+        if (!past.cut) return pf.bootId().equals(prefs.str("held", ""));
+        List<Object> l = new ArrayList<Object>();
+        for (Object o : Json.arr(prefs.raw("cuts"))) if (o instanceof Number && Math.abs(pf.wall() - ((Number) o).doubleValue()) < 600000) l.add(o);
+        l.add(pf.wall());
+        prefs.set("cuts", l, "held", l.size() > 1 ? pf.bootId() : null);
+        return l.size() > 1;
     }
 
     /** 投着的屏断开了：车机休眠时会这样。记下来，它再接上时投回去 */
@@ -842,11 +963,18 @@ public final class Cockpit {
             "hudOem", "auto", "hudMid", false, "hudBoxX", 240, "hudBoxY", 140, "hudBoxW", 140, "hudBoxH", 110,
             "mediaSec", 8, "mediaFit", "cover", "mediaVer", "",
             "motion", false, "wallDim", 0, "photoSkin", "dial", "photoSrc", "one", "photoFx", "dust",
-            "wrap", "", "wrapSkin", "", "wrapHow", "full", "wrapSize", 1, "wrapX", 0, "wrapY", 0, "wrapFlip", false);
+            "wrap", "", "wrapSkin", "", "wrapHow", "full", "wrapSize", 1, "wrapX", 0, "wrapY", 0, "wrapFlip", false, "mods", "", "carView", "");
 
     private long mediaSeq;
     /** 原厂 HUD 现在显示什么，归它判断 */
     private final OemHud oemHud = new OemHud();
+
+    /** 0.6 默认让背景动，车机带不动。那时存下的关掉一次，想要再自己打开 */
+    private void calm() {
+        if (prefs.bool("calm", false)) return;
+        Map<String, Object> w = new LinkedHashMap<String, Object>(Json.obj(prefs.raw("web")));
+        if (w.remove("motion") == null) prefs.set("calm", true); else prefs.set("calm", true, "web", w);
+    }
 
     /** 0.5 及以前的设置换成现在的写法。换过一次就没有旧的键了 */
     private void upgradeWeb() {
@@ -915,9 +1043,12 @@ public final class Cockpit {
         m.put("clusterLayout", null);
         m.put("hudLayout", null);
         m.putAll(Json.obj(prefs.raw("web")));
-        m.put("demo", sig.isDemo() ? prefs.str("scene", "drive") : "");
+        // 测画面快慢的时候，仪表换成 bench 说的那个主题，演的都是行驶
+        m.put("bench", bench.now());
+        m.put("demo", !sig.isDemo() ? "" : bench.now().isEmpty() ? prefs.str("scene", "drive") : "drive");
         m.put("mapOk", mapOk);
-        m.put("mapMessage", mapMessage);
+        m.put("mapNone", pf.mapNone());
+        m.put("mapMessage", pf.mapNone() ? NO_MAP : mapMessage);
         m.put("mediaList", media.compact());
         oemHud.fill(m, live.get("hudFw"), pf.up());
         return m;
@@ -929,6 +1060,7 @@ public final class Cockpit {
         return web(Json.map("mediaVer", (++mediaSeq) + "-" + (pf.wall() % 1000000L)));
     }
 
+    public static final String NO_MAP = "这台车机的系统去掉了截屏确认框，地图画面用不了";
     private volatile boolean mapOk;
     private volatile String mapMessage = "";
     public void mapMessage(String value) {
@@ -1195,6 +1327,11 @@ public final class Cockpit {
         Reports.hide(m);
         m.put("settings", env);
         m.put("bus", bus.facts());
+        m.put("energy", energy.facts(pf.up()));
+        m.put("pose", pose.facts());
+        m.put("last", past.facts());
+        m.put("smooth", smooth.facts());
+        m.put("bench", bench.facts());
         m.put("slowestSaveMs", prefs.slowest());
         m.put("environment", pf.facts());
         m.put("time", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(new Date(pf.wall())));

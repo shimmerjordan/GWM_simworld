@@ -2,13 +2,13 @@
    中间一把俯仰梯，照真的坡度和侧倾动；有提醒时换成红牌 */
 'use strict';
 (function () {
-  const MT = '#dcfff4', M2 = 'rgba(196,255,236,.78)', M3 = 'rgba(196,255,236,.30)', AM = '#ffb640', RD = '#ff4a3a', BL = '#74d2ff', K = 'rgba(3,9,16,.86)', H = {f: F.hex}, T = {line: [K, 4]}, L = o => Object.assign({}, T, o), N = o => Object.assign({}, H, T, o);
+  const MT = '#dcfff4', M2 = 'rgba(196,255,236,.78)', M3 = 'rgba(196,255,236,.30)', AM = '#ffb640', RD = '#ff4a3a', BL = '#74d2ff', GN = '#7dffb8', K = 'rgba(3,9,16,.86)', H = {f: F.hex}, T = {line: [K, 4]}, L = o => Object.assign({}, T, o), N = o => Object.assign({}, H, T, o);
   /* 全景屏的接缝：竖的在 195、640、1280、1725，横的两条是弧线。中间那块正好是地图窗 */
   const arch = (x, k) => 290 + k * Math.sqrt(1 + Math.pow((x - 960) / 880, 2)), pane = (g, a, b, d) => { g.beginPath(); for (let i = 0; i < 18; i++) { const j = i < 9 ? i : 17 - i, x = a + (b - a) * j / 8; g[i ? 'lineTo' : 'moveTo'](x, i < 9 ? arch(x, -160) + d : arch(x, 280) - d); } g.closePath(); };
   Theme('suit', {
     name: '机甲舱', tip: '全景驾驶舱，带坡度和侧倾', color: '#7fe8d0', window: {x: 640, y: 130, w: 640, h: 440},
     need: ['tilt', 'gps'], wall: {pic: 'wall.webp', over: 0},
-    key: D => P2.key(D) + '|' + D.pw.id + '|' + D.title + '|' + D.nav.cur + '|' + JSON.stringify(D.doors) + '|' + P2.flash('suit', D.warn.join(), D.t) + '|' + other(D),
+    key: D => P2.key(D) + '|' + D.title + '|' + D.nav.cur + '|' + JSON.stringify(D.doors) + '|' + P2.flash('suit', D.warn.join(), D.t) + '|' + other(D),
     /* 左右两块屏压暗一点，字才看得清；往下淡掉，不盖住操纵杆 */
     base(g, D, S) {
       for (const q of [[199, 636], [1721, 1284]]) { const c = P2.spr('suB' + q[0], 1, 460, 620, c => { c.translate(-Math.min(q[0], q[1]) + 4, 0); pane(c, q[0], q[1], 4); c.fillStyle = P2.lg(c, q[0], 0, q[1], 0, ['rgba(3,8,20,.62)', [.7, 'rgba(3,8,20,.60)'], 'rgba(3,8,20,.46)']); c.fill(); pane(c, q[0] + (q[1] > q[0] ? 9 : -9), q[1] + (q[1] > q[0] ? -9 : 9), 13); c.strokeStyle = 'rgba(196,255,236,.26)'; c.lineWidth = 1.5; c.stroke(); c.globalCompositeOperation = 'destination-in'; c.fillStyle = P2.lg(c, 0, 0, 0, 620, ['#000', [.75, '#000'], [.84, 'rgba(0,0,0,0)'], 'rgba(0,0,0,0)']); c.fillRect(0, 0, 2000, 620); }); g.drawImage(c, Math.min(q[0], q[1]) - 4, 0); }
@@ -27,7 +27,7 @@
       /* 仪表罩上的横屏：先提醒，再怎么走 */
       const Y = 617, box = c => { g.fillStyle = c; g.fillRect(699, 598, 522, 38); }; if (w.length && m) { box(on ? RD : 'rgba(255,74,58,.28)'); P2.icon(g, 'warn', 724, Y, 28, on ? '#fff' : RD); P2.t(g, w.slice(0, 3).join('  '), 966, Y, 26, '#fff', {max: 450}); }
       else if (n) { P2.arrow(g, n.icon, 724, Y, 36, AM); const x = 752 + P2.t(g, n.icon === 'rear' ? n.dist.toFixed(1) + ' m' : P2.dist(n.dist), 752, Y, 31, AM, Object.assign({a: 'l', max: 130}, H)) + 14; P2.t(g, n.road, x, Y, 25, MT, {a: 'l', max: 1060 - x}); if (n.icon !== 'rear') { P2.t(g, other(D) ? D.title : D.nav.left != null ? '剩余 ' + P2.dist(D.nav.left) : D.nav.cur, 1212, Y, 20, M2, {a: 'r', max: 136}); } }
-      else { P2.t(g, '总续航 ' + P2.n(D.range) + ' km', 712, Y, 26, MT, {a: 'l', max: 250}); if (D.title) { P2.icon(g, 'note', 1000, Y, 22, M2); P2.t(g, D.title, 1212, Y, 21, M2, {a: 'r', max: 190}); } }
+      else if (!rest(D, S)) { P2.t(g, '总续航 ' + P2.n(D.range) + ' km', 712, Y, 26, MT, {a: 'l', max: 250}); if (D.title) { P2.icon(g, 'note', 1000, Y, 22, M2); P2.t(g, D.title, 1212, Y, 21, M2, {a: 'r', max: 190}); } }
       if (m) return;
       /* 提醒：中间一块红牌 */
       w.slice(0, 3).forEach((q, i) => { const y = 214 + i * 44; P2.poly(g, [[838, y - 19], [1094, y - 19], [1082, y + 19], [826, y + 19]]); g.fillStyle = on ? 'rgba(255,52,38,.92)' : 'rgba(120,16,12,.88)'; g.fill(); g.strokeStyle = '#ff8a7c'; g.lineWidth = 1.6; g.stroke(); P2.icon(g, 'warn', 854, y, 26, '#fff'); P2.t(g, q, 972, y + 1, 26, '#fff', {max: 200}); });
@@ -37,16 +37,26 @@
       {box: [770, 138, 380, 52], key: (D, S) => S.mapped || D.heading == null ? '' : P2.step(D.heading, .25) + '°', draw(g, D) { P2.poly(g, [[784, 140], [1136, 140], [1120, 188], [800, 188]]); g.fillStyle = 'rgba(3,8,20,.62)'; g.fill(); g.strokeStyle = M3; g.lineWidth = 1.5; g.stroke(); P2.compass(g, D, 960, 163, 300, MT, AM, N({size: 20, line: null})); }},
       {box: [715, 140, 490, 310], key: (D, S) => S.mapped || D.warn.length ? '' : D.tilt ? P2.step(D.pitchF, .25) + '|' + P2.step(D.rollF, .5) : '+', draw: ladder},
       {box: [380, 262, 248, 140], key: D => D.kmh + (D.over ? '!' : ''), draw(g, D) { P2.t(g, D.kmh, 504, 334, 126, D.over ? RD : MT, N({max: 212, line: [K, 8]})); }},
-      {box: [1290, 258, 304, 126], key: D => [D.pw.text, D.pw.u, D.pw.name, P2.step(D.pw.on ? D.pw.k : 0, 1 / 280)].join(), draw: push},
+      {box: [1296, 252, 296, 120], key: D => D.split ? '' : [P2.pw(D), P2.step(D.pw.on ? D.pw.k : 0, 1 / 200)].join(), draw: push},
+      {box: [1296, 244, 296, 56], key: D => D.split ? D.rp.text + ',' + P2.step(D.rp.k, 1 / 280) : '', draw: (g, D, S) => line(g, 265, [D.rp.text, '转速'], 'rpm', 0, Math.max(D.rp.k, S.sweep), D.rp.k > 5 / 6)},
+      {box: [1296, 300, 296, 58], key: D => D.split ? P2.el(D) + ',' + P2.step(D.el.k, 1 / 190) : '', draw: (g, D, S) => line(g, 321, P2.el(D), 'kW', 1 / 3, S.sweep || D.el.k, D.el.k > .9)},
+      {box: [1296, 366, 296, 34], key: D => (P2.facts(D)[0] || []).join(), draw(g, D) { const f = P2.facts(D)[0]; P2.t(g, f[0], 1304, 384, 20, MT, L({a: 'l'})); P2.rich(g, (f[1] + ' ' + f[2]).trim(), 1584, 383, 30, MT, {a: 'r', num: H, zh: H, line: [K, 5], small: 20}); }},
+      P2.strip({box: [699, 598, 522, 38], col: MT, size: 25, small: 18, num: H, zh: {}, on: (D, S) => rest(D, S)}),
       {box: [699, 598, 522, 38], key: (D, S) => S.boot < 1 ? 'b' + S.boot.toFixed(2) : '', draw(g, D, S) { g.fillStyle = '#04100f'; g.fillRect(699, 598, 522, 38); g.fillStyle = 'rgba(125,255,216,.34)'; g.fillRect(699, 598, 522 * S.boot, 38); P2.t(g, '自检 ' + Math.round(S.boot * 100) + '%', 960, 617, 25, MT); }}
     ]
   });
   /* 又有导航又有歌时，同一个位置六秒换一次；停着不换 */
   const other = D => D.nav.on && D.title && D.real > 1 ? Math.floor(D.t / 6) % 2 : 0;
-  /* 推力：往右推，往左收 */
+  /* 停着又没有导航时，横屏上写电用到哪去了 */
+  const rest = (D, S) => D.pw.id === 'use' && D.us.on && !S.nav() && !(S.mapped && D.warn.length);
+  /* 推力：一格一格的条，从零往右推，往左是在充电。z 是零在几成的地方 */
+  function gauge(g, y, h, z, k, hot) {
+    const X = 1304, W = 280, o = X + W * z, x = o + (k < 0 ? k * W * z : k * W * (1 - z)); g.fillStyle = 'rgba(4,14,20,.66)'; g.fillRect(X, y, W, h + 4); g.fillStyle = k < 0 ? GN : hot ? RD : AM; g.fillRect(Math.min(o, x), y + 2, Math.abs(x - o), h); g.fillStyle = '#fff'; g.fillRect(x - 2, y - 2, 4, h + 8); g.fillStyle = 'rgba(3,9,16,.8)'; for (let i = 1; i < 20; i++) g.fillRect(X + W * i / 20 - 1, y + 2, 2, h); if (z) { g.fillStyle = MT; g.fillRect(o - 1, y - 3, 2, h + 10); }
+  }
+  /* 混动时两行，一行一条：名字、数、单位，下面是条 */
+  function line(g, y, q, u, z, k, hot) { const c = q[2] ? GN : MT; P2.t(g, q[1], 1304, y, 20, c, L({a: 'l'})); P2.num(g, q[0], 1530, y - 1, 37, c, N({a: 'r', line: [K, 5]})); P2.t(g, u, 1538, y + 3, 22, c, N({a: 'l'})); gauge(g, y + 21, 9, z, k, hot); }
   function push(g, D, S) {
-    const p = D.pw, k = S.sweep > 0 ? S.sweep : p.on ? p.k : 0, X = 1304, W = 280, z = X + W * .3, x = z + (k < 0 ? k * W * .3 : k * W * .7); P2.t(g, p.text, 1494, 300, 68, k < -.02 ? BL : MT, N({max: 170, line: [K, 6]})); g.fillStyle = 'rgba(4,14,20,.66)'; g.fillRect(X, 350, W, 26); g.fillStyle = k < 0 ? BL : k > .8 ? RD : AM; g.fillRect(Math.min(z, x), 353, Math.abs(x - z), 20);
-    g.fillStyle = '#fff'; g.fillRect(x - 2, 348, 4, 30); g.fillStyle = 'rgba(3,9,16,.8)'; for (let i = 1; i < 20; i++) g.fillRect(X + W * i / 20 - 1, 353, 2, 20); g.fillStyle = M2; g.fillRect(z - 1, 346, 2, 34); P2.t(g, p.name, 1350, 284, 19, M2, L({max: 100})); P2.t(g, p.u, 1350, 312, 24, M2, N({max: 100}));
+    const p = D.pw, q = P2.pw(D), c = q[2] ? GN : MT; P2.t(g, q[1], 1304, 281, 22, c, L({a: 'l', max: 110})); P2.num(g, q[0], 1530, 300, p.id === 'rpm' ? 54 : 64, c, N({a: 'r', line: [K, 6]})); P2.t(g, p.u, 1538, 313, 24, c, N({a: 'l'})); gauge(g, 342, 18, .3, S.sweep > 0 ? S.sweep : p.on ? p.k : 0, p.k > .8);
   }
   /* 俯仰梯：中间一把细尺，跟着真的坡度和侧倾动 */
   function ladder(g, D) {

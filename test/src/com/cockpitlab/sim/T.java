@@ -86,6 +86,10 @@ final class T {
         CapTests.add();
         TellTests.add();
         LiveTests.add();
+        EnergyTests.add();
+        PoseTests.add();
+        RunTests.add();
+        BenchTests.add();
         BusTests.add();
         BoardTests.add();
         UpTests.add();

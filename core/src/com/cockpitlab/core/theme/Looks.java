@@ -16,7 +16,7 @@ public final class Looks {
     private static final String[] HUD = {"clean", "清晰", "mini", "极简", "navi", "导航", "map", "地图", "lyric", "歌词", "trail", "越野", "race", "赛道", "mecha", "机甲", "cat", "萌猫", "jade", "国风", "own", "自己拼的"};
     /** 摆了地图画面的模板：投着它们的时候，离开应用不能收画面 */
     private static final String CLUSTER_MAP = "navi", HUD_MAP = "map";
-    private static final String[] METER = {"auto", "跟随动力模式", "output", "动力输出 %", "power", "电功率 kW", "rpm", "转速"};
+    private static final String[] METER = {"auto", "自动", "output", "能量输出 %", "power", "电功率 kW", "rpm", "转速"};
     private static final String[] NAV = {"off", "不显示", "turn", "转向提示", "map", "地图画面"};
 
     private static final String[] PHOTO_SRC = {"one", "一张图片", "list", "图片视频轮播"};

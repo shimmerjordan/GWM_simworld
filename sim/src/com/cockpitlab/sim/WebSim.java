@@ -294,6 +294,8 @@ public final class WebSim implements HttpServer.Handler {
             case "paneMove" -> { if (sim.platform() != null) sim.platform().eyes.moved(Json.str(m, "where", ""), (int) Json.num(m, "x", 0), (int) Json.num(m, "y", 0)); }
             case "paneClose" -> { if (sim.platform() != null) sim.platform().eyes.closed(Json.str(m, "where", "")); }
             case "cam" -> place(Json.str(m, "out", ""), Json.arr(m.get("list")));
+            // 副屏的画面报的情况，车上是 WebOut 收的
+            case "stat" -> app().stat(Json.str(m, "out", ""), Json.obj(m.get("stat")));
             case "cams" -> {
                 sim.machine.cams = Json.bool(m, "none", false) ? List.of() : SimEyes.FOUR;
                 sim.machine.camAllowed = Json.bool(m, "allow", true);
@@ -342,7 +344,7 @@ public final class WebSim implements HttpServer.Handler {
         });
     }
 
-    private void stopReplay() { Replay r = replay; replay = null; if (r != null) { r.stop = true; bus(""); } }
+    private void stopReplay() { Replay r = replay; replay = null; if (r != null) { r.stop = true; bus(""); car.again(); } }
 
     private void bus(String how) {
         FakeBus b = sim.bus;

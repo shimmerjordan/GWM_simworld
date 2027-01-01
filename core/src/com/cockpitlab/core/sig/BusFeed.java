@@ -6,6 +6,7 @@ import com.cockpitlab.core.json.Json;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +16,7 @@ import java.util.TreeMap;
  * 发动机转速和油门：从车内总线 FDBus 上读，原厂仪表也是从那里拿的。日志里没有这些。
  *
  * 1. 只订阅，不发指令，Fdb 里没有发指令的代码。开关默认开着，车主可以关。
- * 2. 那边的服务还管着 HUD 和空调。收的线程只收，不干别的；没人看、没上电、日志断了，就马上断开。
+ * 2. 那边的服务还管着 HUD 和空调。收的线程只收，不干别的；没上电、日志断了就马上断开，画面上用不到的过半分钟也断开。
  * 3. 头一次要停稳。头几次连之前先记一笔，车机因此重启过就锁住，等人点“再试”。只是应用自己没了，不锁。
  * 4. 先听 CAN 原始报文；格式不认识，再听信号服务。后一种的格式没有公开，拿日志里的方向盘角度去对，对上了才用。
  * 5. 读来的数算不算数，由 {@link Valid} 判断。不算数的马上收回，连原因一起交给页面。
@@ -50,6 +51,10 @@ public final class BusFeed {
     private volatile long rest;
     /** 上次告诉页面的原因 */
     private Map<String, Object> told;
+    private volatile long heard;
+
+    /** 到现在一共收到多少条 */
+    public long heard() { return heard; }
 
     public BusFeed(Cockpit c) {
         this.c = c;
@@ -140,12 +145,12 @@ public final class BusFeed {
     private String hold() {
         if (!lock.isEmpty()) return lock;
         if (c.guard.safeMode()) return "安全模式下不读";
+        if (!c.needed(Needs.BUS)) return QnxFeed.REST;
         long now = c.pf.up(), link = c.live.link();
         if (now < rest) return "应用连着退出了几次，过一会儿再读";
         if (link == 0 || now - link > LINK) return "等实车数据";
         SignalStore.Val ign = c.truth.last(Sig.IGNITION);
         if (ign != null && ign.num != 4) return "没上电";
-        if (!c.watched()) return "没有画面要用，先歇着";
         return c.prefs.num("busGood", 0) < 1 && !c.heatingParked() ? "头一次要停好车、挂 P 挡" : null;
     }
 
@@ -164,7 +169,8 @@ public final class BusFeed {
                 session();
                 bad = 0;
             } catch (IOException e) {
-                String s = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                String s = QnxFeed.own(e);
+                if (s == null) { c.box.info(LABEL, e.toString()); s = "出错了"; }
                 long wait = WAIT[Math.min(bad++, WAIT.length - 1)];
                 c.box.warn(LABEL, "没读到：" + s);
                 say("没读到：" + s, true);
@@ -219,12 +225,8 @@ public final class BusFeed {
         Fdb f = null;
         try {
             f = Fdb.open(host, port, 2000);
-            if (frames) f.listen(FRAME);
-            else {
-                int[] ids = new int[Can.ALL.length];
-                for (int i = 0; i < ids.length; i++) ids[i] = Can.ALL[i].sid();
-                f.listen(ids);
-            }
+            final boolean[] asked = new boolean[Can.ALL.length];
+            if (frames) f.listen(FRAME); else f.listen(topics(asked));
             final Fdb link = f;
             Thread r = new Thread(new Runnable() { @Override public void run() { t.read(link); } }, "bus-read");
             r.setDaemon(true);
@@ -238,6 +240,8 @@ public final class BusFeed {
                 if (now - looked < 500) continue;
                 looked = now;
                 if (hold() != null) break;
+                // 画面换了，要的多了就再订几个。不要了的不去退订，用不到了整个断开
+                if (!frames) f.listen(topics(asked));
                 t.compare();
                 if (!t.good && now - t.from > DULL && (frames || t.n == 0)) { t.dull = true; t.why = t.n == 0 ? "连上了，但没有数据" : "报文的格式不认识"; break; }
                 if (t.same + t.off > 40 && t.off > t.same) { t.good = false; t.dull = true; t.why = "读到的数和仪表对不上"; break; }
@@ -255,13 +259,25 @@ public final class BusFeed {
         return t.good;
     }
 
-    /** 算数的交给画面，不算数的马上收回 */
+    /** 信号服务里还要订哪几个：画面上要的，加上拿来核对的方向盘和轮速 */
+    private int[] topics(boolean[] asked) {
+        int[] r = new int[asked.length];
+        int n = 0;
+        for (int i = 0; i < Can.WHEEL + 4; i++) {
+            if (asked[i] || i < Can.SHOWN && !c.needed(Needs.of(Can.ALL[i].key) & Needs.BUS)) continue;
+            asked[i] = true;
+            r[n++] = Can.ALL[i].sid();
+        }
+        return Arrays.copyOf(r, n);
+    }
+
+    /** 算数的、画面上要的交给画面，不算数的马上收回 */
     private void show(Tap t) {
         long now = c.pf.up(), last;
         synchronized (t) { last = t.last; }
         t.valid.look(now, last, log("eng"), c.truth.num(Sig.SPEED, now), c.truth.text(Sig.GEAR, now), log("brake"));
         for (int k = 0; k < Valid.KEYS.length; k++) {
-            double x = t.valid.num(k);
+            double x = c.needed(Needs.RPM << k) ? t.valid.num(k) : Double.NaN;
             if (Double.isNaN(x)) {
                 if (t.told[k] > 0) drop(k);
                 t.told[k] = 0;
@@ -320,13 +336,18 @@ public final class BusFeed {
 
         void read(Fdb f) {
             try { while (on) if (!f.read(this)) { why = "对面断开了"; return; } }
-            catch (IOException e) { if (on) why = "" + e.getMessage(); }
+            catch (IOException e) {
+                String s = QnxFeed.own(e);
+                if (on) why = s == null ? "断开了" : s;
+                if (on && s == null) c.box.info(LABEL, "断开：" + e);
+            }
         }
 
         @Override public void refused(String s) { why = s; }
 
         @Override public synchronized void event(int code, byte[] b, int off, int len) {
             long now = c.pf.up();
+            heard++;
             if (n++ > 0) gap = Math.max(gap, now - last);
             last = now;
             boolean known = frames ? code == FRAME && frame(b, off, off + len, now) : signal(code, b, off, len, now);

@@ -1,7 +1,7 @@
 /* 卡丁：捏出来的玩具赛道，粗墨边、白圈、糖果色的仪表。车是三维车的卡通画法，停在发车格上 */
 'use strict';
 (function () {
-  const INK = '#2a2250', BOX = [560, 112, 800, 468], C = {pink: '#ff5d8f', gold: '#ffd23f', sky: '#3ec8ff', orange: '#ff9638', plum: '#9b6bff', mint: '#38dca4', red: '#ff4a4a', grey: '#c9cede', steel: '#8f97b5'};
+  const INK = '#2a2250', BOX = [604, 112, 712, 468], C = {pink: '#ff5d8f', gold: '#ffd23f', sky: '#3ec8ff', orange: '#ff9638', plum: '#9b6bff', mint: '#38dca4', red: '#ff4a4a', grey: '#c9cede', steel: '#8f97b5'};
   const NUM = {f: '"Titan One"', w: 400}, HAN = {f: F.cat, w: 400}, GEAR = {P: C.plum, R: C.red, N: C.steel, D: '#2fb4f5', M: C.orange, S: C.pink}, MINT = '#2fd39a';
   const num = (g, s, x, y, z, c, o) => P2.t(g, s, x, y, z, c || '#fff', Object.assign({line: [INK, Math.max(5, z * .24)]}, NUM, o)), han = (g, s, x, y, z, c, o) => P2.t(g, s, x, y, z, c || '#fff', Object.assign({line: [INK, Math.max(5, z * .26)]}, HAN, o));
   /* 斜边的牌子 */
@@ -52,13 +52,22 @@
   const go = {was: null, at: -9}; function lamps(g, D) { const t = D.t - go.at; const y = 172 - 130 * Math.pow(Math.max(0, 1 - t / .35), 2) - 130 * Math.pow(Math.max(0, (t - 3) / .4), 2), n = t > 2.1 ? 3 : t > 1.4 ? 2 : t > .7 ? 1 : 0; P2.rr(g, 846, y - 36, 228, 78, 26); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 5; g.strokeStyle = INK; g.stroke(); for (let i = 0; i < 3; i++) { const on = n === 3 || i <= n; g.beginPath(); g.arc(894 + i * 66, y + 3, 25, 0, TAU); g.fillStyle = n === 3 ? MINT : on ? C.red : '#4a4378'; g.fill(); g.lineWidth = 5; g.stroke(); if (on) P2.arc(g, 894 + i * 66, y + 3, 15, 290, 350, 5, 'rgba(255,255,255,.8)', 'round'); } }
 
   const power = (D, S) => D.pw.on ? S.sweep || D.pw.k : 0;
-  /* 动力条的名字，压在条的上沿 */
-  const label = (g, D) => tag(g, D.pw.name, 700, 577, Math.max(58, P2.w(g, D.pw.name, 19, HAN) + 22), C.pink, '#fff', 19);
-  const G0 = 650, GW = 29, GN = 18, GZ = 4, heat = i => i < 5 ? '#35c6ff' : i < 9 ? '#ffd23f' : i < 12 ? '#ff9638' : '#ff4f8b', SPD = [1664, 511];
+  /* 动力条的名字，压在条的上沿。往电池里充时是绿的 */
+  const label = (g, s, x, hot) => tag(g, s, x, 577, Math.max(58, P2.w(g, s, 19, HAN) + 22), hot ? MINT : C.pink, '#fff', 19);
+  const heat = f => f < .36 ? '#35c6ff' : f < .64 ? '#ffd23f' : f < .86 ? '#ff9638' : '#ff4f8b', revs = f => f < .5 ? '#35c6ff' : f < .8 ? '#ffd23f' : '#ff4a4a', SPD = [1664, 511];
+  /* 一排格子：从 x 起，一格 w 宽，共 n 格，零在第 z 格前面；k 从 −1 到 1 */
+  function cells(g, x, w, n, z, k, col) {
+    const on = k >= 0 ? k * (n - z) : -k * z; for (let i = 0; i < n; i++) { const p = i - z, v = p >= 0 ? k >= 0 ? on - p : 0 : k < 0 ? on + p + 1 : 0, q = x + i * w; slant(g, q, 596, w - 4, 24, 4); g.fillStyle = p < 0 ? '#3a4a78' : '#4b4188'; g.fill(); if (v > .04) { g.globalAlpha = Math.min(1, v); g.fillStyle = p < 0 ? '#35e0a6' : col(p / (n - z)); g.fill(); g.fillStyle = 'rgba(255,255,255,.45)'; g.fillRect(q + 6, 599, w - 12, 5); g.globalAlpha = 1; } }
+    if (z) { g.fillStyle = '#fff'; g.fillRect(x + z * w - 2, 592, 4, 32); }
+  }
+  /* 条里右头的数和单位；rim 是快满时的金边 */
+  const write = (g, s, x, u, col) => { P2.num(g, s, x, 610, 26, col, Object.assign({a: 'r'}, NUM)); P2.t(g, u, x + 5, 611, 17, '#d9d5f6', Object.assign({a: 'l'}, NUM)); }, rim = (g, x, w) => { P2.rr(g, x, 584, w, 48, 22); g.lineWidth = 5; g.strokeStyle = C.gold; g.stroke(); };
+  /* 成绩牌：开着时是用时和里程，停着时是这次用了多少电 */
+  const board = D => D.pw.id === 'use' && D.us.on ? (D.us.kind === 'charge' ? [['充进', D.us.sum + ' kWh', '#8ff0c8'], ['充了', D.us.time.replace(/ /g, ''), C.gold]] : [['用了', D.us.sum + ' kWh', C.gold], ['停了', D.us.time.replace(/ /g, ''), '#fff'], ['还能用', D.us.left.replace(/ /g, '') || '--', '#8ff0c8']]) : [['用时', P2.time(D.tripT).replace(/ /g, ''), C.gold], ['百公里', lap.best == null ? '--' : lap.best.toFixed(1) + ' 秒', '#8ff0c8'], ['本次', P2.n(D.trip, 1) + ' km', '#fff']];
   const th = {
     name: '卡丁', tip: '道具格、氮气条和圈速', color: '#ff5d8f', window: {x: 612, y: 124, w: 680, h: 440}, wall: {pic: 'wall.webp', over: 0}, need: ['tilt', 'gps'],
     car: {box: BOX, look: {style: 'toon', outline: 2.6, outlineColor: INK, sky: '#ffffff', hor: '#fff2ea', gnd: '#c9d3ea', key: '#fffaf0', keyDir: [-.46, .77, .44], shadow: .6}, cam: {yaw: .42, pitch: .125, dist: 10, fov: 2 * Math.atan(BOX[3] / 2 / 1100), hor: (246 - BOX[1]) / BOX[3]}},
-    key: (D, S) => P2.key(D) + '|' + [D.title, D.artist, D.pw.id, D.pw.u, D.off ? Math.round(D.pitchF) + ',' + Math.round(D.rollF) : '', P2.time(D.tripT), lap.best].join('|'),
+    key: (D, S) => P2.key(D) + '|' + [D.title, D.artist, D.pw.id === 'use' ? board(D).join() : '', D.off ? Math.round(D.pitchF) + ',' + Math.round(D.rollF) : '', P2.time(D.tripT), lap.best].join('|'),
     /* 顶上一道深色的棚檐：原厂的挡位和灯都是浅色的，压在白云上看不清 */
     base(g, D, S) {
       g.fillStyle = 'rgba(30,22,70,.30)'; for (let i = 0; i < 48; i++) { g.beginPath(); g.arc(20 + i * 40, 109, 20, 0, Math.PI); g.fill(); } for (let i = 0; i < 48; i++) { g.beginPath(); g.arc(20 + i * 40, 104, 18, 0, Math.PI); g.closePath(); g.fillStyle = i % 2 ? '#fff8ea' : [C.pink, C.gold, C.sky, C.mint][(i >> 1) % 4]; g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); }
@@ -79,9 +88,9 @@
       g.drawImage(bottle('f', D.fuel), 264, 504); g.drawImage(bottle('e', D.soc), 442, 504);
       for (const [x, v, km] of [[352, D.fuel, D.dte], [530, D.soc, D.ev]]) { num(g, P2.n(v) + '%', x, 556, 32, v != null && v <= 20 ? '#ff8a8a' : '#fff', {a: 'l', max: 84}); num(g, P2.n(km) + ' km', x, 592, 20, '#fff', {a: 'l', max: 86}); }
       /* 动力条的壳 */
-      P2.rr(g, 636, 594, 648, 44, 20); g.fillStyle = 'rgba(30,22,70,.35)'; g.fill(); P2.rr(g, 632, 584, 656, 48, 22); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 5; g.strokeStyle = INK; g.stroke(); P2.rr(g, 640, 591, 640, 34, 15); g.fillStyle = INK; g.fill(); label(g, D); P2.t(g, D.pw.u, 1270, 610, 17, '#c9c4ee', Object.assign({a: 'r'}, NUM));
+      P2.rr(g, 636, 594, 648, 44, 20); g.fillStyle = 'rgba(30,22,70,.35)'; g.fill(); P2.rr(g, 632, 584, 656, 48, 22); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 5; g.strokeStyle = INK; g.stroke(); g.fillStyle = INK; for (const [x, w] of D.split ? [[640, 316], [964, 316]] : [[640, 640]]) { P2.rr(g, x, 591, w, 34, 15); g.fill(); }
       /* 右上角：时间、用时、最快 */
-      const R = 1482; plate(g, 1318, 156, 176, 164, 'rgba(42,34,80,.74)', 0); num(g, D.clock, R, 177, 29, '#fff', {a: 'r', line: null}); (/[一-龥]/.test(D.air) ? han : num)(g, D.air.replace(' °C', '°C'), 1330, 178, 19, '#cfe9ff', {a: 'l', max: 62, line: null}); [['用时', P2.time(D.tripT).replace(/ /g, ''), C.gold], ['百公里', lap.best == null ? '--' : lap.best.toFixed(1) + ' 秒', '#8ff0c8'], ['本次', P2.n(D.trip, 1) + ' km', '#fff'], ['总里程', P2.n(D.odo) + ' km', '#fff']].forEach((q, i) => { const y = 212 + i * 29, en = !/[一-龥]/.test(q[1]); (en ? num : han)(g, q[1], R, y, en ? 18 : 21, q[2], {a: 'r', max: 96, line: null}); han(g, q[0], 1330, y, 19, '#d9d5f6', {a: 'l', max: 58, line: null}); });
+      const R = 1482; plate(g, 1318, 156, 176, 164, 'rgba(42,34,80,.74)', 0); num(g, D.clock, R, 177, 29, '#fff', {a: 'r', line: null}); (/[一-龥]/.test(D.air) ? han : num)(g, D.air.replace(' °C', '°C'), 1330, 178, 19, '#cfe9ff', {a: 'l', max: 62, line: null}); board(D).concat([['总里程', P2.n(D.odo) + ' km', '#fff']]).forEach((q, i) => { const y = 212 + i * 29, en = !/[一-龥]/.test(q[1]); (en ? num : han)(g, q[1], R, y, en ? 18 : 21, q[2], {a: 'r', max: 96, line: null}); han(g, q[0], 1330, y, 19, '#d9d5f6', {a: 'l', max: 58, line: null}); });
       /* 圆地图下面：模式、四驱、动力方式 */
       [[D.mode, C.pink, 1533, 92], [D.four, C.sky, 1610, 46], [D.hyb, MINT, 1668, 54]].forEach(q => tag(g, q[0] || '--', q[2], 384, q[3], q[1], '#fff', 19)); if (D.off || D.lockF || D.lockC || D.lockR) { [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((q, i) => { g.beginPath(); g.arc(1512 + i * 38, 420, 15, 0, TAU); g.fillStyle = q[1] ? C.gold : '#fff'; g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); P2.t(g, q[0], 1512 + i * 38, 421, 18, INK, HAN); }); if (D.pitch != null) han(g, '坡 ' + Math.round(D.pitchF) + '°  侧 ' + Math.round(D.rollF) + '°', 1616, 421, 19, '#fff', {a: 'l', max: 146}); }
       else if (D.over) tag(g, '超速', 1594, 421, 74, C.red); else if (D.acc.on) tag(g, '巡航 ' + (D.acc.set ? P2.n(D.acc.set) : ''), 1594, 421, 112, MINT); tag(g, 'km/h', 1610, 602, 70, INK, '#fff', 19);
@@ -89,11 +98,11 @@
       const G = D.gear || '-'; g.beginPath(); g.arc(1318, 510, 47, 0, TAU); g.fillStyle = 'rgba(30,22,70,.35)'; g.fill(); g.beginPath(); g.arc(1318, 504, 47, 0, TAU); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 5; g.strokeStyle = INK; g.stroke(); g.beginPath(); g.arc(1318, 504, 37, 0, TAU); g.fillStyle = GEAR[G] || C.steel; g.fill(); num(g, G, 1318, 507, 52); P2.arc(g, 1318, 504, 30, 300, 345, 5, 'rgba(255,255,255,.8)', 'round'); if (D.gearN) { g.beginPath(); g.arc(1354, 536, 17, 0, TAU); g.fillStyle = C.gold; g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); P2.t(g, D.gearN, 1354, 538, 23, INK, NUM); }
     },
     fast: AT.map(slot).concat([
-      /* 动力条：左边四格回收，右边十四格出力，快满时套一圈金边 */
-      {box: [576, 556, 724, 84], key: (D, S) => [D.pw.text, D.pw.name, P2.step(power(D, S), 1 / 500)].join(), draw(g, D, S) {
-        const k = power(D, S), on = k >= 0 ? k * (GN - GZ) : -k * GZ; for (let i = 0; i < GN; i++) { const p = i - GZ, v = p >= 0 ? k >= 0 ? on - p : 0 : k < 0 ? on + p + 1 : 0, x = G0 + i * GW; slant(g, x, 596, GW - 4, 24, 4); g.fillStyle = p < 0 ? '#3a4a78' : '#4b4188'; g.fill(); if (v > .04) { g.globalAlpha = Math.min(1, v); g.fillStyle = p < 0 ? '#35e0a6' : heat(p); g.fill(); g.fillStyle = 'rgba(255,255,255,.45)'; g.fillRect(x + 6, 599, GW - 12, 5); g.globalAlpha = 1; } }
-        g.fillStyle = '#fff'; g.fillRect(G0 + GZ * GW - 2, 592, 4, 32); if (k > .85) { P2.rr(g, 632, 584, 656, 48, 22); g.lineWidth = 5; g.strokeStyle = C.gold; g.stroke(); label(g, D); } P2.t(g, D.pw.text, 1234, 610, 25, k < 0 ? '#7df0c6' : '#fff', Object.assign({a: 'r', max: 56}, NUM));
-      }},
+      /* 动力条：左边四格是往电池里充，右边十四格出力，快满时套一圈金边。混动时分成两条：转速、电功率 */
+      {box: [628, 556, 664, 84], key: (D, S) => D.split ? '' : [P2.pw(D), P2.step(power(D, S), 1 / 400)].join(), draw(g, D, S) { const k = power(D, S), q = P2.pw(D); cells(g, 650, 28, 18, 4, k, heat); if (k > .85) rim(g, 632, 656); label(g, q[1], 700, q[2]); write(g, q[0], D.pw.id === 'rpm' ? 1234 : 1232, D.pw.u, q[2] ? '#7df0c6' : '#fff'); }},
+      {box: [628, 556, 334, 84], key: D => D.split ? D.rp.text + ',' + P2.step(D.rp.k, 1 / 160) : '', draw(g, D, S) { const k = Math.max(D.rp.k, S.sweep); cells(g, 650, 22, 8, 0, k, revs); if (k > 5 / 6) rim(g, 632, 326); label(g, '转速', 690); write(g, D.rp.text, 908, 'rpm', '#fff'); }},
+      {box: [958, 556, 334, 84], key: D => D.split ? P2.el(D) + ',' + P2.step(D.el.k, 1 / 160) : '', draw(g, D, S) { const k = S.sweep || D.el.k, q = P2.el(D); cells(g, 974, 21, 9, 3, k, heat); if (k > .85) rim(g, 962, 326); label(g, q[1], 1018, q[2]); write(g, q[0], 1232, 'kW', q[2] ? '#7df0c6' : '#fff'); }},
+      {box: [1072, 558, 198, 40], key: D => (P2.facts(D)[0] || []).join(), draw(g, D) { const f = P2.facts(D)[0]; plate(g, 1084, 562, 172, 30, C.gold, 7); P2.rich(g, (f[1] + ' ' + f[2]).trim(), 1248, 578, 23, INK, {a: 'r', num: NUM, zh: NUM, small: 17}); P2.t(g, f[0], 1098, 578, 19, INK, Object.assign({a: 'l', max: 66}, HAN)); }},
       {box: [1490, 160, 204, 206], key: (D, S) => { const n = S.nav(); return 'm' + (D.heading == null ? '' : P2.step(D.heading, 1)) + (n ? '|' + n.icon + '|' + P2.step(Math.min(400, n.dist), 5) : ''); }, draw: chart},
       /* 车速：斜着的大数字，墨边外面再一圈白 */
       {box: [1302, 399, 380, 210], key: D => D.kmh + (D.over ? '!' : ''), draw(g, D) {

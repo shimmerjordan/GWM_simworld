@@ -18,7 +18,7 @@ say = lambda *m: print(f'[{time.time() - T0:5.1f}s]', *m, flush=True)
 
 LAMPS = ('drl', 'low', 'high', 'turnL', 'turnR', 'tail', 'brake', 'back')
 # 每个部件的车壳减到多少个面。别的材质按比例减
-SHELL = {'body': 7200, 'hood': 700, 'tail': 1700, 'doorFL': 800, 'doorFR': 800, 'doorRL': 700, 'doorRR': 700, 'wheel': 1300}
+SHELL = {'body': 12000, 'hood': 900, 'tail': 2200, 'doorFL': 2800, 'doorFR': 2800, 'doorRL': 2400, 'doorRR': 2400, 'wheel': 2400}
 REST_K = {'black': .22, 'trim': .25, 'inside': .5, 'seat': .5, 'chrome': .3, 'paint': .5, 'plate': .3, 'glass': .45, 'rubber': .11, 'rim': .6, 'chassis': .6, 'lamp': .5}
 LAMP_K = {'tail': .35, 'drl': .5, 'low': .5, 'high': .5, 'turnL': .5, 'turnR': .5, 'brake': .5, 'back': .5}
 # 看不清的地方贴图给得少，轮子给得多
@@ -52,11 +52,23 @@ def mesh(P, F):
 
 
 def thin(P, F, target):
-    """减到 target 个面，只动位置"""
+    """减到 target 个面，只动位置。边上的点不多就锁住：门缝、窗洞的边不变，旁边的部件才对得上"""
     P, F = weld(P, F); o = bpy.data.objects.new('m', mesh(P, F)); bpy.context.scene.collection.objects.link(o)
-    if len(F) > target: d = o.modifiers.new('d', 'DECIMATE'); d.ratio = target / len(F)
+    if len(F) > target:
+        d = o.modifiers.new('d', 'DECIMATE'); d.ratio = target / len(F); e, c = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), 1), axis=0, return_counts=True); rim = np.unique(e[c == 1])
+        if 0 < len(rim) < target * .45: g = o.vertex_groups.new(name='g'); g.add(np.setdiff1d(np.arange(len(P)), rim).tolist(), 1., 'REPLACE'); d.vertex_group = 'g'
     q = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); q.calc_loop_triangles(); t = np.empty(len(q.loop_triangles) * 3, np.int32); q.loop_triangles.foreach_get('vertices', t); c = np.empty(len(q.vertices) * 3, np.float32); q.vertices.foreach_get('co', c); bpy.data.objects.remove(o)
     return weld(c.reshape(-1, 3).astype(float), t.reshape(-1, 3))
+
+
+def frames(m, glass, face):
+    """黑件里挨着玻璃的那几圈窗框，和剩下的。窗框离车壳只有几毫米，减多了就陷进去，所以只减一半，还往外挪几毫米"""
+    P, F = weld(m['P'], m['F']); lab = np.arange(len(P))
+    while True:                                                            # 连在一起的算一块
+        was = lab.copy(); low = lab[F].min(1); np.minimum.at(lab, F.ravel(), np.repeat(low, 3)); lab = lab[lab]
+        if (lab == was).all(): break
+    if not len(glass): return P, F[:0], F
+    d = [np.linalg.norm(glass - p, axis=1) for p in P]; far = np.array([x.min() for x in d]) > .08; out = np.isin(lab, lab[far]); loose = out[F[:, 0]]; P = P + face[[x.argmin() for x in d]] * ((.009 if m['part'] == 'body' else .005) * ~out)[:, None]; return P, F[~loose], F[loose]
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -92,10 +104,17 @@ def normals(P, F, fine, crease=42):
         l = np.array(l); u = un[l]; same = u @ u.T > cs; s = (same[..., None] * (u * ar[l][:, None])[None]).sum(1); s /= np.maximum(np.linalg.norm(s, axis=1, keepdims=True), 1e-12)
         for k, i in enumerate(l): out[i, list(F[i]).index(v)] = s[k]
     if fine is None: return out
+    # 往面里挪一点再取：棱上的点两边朝向不同，这样取到的是自己这一边的
+    mid = P[F].mean(1)
     for i in range(len(F)):
         for k in range(3):
-            n = out[i, k]; f, p = fine.near(P[F[i, k]], n); w = fine.bary(np.array([f]), p[None])[0]; m = w @ fine.N[fine.F[f]]; l = np.linalg.norm(m)
-            if l > .5 and m @ n / l > .80: m = m / l; n = n * .35 + m * .65; out[i, k] = n / np.linalg.norm(n)
+            n = out[i, k]; f, p = fine.near(P[F[i, k]] * .86 + mid[i] * .14, n); w = fine.bary(np.array([f]), p[None])[0]; m = w @ fine.N[fine.F[f]]; l = np.linalg.norm(m)
+            if l > .5 and m @ n / l > .72: m = m / l; n = n * .1 + m * .9; out[i, k] = n / np.linalg.norm(n)
+    # 同一点上差得不多的再合成一个，面和面之间才接得上
+    was = out.copy()
+    for v, l in enumerate(at):
+        if len(l) < 2: continue
+        ks = [list(F[i]).index(v) for i in l]; N = was[l, ks]; same = N @ N.T > math.cos(math.radians(16)); s = (same[..., None] * (N * ar[l][:, None])[None]).sum(1); out[l, ks] = s / np.maximum(np.linalg.norm(s, axis=1, keepdims=True), 1e-12)
     return out
 
 
@@ -105,7 +124,11 @@ FINE = {p: Fine([m for m in MESHES if m['part'] == p and m['mat'] != 'glass']) f
 for m in MESHES:
     p, k, n = m['part'], m['mat'], len(m['F'])
     if p == 'chassis': KEEP.append(m); continue
-    if k == 'glass' or p == 'steer': v, f = thin(m['P'], m['F'], max(40, int(n * (.45 if k == 'glass' else .5)))); KEEP.append(dict(m, P=v, F=f, soft=1)); continue
+    if k == 'glass' or p == 'steer': v, f = thin(m['P'], m['F'], n if k == 'glass' else max(40, int(n * .5))); KEEP.append(dict(m, P=v, F=f, soft=1)); continue
+    if k == 'black':
+        g = [np.concatenate([g[a] for g in MESHES if g['part'] == p and g['mat'] == 'glass'] or [np.zeros((0, 3))]) for a in 'PN']; v, rim, rest = frames(m, *g)
+        if len(rim): a, b = thin(v, rim, len(rim) // 2); LIGHT.append({'part': p, 'mat': k, 'P': a, 'F': b}); m = dict(m, P=v, F=rest); n = len(rest)
+        if not n: continue
     main = k == 'skin' or k == 'paint' and n > 1200
     t = SHELL.get(p, 800) if main else max(24, int(n * LAMP_K.get(k, REST_K.get(k, .5)))); v, f = thin(m['P'], m['F'], t); LIGHT.append({'part': p, 'mat': k, 'P': v, 'F': f})
 for p in PARTS: say(p, {m['mat']: len(m['F']) for m in LIGHT + KEEP if m['part'] == p})

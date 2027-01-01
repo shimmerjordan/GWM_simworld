@@ -16,14 +16,21 @@ const STYLES = {
 /* 换个主色时，暗一点的字和底色跟着算 */
 function lookOf(id, col, hud, card) {
   const b = STYLES[id] || STYLES.clean, L = Object.assign({}, b); if (col) { L.ac = col; if (id === 'mono') L.ok = col; }
-  L.hud = hud; L.card = card; L.dm = P2.rgba(L.tx, hud ? .66 : .74); L.off = P2.rgba(L.tx, hud ? .2 : .17); L.w = 700; L.edge = hud || card === 'solid' ? 0 : card ? .06 : .11; return L;
+  L.hud = hud; L.card = card; L.dm = P2.rgba(L.tx, hud ? .9 : card ? .74 : .88); L.off = P2.rgba(L.tx, hud ? .2 : .17); L.w = 700; L.edge = hud || card === 'solid' ? 0 : card ? .06 : .11; return L;
 }
 const Parts = (function () {
-  const all = {}, ids = [], def = (id, d) => { d.id = id; d.size = d.size || {c: [300, 200], h: [90, 60]}; d.styles = d.styles || [['', '默认']]; all[id] = d; ids.push(id); };
+  /* 选项 rest（这时让位）和 only（只在这时画）能写的情况，写几个用空格隔开：nav 有导航，dir 有方向数据，lane 有车道，alert 有提醒或者前面有电子眼，park 停着看用电 */
+  const WHEN = {nav: (D, S) => !!S.nav(), dir: D => D.heading != null, lane: D => !!(D.nav.lanes && D.nav.lanes.length), alert: (D, S) => { const n = S.nav(); return D.warn.length > 0 || !!(n && n.eye && n.eye.d < 1000); }, park: D => D.pw.id === 'use'};
+  const when = (t, D, S) => t.split(' ').some(k => WHEN[k] && WHEN[k](D, S)), away = (p, D, S) => !!(p.rest && when(p.rest, D, S) || p.only && !when(p.only, D, S));
+  const all = {}, ids = [], def = (id, d) => { const key = d.key; if (key) d.key = (D, p, S) => away(p, D, S) ? '让' : (S && S.which === 'hud' && d.glass && d.glass.key || key).call(d, D, p, S); d.id = id; d.size = d.size || {c: [300, 200], h: [90, 60]}; d.styles = d.styles || [['', '默认']]; all[id] = d; ids.push(id); };
   const num = v => v == null || isNaN(v) ? '--' : '' + Math.round(v), cl = (v, a, b) => Math.max(a, Math.min(b, v)), GEARS = ['P', 'R', 'N', 'D', 'M'];
-  /* 写数字和字母；写中文用 Z，带样式里的中文字体。盖在原厂画面上时描一圈暗边 */
-  const T = (g, L, s, x, y, size, col, o) => P2.t(g, s, x, y, size, col, Object.assign({f: L.f === F.rom && /[a-z\u4e00-\u9fff]/.test(s) ? F.song : L.f, w: L.w, italic: L.it}, L.edge ? {line: ['rgba(0,0,0,.62)', Math.max(1.5, size * L.edge)]} : null, o));
+  /* 写数字和字母；写中文用 Z，带样式里的中文字体。盖在画面上时描一圈暗边；没有底板的，小字也至少描这么宽，不然亮的地方看不清 */
+  const ink = (L, z) => L.edge ? {line: ['rgba(0,0,0,.62)', L.edge > .1 ? Math.max(Math.min(6, z * .2), z * L.edge) : Math.max(1.5, z * L.edge)]} : null;
+  const T = (g, L, s, x, y, size, col, o) => P2.t(g, s, x, y, size, col, Object.assign({f: L.f === F.rom && /[a-z\u4e00-\u9fff]/.test(s) ? F.song : L.f, w: L.w, italic: L.it}, ink(L, size), o));
   const zf = L => L.z ? L.z + ',' + L.f : L.f, Z = (g, L, s, x, y, size, col, o) => T(g, L, s, x, y, size, col, Object.assign({f: zf(L), w: L.zw || 700, italic: 0}, o));
+  /* 一直在变的数，每位一样宽；R 是一行字，数大、名字和单位小，用空格隔开写 */
+  const N = (g, L, s, x, y, z, col, o) => P2.num(g, s, x, y, z, col, Object.assign({f: L.f, w: L.w, italic: L.it}, ink(L, z), o));
+  const R = (g, L, s, x, y, z, col, o) => P2.rich(g, s, x, y, z, col, Object.assign({num: {f: L.f, w: L.w, italic: L.it}, zh: {f: zf(L), w: L.zw || 700}, dm: L.dm}, ink(L, z), o));
   /* HUD 上的字再小也要看得清：汉字最小 11，数字最小 10 */
   const sm = (L, a, n) => L.hud ? Math.max(a, n || 11) : a;
   /* 一行字最大能写多大 */
@@ -31,24 +38,33 @@ const Parts = (function () {
   const zfit = (g, L, s, w, h) => fit(g, L, s, w, h, {f: zf(L), w: L.zw || 700, italic: 0});
   const glow = (L, c, k) => L.glow ? {glow: [c, k]} : null, sty = (d, p) => { const a = d.styles; for (const s of a) if (s[0] === p.s) return p.s; return a[0][0]; };
 
+  /* split：左右两个数，离中间 d，很小的表就从中间往两边写，三位数也不挨着。label：数下面的名字和单位，最小 16，窄了只写单位。big4：四位数最大能写多大，最小 18 */
+  const split = (g, L, o, i, x, d, y, z, r) => { const tight = r < 70; N(g, L, o.text, x + (i ? 1 : -1) * (tight ? 5 : d), y, z, o.col, Object.assign(tight ? {a: i ? 'l' : 'r'} : {tab: i ? 2 : 0}, glow(L, L.ac, 8))); };
+  const label = (g, L, o, x, y, z, max) => { z = Math.max(16, z); Z(g, L, !o.name || max < z * 3.8 ? o.unit : o.name + ' ' + o.unit, x, y, z, !o.col || o.col === L.tx ? L.dm : o.col, {max}); }, big4 = (g, L, w, h) => Math.max(18, fit(g, L, '8888', w, h));
   /* ---------------------------------------------------------------- 几种通用的表 */
-  /* 圆表。o: k 现在在几成，z 零点在几成，text 数，unit 单位，name 名字，marks 刻度字，sub 大格之间几小格，hot 从几成开始是红区 */
-  function dial(g, w, h, L, o, S) {
-    const r = Math.min(w, h * 1.08) * .485, x = w / 2, y = h / 2 + r * .035, A0 = -132, A = 264, at = k => A0 + A * k, k = cl(K2.sweep(o.k, S), 0, 1), z = o.z || 0, n = o.marks.length - 1, big = r > 90, t = Math.max(3, r * .055), hot = o.hot == null ? 2 : o.hot;
-    P2.arc(g, x, y, r - t / 2, A0, A0 + A, t, L.off); if (hot < 1) P2.arc(g, x, y, r - t / 2, at(hot), at(1), t, P2.rgba(L.bad, .4)); if (z > 0) P2.arc(g, x, y, r - t / 2, at(0), at(z), t, P2.rgba(L.ok, .32));
+  /* 圆表的一圈刻度和指针，从 a0 度起转 a 度，a 是负的就反着转。o: k 现在在几成，z 零点在几成，text 数，unit 单位，name 名字，marks 刻度字，sub 大格之间几小格，hot 从几成开始是红区 */
+  function ring(g, x, y, r, L, o, S, a0, a) {
+    const at = k => a0 + a * k, k = cl(K2.sweep(o.k, S), 0, 1), z = o.z || 0, n = o.marks.length - 1, t = Math.max(3, r * .055), hot = o.hot == null ? 2 : o.hot;
+    P2.arc(g, x, y, r - t / 2, at(0), at(1), t, L.off); if (hot < 1) P2.arc(g, x, y, r - t / 2, at(hot), at(1), t, P2.rgba(L.bad, .4)); if (z > 0) P2.arc(g, x, y, r - t / 2, at(0), at(z), t, P2.rgba(L.ok, .32));
     if (Math.abs(k - z) > .002) { const c = k < z ? L.ok : k > hot ? L.bad : L.ac; if (L.glow) { g.save(); g.shadowColor = c; g.shadowBlur = t * 1.4; } P2.arc(g, x, y, r - t / 2, at(Math.min(k, z)), at(Math.max(k, z)), t, c); if (L.glow) g.restore(); }
-    P2.ticks(g, x, y, r - t * 2.1, r - t * 1.35, A0, A0 + A, n * o.sub, Math.max(1, r * .008), L.dm, o.sub); P2.ticks(g, x, y, r - t * 2.9, r - t * 1.35, A0, A0 + A, n, Math.max(1.5, r * .016), L.tx);
-    if (big) P2.nums(g, x, y, r - t * 4.9, A0, A0 + A, o.marks, r * .125, i => i / n > hot + .001 ? L.bad : i / n < z - .001 ? L.ok : L.tx, {f: L.f, line: L.edge ? ['rgba(0,0,0,.6)', r * .016] : null});
+    P2.ticks(g, x, y, r - t * 2.1, r - t * 1.35, a0, a0 + a, n * o.sub, Math.max(1, r * .008), L.dm, o.sub); P2.ticks(g, x, y, r - t * 2.9, r - t * 1.35, a0, a0 + a, n, Math.max(1.5, r * .016), L.tx);
+    if (r > 90) P2.nums(g, x, y, r - t * 4.9, a0, a0 + a, o.marks, r * .125, i => i / n > hot + .001 ? L.bad : i / n < z - .001 ? L.ok : L.tx, {f: L.f, line: L.edge ? ['rgba(0,0,0,.6)', r * .016] : null});
     P2.turn(g, x, y, at(k), () => { g.beginPath(); g.moveTo(-r * .026, r * .11); g.lineTo(-r * .009, -r + t * 2.4); g.lineTo(r * .009, -r + t * 2.4); g.lineTo(r * .026, r * .11); g.closePath(); if (L.glow) { g.shadowColor = L.ac; g.shadowBlur = r * .08; } g.fillStyle = L.ac; g.fill(); });
-    g.beginPath(); g.arc(x, y, r * .085, 0, TAU); g.fillStyle = L.hud ? '#000' : '#10151b'; g.fill(); g.lineWidth = Math.max(1.5, r * .022); g.strokeStyle = L.ac; g.stroke();
-    T(g, L, o.text, x, y + r * .47, Math.min(r * .4, fit(g, L, o.text, r * .9, r * .4)), o.col || L.tx, glow(L, L.ac, 8)); if (o.unit) Z(g, L, o.name && big ? o.name + ' ' + o.unit : o.unit, x, y + r * .76, r * .13, L.dm, {max: r * .95});
+  }
+  const hub = (g, x, y, r, L) => { g.beginPath(); g.arc(x, y, r * .085, 0, TAU); g.fillStyle = L.hud ? '#000' : '#10151b'; g.fill(); g.lineWidth = Math.max(1.5, r * .022); g.strokeStyle = L.ac; g.stroke(); };
+  function dial(g, w, h, L, o, S) {
+    const r = Math.min(w, h * 1.08) * .485, x = w / 2, y = h / 2 + r * .035, big = r > 90; ring(g, x, y, r, L, o, S, -132, 264); hub(g, x, y, r, L);
+    T(g, L, o.text, x, y + r * .47, Math.min(r * .4, fit(g, L, o.text, r * .9, r * .4)), o.col || L.tx, glow(L, L.ac, 8)); if (o.unit) Z(g, L, o.name && big ? o.name + ' ' + o.unit : o.unit, x, y + r * .76, sm(L, r * .13, 16), L.dm, {max: r * .95});
+  }
+  function band(g, x, y, r, L, o, S, a0, a) {
+    const at = k => a0 + a * k, k = cl(K2.sweep(o.k, S), 0, 1), z = o.z || 0, t = Math.max(4, r * .105), n = Math.round(Math.max(24, r / 4.5) * Math.abs(a) / 252), hot = o.hot == null ? 2 : o.hot, lo = Math.min(k, z), hi = Math.max(k, z);
+    P2.segs(g, x, y, r - t, r, a0, a0 + a, n, 1.5, (i, m) => m > lo && m <= hi && hi - lo > .004 ? (k < z ? L.ok : m > hot ? L.bad : L.ac) : m > hot ? P2.rgba(L.bad, .3) : z && m < z ? P2.rgba(L.ok, .26) : L.off);
+    if (z) { const a = P2.xy(x, y, r - t * 1.35, at(z)), b = P2.xy(x, y, r + 1, at(z)); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineWidth = Math.max(1.5, r * .018); g.strokeStyle = L.tx; g.stroke(); }
   }
   /* 弧条加大数字 */
   function arc(g, w, h, L, o, S) {
-    const r = Math.min(w, h * 1.12) * .48, x = w / 2, y = h / 2 + r * .07, A0 = -126, A = 252, at = k => A0 + A * k, k = cl(K2.sweep(o.k, S), 0, 1), z = o.z || 0, t = Math.max(4, r * .105), n = Math.max(24, Math.round(r / 4.5)), hot = o.hot == null ? 2 : o.hot, lo = Math.min(k, z), hi = Math.max(k, z);
-    P2.segs(g, x, y, r - t, r, A0, A0 + A, n, 1.5, (i, m) => m > lo && m <= hi && hi - lo > .004 ? (k < z ? L.ok : m > hot ? L.bad : L.ac) : m > hot ? P2.rgba(L.bad, .3) : z && m < z ? P2.rgba(L.ok, .26) : L.off);
-    if (z) { const a = P2.xy(x, y, r - t * 1.35, at(z)), b = P2.xy(x, y, r + 1, at(z)); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineWidth = Math.max(1.5, r * .018); g.strokeStyle = L.tx; g.stroke(); }
-    T(g, L, o.text, x, y + r * .02, fit(g, L, o.text.length < 3 ? '888' : o.text, r * 1.36, r * .86), o.col || L.tx, glow(L, L.ac, 10)); if (o.unit) T(g, L, o.unit, x, y + r * .52, r * .17, L.dm, {max: r}); if (o.name) Z(g, L, o.name, x, y + r * .8, Math.max(9, r * .145), L.dm, {max: r * 1.1});
+    const r = Math.min(w, h * 1.12) * .48, x = w / 2, y = h / 2 + r * .07; band(g, x, y, r, L, o, S, -126, 252);
+    T(g, L, o.text, x, y + r * .02, fit(g, L, o.text.length < 3 ? '888' : o.text, r * 1.36, r * .86), o.col || L.tx, glow(L, L.ac, 10)); if (L.hud) { if (o.unit) label(g, L, o, x, y + r * .7, r * .15, r * 1.4); return; } if (o.unit) T(g, L, o.unit, x, y + r * .52, r * .17, L.dm, {max: r}); if (o.name) Z(g, L, o.name, x, y + r * .8, Math.max(9, r * .145), L.dm, {max: r * 1.1});
   }
   /* 横条：上面名字和数，下面一排格子 */
   function bar(g, w, h, L, o, S) {
@@ -56,14 +72,32 @@ const Parts = (function () {
     for (let i = 0; i < n; i++) { const m = (i + .5) / n, on = m > lo && m <= hi && hi - lo > .006, x = i * st; g.beginPath(); g.moveTo(x + sk, by); g.lineTo(x + st - gap + sk, by); g.lineTo(x + st - gap, by + bh); g.lineTo(x, by + bh); g.closePath(); g.fillStyle = on ? (k < z ? L.ok : m > hot ? L.bad : L.ac) : m > hot ? P2.rgba(L.bad, .3) : L.off; g.fill(); }
     if (z) { g.fillStyle = L.tx; g.fillRect(ww * z - 1, by - bh * .22, Math.max(1.5, w * .006), bh * 1.44); }
     if (side) T(g, L, o.text + (o.unit === '%' && o.text !== '--' ? '%' : ''), w1, h / 2 + h * .04, h * .74, o.col || L.tx, {a: 'r'});
-    if (two) { const th = by - h * .02, a = fit(g, L, '888', w * .5, th * .92), us = Math.min(sm(L, a * .42, 10), w * .09), uw = o.unit && w > h * 1.5 ? T(g, L, o.unit, w, th * .5 + a * .2, us, L.dm, {a: 'r', max: w * .18}) + a * .12 : 0, tw = T(g, L, o.text, w - uw, th / 2 + 1, a, o.col || L.tx, Object.assign({a: 'r', max: w * .6}, glow(L, L.ac, 6))) + uw; if (o.name) Z(g, L, o.name, 0, th * .54, sm(L, Math.min(th * .46, w * .1)), L.dm, {a: 'l', max: Math.max(10, w - tw - a * .3)}); }
+    if (two) { const th = by - h * .02, a = fit(g, L, (o.wide || '').length > 3 ? o.wide : '888', w * .5, th * .92), us = Math.min(sm(L, a * .42, 10), w * .09), it = L.it ? us * .2 : 0, uw = o.unit && w > h * 1.5 ? T(g, L, o.unit, w - it, th * .5 + a * .2, us, L.dm, {a: 'r', max: w * .18}) + a * .12 + it : 0, tw = T(g, L, o.text, w - uw, th / 2 + 1, a, o.col || L.tx, Object.assign({a: 'r', max: w * .6}, glow(L, L.ac, 6))) + uw; if (o.name) Z(g, L, o.name, 0, th * .54, sm(L, Math.min(th * .46, w * .1)), L.dm, {a: 'l', max: Math.max(10, w - tw - a * .3)}); }
   }
-  /* 只有数字：横的单位在右边，竖的单位在下面 */
+  /* 只有数字：横的单位在右边，很扁时写成一行，竖的名字和单位在下面 */
   function big(g, w, h, L, o) {
     const s = o.wide || '888'; if (!o.unit) { T(g, L, o.text, w / 2, h / 2 + h * .03, fit(g, L, s, w * .96, h * .98), o.col || L.tx, glow(L, L.ac, 10)); return; }
-    if (w > h * 1.7) { const a = fit(g, L, s, w * .74, h * .98), nw = P2.w(g, o.text, a, {f: L.f, w: L.w, italic: L.it}), uw = Math.min(w * .24, P2.w(g, o.unit, a * .3, {f: L.f, w: L.w})), x = (w - nw - uw - a * .1) / 2; T(g, L, o.text, x, h / 2 + h * .03, a, o.col || L.tx, Object.assign({a: 'l'}, glow(L, L.ac, 10))); T(g, L, o.unit, x + nw + a * .1, h / 2 + a * .24, a * .3, L.dm, {a: 'l', max: w * .24}); if (o.name) Z(g, L, o.name, x + nw + a * .1, h / 2 - a * .2, a * .22, L.dm, {a: 'l', max: w - x - nw - a * .1}); return; }
-    const a = fit(g, L, s, w * .96, h * .74), y = h * .42; T(g, L, o.text, w / 2, y, a, o.col || L.tx, glow(L, L.ac, 10)); T(g, L, o.unit, w / 2, Math.min(h - a * .12, y + a * .62), Math.max(9, a * .22), L.dm, {max: w * .9});
+    if (o.name && h < 62 && w > h * 2.2) { R(g, L, o.name + ' ' + o.text + ' ' + o.unit, w / 2, h / 2 + 1, Math.min(h * .84, 44), o.col || L.tx, {max: w, tab: s}); return; }
+    if (w > h * 1.7) { const a = fit(g, L, s, w * .74, h * .98), nw = P2.w(g, o.text, a, {f: L.f, w: L.w, italic: L.it}), gap = a * (L.it ? .18 : .1), uw = Math.min(w * .24, P2.w(g, o.unit, a * .3, {f: L.f, w: L.w})), x = (w - nw - uw - gap) / 2; T(g, L, o.text, x, h / 2 + h * .03, a, o.col || L.tx, Object.assign({a: 'l'}, glow(L, L.ac, 10))); T(g, L, o.unit, x + nw + gap, h / 2 + a * .24, a * .3, L.dm, {a: 'l', max: w * .24}); if (o.name) Z(g, L, o.name, x + nw + gap, h / 2 - a * .2, a * .22, L.dm, {a: 'l', max: w - x - nw - gap}); return; }
+    const a = fit(g, L, s, w * .96, h * .74), y = h * .42; T(g, L, o.text, w / 2, y, a, o.col || L.tx, glow(L, L.ac, 10)); if (o.name) label(g, L, o, w / 2, Math.min(h - 10, y + a * .68), a * .24, w * .94); else T(g, L, o.unit, w / 2, Math.min(h - a * .12, y + a * .62), Math.max(9, a * .22), L.dm, {max: w * .9});
   }
+  /* 混动时转速和电功率一起画，各占各的位置：转速在左边或者上面，发动机停了也不换。l 是这两样，最后的 more 是放得下才写的一行 */
+  const both = (D, L) => { const e = P2.el(D), k = D.el.k; return [{text: D.rp.text, unit: 'rpm', name: '转速', k: D.rp.k, hot: 5 / 6, marks: D.rp.marks, sub: 5, wide: '8888', col: L.tx}, {text: e[0], unit: 'kW', name: e[1], k: (k < 0 ? 1 + k : 1 + 2 * k) / 3, z: 1 / 3, marks: D.el.marks, sub: 3, wide: '888', col: e[2] ? L.ok : L.tx}]; };
+  const duo = {
+    bar(g, w, h, L, l, S) { const up = h >= (L.hud ? 54 : 112) || w < h * 2.4, s = up ? h * .06 : w * .04, W = up ? w : (w - s) / 2, H = up ? (h - s) / 2 : h; l.forEach((o, i) => { g.save(); g.translate(up ? 0 : i * (W + s), up ? i * (H + s) : 0); bar(g, W, H, L, o, S); g.restore(); }); },
+    num(g, w, h, L, l) {
+      const up = w < h * 1.3, W = up ? w : w / 2, H = up ? h / 2 : h, one = H < 62 && W > H * 2.2, z = big4(g, L, W * (L.it ? .76 : .84), H * .62); l.forEach((o, i) => { const x = up ? w / 2 : W * (i + .5), y = up ? H * i : 0; if (one) { R(g, L, o.name + ' ' + o.text + ' ' + o.unit, x, y + H / 2 + 1, Math.min(H * .84, 44), o.col, {max: W * .94, tab: o.wide, dm: o.col === L.tx ? L.dm : o.col}); return; }
+        N(g, L, o.text, x, y + H * .38, z, o.col, glow(L, L.ac, 8)); label(g, L, o, x, y + H * .84, Math.min(H * .22, W * .13), W * .94); }); g.fillStyle = L.off; if (up) g.fillRect(w * .2, h / 2 - 1, w * .6, 1.5); else g.fillRect(w / 2 - 1, h * .16, 1.5, h * .68);
+    },
+    arc(g, w, h, L, l, S, more) {
+      const r = Math.min(w, h * 1.12) * .48, x = w / 2, y = h / 2 + r * .07, z = big4(g, L, r * .56, r * .5); l.forEach((o, i) => { const q = x + (i ? .38 : -.38) * r; band(g, x, y, r, L, o, S, i ? 126 : -126, i ? -119 : 119); split(g, L, o, i, x, r * .38, y + r * .02, z, r); label(g, L, o, q, y + r * .02 + z * .5 + r * .1, r * .125, r * .66); });
+      g.fillStyle = L.off; g.fillRect(x - .75, y - z * .5, 1.5, z + r * .14); if (more && r > 110) R(g, L, more, x, y + r * .68, r * .19, L.tx, {small: Math.max(16, r * .125), max: r * 1.3});
+    },
+    dial(g, w, h, L, l, S, more) {
+      const r = Math.min(w, h * 1.08) * .485, x = w / 2, y = h / 2 + r * .035, z = big4(g, L, r * .4, r * .3); l.forEach((o, i) => ring(g, x, y, r, L, o, S, i ? 132 : -132, i ? -124 : 124)); hub(g, x, y, r, L);
+      l.forEach((o, i) => { const q = x + (i ? .25 : -.25) * r; split(g, L, o, i, x, r * .25, y + r * .4, z, r); if (r > 60) label(g, L, o, q, y + r * .4 + z * .5 + r * .09, r * .11, r * .47); }); if (more && r > 130) R(g, L, more, x, y + r * .85, r * .16, L.tx, {small: Math.max(16, r * .115), max: r * .9});
+    }
+  };
   const METERS = [['num', '数字'], ['arc', '弧条'], ['dial', '指针表'], ['bar', '横条']], how = {num: big, arc, dial, bar};
 
   /* ---------------------------------------------------------------- 驾驶 */
@@ -73,12 +107,15 @@ const Parts = (function () {
       const s = sty(this, p), o = {text: D.kmh, unit: 'km/h', k: D.spdF / 200, col: D.over ? L.bad : L.tx, marks: [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], sub: 4, hot: .6}; how[s](g, w, h, L, o, S);
       if (p.limit && D.limit) { const r = Math.min(w, h) * .115; P2.limit(g, D.limit, w - r * 1.1, r * 1.1, r, L.hud ? {bg: '#000', fg: '#fff'} : null); }
     }});
-  def('power', {pw: 1, name: '动力', cat: '驾驶', size: {c: [360, 300], h: [150, 28]}, styles: [['bar', '横条'], ['arc', '弧条'], ['dial', '指针表'], ['num', '数字']],
-    key: (D, p, S) => [D.pw.id, D.pw.name, D.pw.text, Math.round(D.pw.p * 2), (S.sweep || 0).toFixed(2)].join(),
-    draw(g, w, h, D, L, p, S) { const M = D.pw, rpm = M.id === 'rpm', z = rpm ? 0 : K2.pos(0), k = M.on ? rpm ? M.k : K2.pos(M.p) : z; how[sty(this, p)](g, w, h, L, {text: M.text, unit: M.u, name: M.name, k, z, marks: rpm ? M.marks.slice(2) : M.marks, sub: 5, hot: rpm ? .8 : .86, wide: rpm ? '8888' : '888', col: !rpm && M.p < -.5 ? L.ok : L.tx}, S); }});
+  def('power', {pw: 1, name: '动力', cat: '驾驶', size: {c: [360, 300], h: [380, 29]}, styles: [['bar', '横条'], ['arc', '弧条'], ['dial', '指针表'], ['num', '数字']],
+    key: (D, p, S) => (D.split ? [D.rp.text, P2.el(D), Math.round(D.rp.k * 180), Math.round(D.el.k * 180)] : [D.pw.id, P2.pw(D), Math.round(D.pw.p * 2)]).concat(P2.facts(D)[0], (S.sweep || 0).toFixed(2)).join(),
+    draw(g, w, h, D, L, p, S) {
+      const s = sty(this, p), M = D.pw, q = P2.pw(D), rpm = M.id === 'rpm', z = rpm ? 0 : K2.pos(0), f = (P2.facts(D)[0] || []).join(' '), low = f && !L.hud && h >= 170 && (s === 'bar' || s === 'num') ? Math.min(h * .17, 48) : 0; if (low) R(g, L, f, w / 2, h - low * .42, low * .7, L.tx, {max: w}); h -= low;
+      if (D.split) duo[s](g, w, h, L, both(D, L), S, f); else how[s](g, w, h, L, {text: q[0], unit: M.u, name: q[1], k: M.on ? rpm ? M.k : K2.pos(M.p) : z, z, marks: rpm ? M.marks.slice(2) : M.marks, sub: 5, hot: rpm ? .8 : .86, wide: rpm ? '8888' : '888', col: q[2] ? L.ok : L.tx}, S);
+    }});
   def('rpm', {need: ['rpm'], name: '转速', cat: '驾驶', size: {c: [360, 110], h: [110, 34]}, styles: [['bar', '横条'], ['num', '数字'], ['arc', '弧条'], ['dial', '指针表']],
-    key: (D, p, S) => [D.rpmReal, D.rpmEst == null ? '' : Math.round(D.rpmEst / 20), (S.sweep || 0).toFixed(2)].join(),
-    draw(g, w, h, D, L, p, S) { how[sty(this, p)](g, w, h, L, {text: K2.rpm(D), unit: 'rpm', name: D.rpmReal ? '转速' : '估算转速', k: (D.rpmEst || 0) / 6500, marks: [0, 1, 2, 3, 4, 5, 6], sub: 5, hot: .85, wide: '8888'}, S); }});
+    key: (D, p, S) => [D.rp.name, D.rp.text, Math.round(D.rp.k * 180), (S.sweep || 0).toFixed(2)].join(),
+    draw(g, w, h, D, L, p, S) { how[sty(this, p)](g, w, h, L, {text: D.rp.text, unit: 'rpm', name: D.rp.name, k: D.rp.k, marks: D.rp.marks, sub: 5, hot: 5 / 6, wide: '8888'}, S); }});
   def('pedal', {need: ['pedal'], name: '油门', cat: '驾驶', size: {c: [360, 110], h: [110, 34]}, styles: [['bar', '横条'], ['num', '数字'], ['arc', '弧条'], ['dial', '指针表']],
     key: (D, p, S) => [D.pedal == null ? '' : Math.round(D.pedalF), (S.sweep || 0).toFixed(2)].join(),
     draw(g, w, h, D, L, p, S) { how[sty(this, p)](g, w, h, L, {text: D.pedal == null ? '--' : num(D.pedalF), unit: '%', name: '油门', k: D.pedalF / 100, marks: [0, 20, 40, 60, 80, 100], sub: 4, hot: .9, wide: '100'}, S); }});
@@ -98,7 +135,7 @@ const Parts = (function () {
       if (c) Z(g, L, '拍照 ' + P2.dist(D.nav.cam), w / 2, h * .91, Math.min(h * .15, w * .17), L.tx, {max: w});
     }});
   /* ---------------------------------------------------------------- 导航 */
-  const idle = (g, w, h, L, t) => Z(g, L, t, w / 2, h / 2, Math.min(h * .3, w * .12, L.hud ? 15 : 24), L.dm, {max: w * .94});
+  const idle = (g, w, h, L, t) => L.hud ? 0 : Z(g, L, t, w / 2, h / 2, Math.min(h * .3, w * .12, L.hud ? 15 : 24), L.dm, {max: w * .94});
   def('nav', {need: ['gps'], name: '转向提示', cat: '导航', has: (D, p, S) => S.nav(), size: {c: [430, 130], h: [86, 128]}, styles: [['card', '卡片'], ['line', '一行'], ['big', '大箭头']], opts: {hush: '没导航时不显示', then: '带再下一个转向'},
     key: (D, p, S) => { const n = S.nav(); return n ? [n.icon, P2.dist(n.dist), n.road, P2.dist(n.left), P2.time(n.time), n.round, p.then && n.then && n.then.i, n.exit && n.exit.n, Math.round(Math.min(1, n.dist / 400) * 60)].join() : 'x' + D.limit + P2.dir(D.heading); },
     draw(g, w, h, D, L, p, S) {
@@ -122,13 +159,13 @@ const Parts = (function () {
       if (s === 'three') { const v = w < h * 1.5, r = v ? Math.min(h / 7.4, w * .16) : Math.min(h * .3, w / 11), x0 = v ? r * 1.5 : r * 1.35, y0 = v ? h / 2 : h / 2; P2.pill(g, v ? x0 : x0 + r * 2.4, y0, v ? r * 2.7 : r * 7.6, v ? r * 7.6 : r * 2.7, L.hud ? null : 'rgba(8,11,15,.8)', L.dm, 1.4, r * .8); ['red', 'yellow', 'green'].forEach((k, i) => lamp(v ? x0 : x0 + i * r * 2.4, v ? y0 + (i - 1) * r * 2.4 : y0, r, q.c === k, LAMP[k])); const x = v ? r * 3.3 : r * 8.2; T(g, L, t, x + (w - x) / 2, h / 2 + 1, fit(g, L, '88', (w - x) * .94, h * .9), c, glow(L, c, 8)); return; }
       const r = Math.min(h * .4, w * .2); lamp(r * 1.2, h / 2, r, true, c); T(g, L, t, r * 2.4 + (w - r * 2.4) / 2, h / 2 + h * .03, fit(g, L, '88', (w - r * 2.5) * .94, h * .98), c, glow(L, c, 8));
     }});
-  /* 车道箭头：s 直行 l 左 r 右 u 掉头，可以连着写 */
-  function laneArrow(g, d, x, y, s, col) {
-    if (!d) return; if (d.indexOf('v') >= 0) { g.save(); g.translate(2 * x, 0); g.scale(-1, 1); laneArrow(g, 'u', x, y, s, col); g.restore(); d = d.replace('v', ''); if (!d) return; } g.save(); g.translate(x, y); g.scale(s / 40, s / 40); g.strokeStyle = g.fillStyle = col; g.lineWidth = 5; g.lineJoin = 'round'; const head = (a, b, r) => { g.save(); g.translate(a, b); g.rotate(r * RAD); P2.poly(g, [[0, -9], [8, 4], [-8, 4]]); g.fill(); g.restore(); }, c = d.length, many = c > 1; g.beginPath(); g.moveTo(0, 19); g.lineTo(0, d.indexOf('s') >= 0 ? -9 : many ? 2 : 4); g.stroke(); if (d.indexOf('s') >= 0) head(0, -10, 0);
-    for (const [k, f] of [['l', -1], ['r', 1]]) if (d.indexOf(k) >= 0) { const b = d.indexOf('s') >= 0 ? 4 : -6; g.beginPath(); g.moveTo(0, b + 9); g.quadraticCurveTo(0, b, f * 8, b); g.lineTo(f * 9, b); g.stroke(); head(f * 11, b, 90 * f); } if (d.indexOf('u') >= 0) { g.beginPath(); g.moveTo(0, 4); g.arc(-6, 0, 6, 0, Math.PI, true); g.lineTo(-12, 6); g.stroke(); head(-12, 8, 180); } g.restore();
+  /* 车道箭头：s 直行 l 左 r 右 u 掉头，可以连着写。只画其中一支时，all 是整个图标，照它摆位置 */
+  function laneArrow(g, d, x, y, s, col, all) {
+    if (!d) return; if (d.indexOf('v') >= 0) { g.save(); g.translate(2 * x, 0); g.scale(-1, 1); laneArrow(g, 'u', x, y, s, col); g.restore(); d = d.replace('v', ''); if (!d) return; } g.save(); g.translate(x, y); g.scale(s / 40, s / 40); g.strokeStyle = g.fillStyle = col; g.lineWidth = 5; g.lineJoin = 'round'; const head = (a, b, r) => { g.save(); g.translate(a, b); g.rotate(r * RAD); P2.poly(g, [[0, -9], [8, 4], [-8, 4]]); g.fill(); g.restore(); }, c = d.length, many = c > 1, up = (all || d).indexOf('s') >= 0; g.beginPath(); g.moveTo(0, 19); g.lineTo(0, d.indexOf('s') >= 0 ? -9 : up ? 13 : many ? 2 : 4); g.stroke(); if (d.indexOf('s') >= 0) head(0, -10, 0);
+    for (const [k, f] of [['l', -1], ['r', 1]]) if (d.indexOf(k) >= 0) { const b = up ? 4 : -6; g.beginPath(); g.moveTo(0, b + 9); g.quadraticCurveTo(0, b, f * 8, b); g.lineTo(f * 9, b); g.stroke(); head(f * 11, b, 90 * f); } if (d.indexOf('u') >= 0) { g.beginPath(); g.moveTo(0, 4); g.arc(-6, 0, 6, 0, Math.PI, true); g.lineTo(-12, 6); g.stroke(); head(-12, 8, 180); } g.restore();
   }
   def('lane', {name: '车道', cat: '导航', has: D => D.nav.lanes && D.nav.lanes.length, size: {c: [360, 90], h: [150, 36]}, opts: {hush: '没有车道信息时不显示'}, key: D => (D.nav.lanes || []).map(q => q.d + (q.ok ? 1 : 0) + (q.h || '')).join() || 'x',
-    draw(g, w, h, D, L, p) { const l = D.nav.lanes; if (!l || !l.length) { if (!p.hush) idle(g, w, h, L, '没有车道信息'); return; } const n = l.length, s = Math.min(w / n, h * 1.1), x0 = (w - s * n) / 2; l.forEach((q, i) => { const x = x0 + s * (i + .5); if (q.ok) { P2.rr(g, x - s * .44, 0, s * .88, h, s * .12); g.fillStyle = P2.rgba(L.ac, L.hud ? .26 : .3); g.fill(); } const a = Math.min(s * .86, h * .82); if (!q.h || a > 40) laneArrow(g, q.d, x, h * .52, a, q.ok && !q.h ? L.tx : L.dm); if (q.h) laneArrow(g, q.h, x, h * .52, a, L.tx); if (i) { g.fillStyle = L.off; g.fillRect(x0 + s * i - .7, h * .12, 1.4, h * .76); } }); }});
+    draw(g, w, h, D, L, p) { const l = D.nav.lanes; if (!l || !l.length) { if (!p.hush) idle(g, w, h, L, '没有车道信息'); return; } const n = l.length, s = Math.min(w / n, h * 1.1), x0 = (w - s * n) / 2; l.forEach((q, i) => { const x = x0 + s * (i + .5); if (q.ok) { P2.rr(g, x - s * .44, 0, s * .88, h, s * .12); g.fillStyle = P2.rgba(L.ac, L.hud ? .26 : .3); g.fill(); } const a = Math.min(s * .86, h * .82); if (!q.h || a > 40) laneArrow(g, q.d, x, h * .52, a, q.ok && !q.h ? L.tx : L.dm); if (q.h) laneArrow(g, q.h, x, h * .52, a, L.tx, q.d); if (i) { g.fillStyle = L.off; g.fillRect(x0 + s * i - .7, h * .12, 1.4, h * .76); } }); }});
   /* 路况条：从车的位置往前。灰的是走过的 */
   const JAM = {0: '#4a90d9', 1: '#2fc36b', 2: '#f5c02c', 3: '#f0453a', 4: '#9c1f1a', 5: '#1e9e55', 10: '#5b6670'};
   def('tmc', {name: '路况条', cat: '导航', has: D => D.nav.tmc, size: {c: [600, 60], h: [212, 24]}, styles: [['bar', '一条'], ['info', '带剩余和到达']], opts: {hush: '没导航时不显示'}, key: D => { const n = D.nav; return n.tmc ? JSON.stringify(n.tmc) + P2.dist(n.left) + n.eta : 'x'; },
@@ -182,6 +219,23 @@ const Parts = (function () {
       const rh = h / 2; R.forEach((q, i) => { const y = rh * (i + .5), a = Math.min(rh * .56, w * .11), f = Math.min(rh * .52, w * .105), x = a * 1.35; P2.icon(g, q[0], a * .55, y, a, q[4]);
         if (s === 'num') { const nw = T(g, L, num(q[2]) + '%', x, y + 1, f * 1.3, L.tx, {a: 'l', max: w * .42}); T(g, L, num(q[3]) + ' km', w, y + 1, f, L.dm, {a: 'r', max: w - x - nw - 6}); return; }
         T(g, L, num(q[2]) + '%', x, y - rh * .16, f, L.tx, {a: 'l', max: w * .34}); T(g, L, num(q[3]) + ' km', w, y - rh * .15, f * .84, L.dm, {a: 'r', max: w * .44}); P2.bar(g, x, y + rh * .16, w - x, Math.max(3, rh * .17), q[2] / 100, q[4], L.off, {segs: cl(Math.floor((w - x) / (L.hud ? 7 : 14)), 8, 24), gap: L.hud ? 1.5 : 3}); });
+    }});
+  /* 用电，每样是 [名字, 数, 单位, 在细条里的颜色]，最要紧的在前。停着时是现在用多少，开着时是这次行驶用了多少 */
+  const used = (D, all) => {
+    const U = D.us, e = v => v || '--', run = D.rp.real && D.engOn; if (D.pw.id !== 'use') return [['这次行驶', U.kind === 'drive' ? U.sum : '--', 'kWh'], ['百公里', e(U.per), 'kWh'], ['回收', e(U.back), 'kWh', 'ok'], ['空调', e(U.ac), 'kW']];
+    return [[P2.pw(D)[1], D.pw.text, 'kW']].concat((U.kind === 'charge' ? [['充进', U.sum, 'kWh'], ['充了', U.time, ''], ['电量', num(D.soc), '%', 'ok']] : [['空调', e(U.ac), 'kW', 'ac'], all && ['低压电器', U.low, 'kW', 'a2'], [U.name || '这次停车', e(U.sum), 'kWh'], ['停了', U.time, ''], ['还能用', U.left, ''], run && ['转速', D.rp.text, 'rpm']]).filter(q => q && q[1]));
+  };
+  def('use', {name: '用电', cat: '车', size: {c: [440, 200], h: [140, 88]}, styles: [['card', '卡片'], ['line', '一行'], ['num', '数字']], key: D => used(D, 1).join() + D.pw.id,
+    draw(g, w, h, D, L, p) {
+      const s = sty(this, p), flat = s === 'line' || h < 90, l = used(D, !flat), [name, text, unit] = l[0], U = D.us, still = D.pw.id === 'use', c = still && U.in ? L.ok : L.tx, join = q => q.slice(0, 3).filter(Boolean).join(' '); if (s === 'num') { big(g, w, h, L, {text, unit, name, wide: '8.88', col: c}); return; }
+      /* 一行：字先缩到能写下三样，再不够就少写 */
+      if (flat) { let z = Math.min(h * .76, 40), n, ws, sum; for (;; z -= 2) { ws = l.slice(0, 4).map(q => R(g, L, join(q), 0, 0, z, 0)); for (n = ws.length; n > 1; n--) { sum = ws.slice(0, n).reduce((a, b) => a + b, 0); if (sum + z * .8 * (n - 1) <= w) break; } if (n > 2 || z <= 24) break; } const gap = Math.max(0, w - ws.slice(0, n).reduce((a, b) => a + b, 0)) / n; let x = gap / 2; for (let i = 0; i < n; i++) { R(g, L, join(l[i]), x, h / 2 + 1, z, i ? L.tx : c, {a: 'l', max: w}); x += ws[i] + gap; } return; }
+      /* 横的左右分开，竖的上下分开：大数一边，别的几样一行一个 */
+      const wide = w > h * 1.5, W = wide ? w * .42 : w, H = wide ? h : h * .46, z = Math.min(H * .5, W / (N(g, L, '8.88', 0, 0, 100, 0) / 100 + P2.w(g, unit, 36, {f: L.f, w: L.w}) / 100 + .1)); Z(g, L, name, 0, H * .14, Math.max(17, Math.min(H * .16, 30)), c === L.tx ? L.dm : c, {a: 'l', max: W}); const nw = N(g, L, text, 0, H * .53, z, c, Object.assign({a: 'l'}, glow(L, L.ac, 8))); T(g, L, unit, nw + z * .1, H * .53 + z * .22, z * .36, L.dm, {a: 'l'});
+      /* 细条：停着时是空调和低压电器各占多少，充电时是电量，开着时是回收了几成。右边名字前面的小方块是同样的颜色 */
+      const f = parseFloat, sum = still ? f(U.now) : f(U.sum) + f(U.back), part = !still ? {ok: f(U.back) / sum} : U.in ? {ok: (D.soc || 0) / 100} : {ac: f(U.ac) / sum, a2: f(U.low) / sum}, has = q => q[3] && part[q[3]] > 0, bw = W * .94, bh = Math.max(5, H * .05), by = H * .9; let at = 0; if (l.some(has)) { g.fillStyle = L.off; g.fillRect(0, by, bw, bh); } l.filter(has).forEach(q => { const a = Math.min(bw - at, bw * part[q[3]]); g.fillStyle = L[q[3]]; g.fillRect(at, by, a, bh); at += a + 2; });
+      const x0 = wide ? w * .49 : 0, room = wide ? h : h - H, m = l.slice(1, 1 + Math.min(5, Math.floor(room / 31))), rh = room / m.length, a = Math.min(rh * .66, (w - x0) * .13, 34), b = Math.max(17, a * .76), dot = b * .42; if (wide) { g.fillStyle = L.off; g.fillRect(w * .455, h * .08, 1.5, h * .84); }
+      m.forEach((q, i) => { const y = (wide ? 0 : H) + rh * (i + .5) + 1; if (has(q)) { g.fillStyle = L[q[3]]; g.fillRect(x0, y - dot / 2, dot, dot); } const v = R(g, L, (q[1] + ' ' + q[2]).trim(), w, y, a, L.tx, {a: 'r', max: (w - x0) * .6}); Z(g, L, q[0], x0 + dot * 1.6, y, b, L.dm, {a: 'l', max: w - x0 - dot * 1.6 - v - 8}); });
     }});
   /* 从上往下看的车 */
   function carTop(g, x, y, s, L) { g.save(); g.translate(x, y); g.scale(s / 100, s / 100); g.lineWidth = 2; g.strokeStyle = L.dm; P2.rr(g, -23, -50, 46, 98, 11); g.fillStyle = P2.rgba(L.tx, .07); g.fill(); g.stroke(); g.beginPath(); g.moveTo(-18, -20); g.quadraticCurveTo(0, -28, 18, -20); g.lineTo(15, -9); g.quadraticCurveTo(0, -14, -15, -9); g.closePath(); g.moveTo(-15, 32); g.lineTo(15, 32); g.lineTo(17, 40); g.lineTo(-17, 40); g.closePath(); g.fillStyle = P2.rgba(L.tx, .2); g.fill(); g.stroke(); g.beginPath(); g.moveTo(-17, -36); g.lineTo(-17, -22); g.moveTo(17, -36); g.lineTo(17, -22); g.moveTo(-8, 50); g.lineTo(8, 50); g.lineWidth = 3; g.stroke(); g.restore(); }
@@ -238,7 +292,7 @@ const Parts = (function () {
   /* 能挑的数据：名字、单位、怎么取 */
   const FIELD = {range: ['总续航', 'km', D => num(D.range)], dte: ['油续航', 'km', D => num(D.dte)], ev: ['电续航', 'km', D => num(D.ev)], fuel: ['油量', '%', D => num(D.fuel)], soc: ['电量', '%', D => num(D.soc)], odo: ['总里程', 'km', D => num(D.odo)], trip: ['本次行程', 'km', D => P2.n(D.trip, 1)], tripT: ['本次用时', '', D => P2.time(D.tripT)], tfuel: ['本次油耗', 'L/100km', D => P2.n(D.tripFuel, 1)], tv: ['本次均速', 'km/h', D => num(D.tripV)],
     clock: ['时间', '', D => D.clock], out: ['车外', '°C', D => num(D.out)], cabin: ['车内', '°C', D => num(D.cabin)], water: ['水温', '°C', D => num(D.water)], alt: ['海拔', 'm', D => num(D.alt)], dir: ['方向', '', D => P2.dir(D.heading)], air: ['气温', '', D => D.air], mode: ['驾驶模式', '', D => D.mode || '--'], four: ['四驱', '', D => D.four || '--'], hyb: ['混动', '', D => D.hyb || '--'],
-    kw: ['电功率', 'kW', D => num(D.pwrF)], rpm: ['转速', 'rpm', D => K2.rpm(D)], pedal: ['油门', '%', D => num(D.pedal)], thr: ['节气门', '%', D => num(D.throttle)], nm: ['发动机扭矩', '%', D => num(D.torque)], volt: ['电压', 'V', D => num(D.volt)], amp: ['电流', 'A', D => num(D.amp)], kwh: ['剩余电', 'kWh', D => P2.n(D.kwh, 1)], favg: ['长期油耗', 'L/100km', D => P2.n(D.fuelAvg, 1)], fnow: ['眼下油耗', 'L/100km', D => D.fuelNow == null || D.fuelIdle ? '--' : P2.n(D.fuelNow, 1)], savg: ['长期均速', 'km/h', D => num(D.speedAvg)], eta: ['到达', '', D => D.nav.eta || '--'], left: ['剩余路程', '', D => P2.dist(D.nav.left)], steer: ['方向盘', '°', D => num(D.steer)], pitch: ['坡度', '°', D => D.pitch == null ? '--' : num(D.pitchF)], roll: ['侧倾', '°', D => D.roll == null ? '--' : num(D.rollF)], acc: ['巡航', 'km/h', D => D.acc.on ? num(D.acc.set) : '关'], eng: ['发动机', '', D => D.engOn == null ? '--' : D.engOn ? '在转' : '停'], regen: ['回收', '挡', D => num(D.regen)]};
+    kw: ['电功率', 'kW', D => D.el.text], out2: ['能量输出', '%', D => D.ot.text], ac: ['空调', 'kW', D => D.us.ac || '--'], used: ['这次用电', 'kWh', D => D.us.kind === 'charge' ? '--' : D.us.sum || '--'], per: ['百公里电耗', 'kWh', D => D.us.per || '--'], rpm: ['转速', 'rpm', D => D.rp.text], pedal: ['油门', '%', D => num(D.pedal)], thr: ['节气门', '%', D => num(D.throttle)], nm: ['发动机扭矩', '%', D => num(D.torque)], volt: ['电压', 'V', D => num(D.volt)], amp: ['电流', 'A', D => num(D.amp)], kwh: ['剩余电', 'kWh', D => P2.n(D.kwh, 1)], favg: ['长期油耗', 'L/100km', D => P2.n(D.fuelAvg, 1)], fnow: ['眼下油耗', 'L/100km', D => D.fuelNow == null || D.fuelIdle ? '--' : P2.n(D.fuelNow, 1)], savg: ['长期均速', 'km/h', D => num(D.speedAvg)], eta: ['到达', '', D => D.nav.eta || '--'], left: ['剩余路程', '', D => P2.dist(D.nav.left)], steer: ['方向盘', '°', D => num(D.steer)], pitch: ['坡度', '°', D => D.pitch == null ? '--' : num(D.pitchF)], roll: ['侧倾', '°', D => D.roll == null ? '--' : num(D.rollF)], acc: ['巡航', 'km/h', D => D.acc.on ? num(D.acc.set) : '关'], eng: ['发动机', '', D => D.engOn == null ? '--' : D.engOn ? '在转' : '停'], regen: ['回收', '挡', D => num(D.regen)]};
   const COST = {rpm: 'rpm', pedal: 'pedal', thr: 'throttle', nm: 'torque', steer: 'steer', pitch: 'tilt', roll: 'tilt', alt: 'gps', dir: 'gps'};
   const fields = p => { const l = (Array.isArray(p.d) ? p.d : []).filter(k => FIELD[k]); return l.length ? l : ['range', 'trip', 'out', 'clock']; };
   def('data', {need: p => fields(p).map(k => COST[k]).filter(Boolean), name: '数据', cat: '信息', size: {c: [420, 150], h: [84, 120]}, styles: [['grid', '名字和数'], ['line', '一行']], fields: 1, key: (D, p) => fields(p).map(k => FIELD[k][2](D)).join('|'),
@@ -265,8 +319,8 @@ const Parts = (function () {
   const pad = (w, h) => Math.max(4, Math.min(w, h) * .09);
   /* 画一个组件。画布已经清空，原点在组件左上角 */
   function draw(g, it, D, skin, col, S) {
-    const d = all[it.k], hud = S.which === 'hud'; if (!d) return; const p = it.p || {}; if (p.hush && d.has && !d.has(D, p, S)) return; const b = d.bare ? '' : p.b || '', L = lookOf(skin, p.c || col, hud, b), n = b ? pad(it.w, it.h) : 0; g.save(); if (b) { g.save(); card(g, it.w, it.h, L, b); g.restore(); }
-    if (d.draw) { g.translate(n, n); d.draw(g, it.w - n * 2, it.h - n * 2, D, L, p, S); } g.restore(); return L;
+    const d = all[it.k], hud = S.which === 'hud'; if (!d) return; const p = it.p || {}; const e = hud && d.glass, has = e ? e.has : (hud || p.hush) && d.has; if (away(p, D, S) || has && !has.call(d, D, p, S)) return; const b = d.bare ? '' : p.b || '', L = lookOf(skin, p.c || col, hud, b), n = b ? pad(it.w, it.h) : 0; g.save(); if (b) { g.save(); card(g, it.w, it.h, L, b); g.restore(); }
+    /* 斜的框，左上和右下都缺一块，字往里让 */ const m = b && !hud && L.box === 'skew' ? n + Math.min(it.w * .1, it.h * .1, 13) : n; if (d.draw) { g.translate(m, n); (e ? e.draw : d.draw).call(d, g, it.w - m * 2, it.h - n * 2, D, L, p, S); } g.restore(); return L;
   }
-  return {all, ids, FIELD, draw, card, path, look: lookOf, T, Z, fields};
+  return {all, ids, FIELD, draw, card, path, look: lookOf, T, Z, fields, kit: {T, Z, fit, zfit, glow, sty, zf, num, fields, EYE, lean, SIDE, BACK, carTop, laneArrow, WHEN}};
 })();

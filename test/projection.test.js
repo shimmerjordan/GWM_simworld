@@ -41,26 +41,74 @@ test('退出演示立即使用 P 挡零速，清除转向灯、插值和旧车�
   assert.equal(feed({}).kmh, '--');
 });
 
-test('动力表自己选：用电看功率，发动机转稳了看转速，没有实测转速看动力输出', () => {
+test('动力表自己选：混动看转速和电功率，纯电看电功率，没有实测转速看能量输出', () => {
   const feed = signals(), on = (v, sec, set) => { let d; for (let i = 0; i < sec * 20; i++) d = feed(v, set, 50); return d; };
-  const run = {gear: 'D3', speed: 40, eng: 2, power: 22, output: 35};
-  assert.equal(feed({gear: 'P', speed: 0, eng: 2, power: 22, output: 35, hyb: 1}).pw.id, 'power');
-  assert.equal(feed({hyb: 0}).pw.id, 'output');
-  // 刚打着火先不换，转稳了再换；熄一下又打着也不来回换
-  const gas = Object.assign({}, run, {hyb: 2, rpm: 1310});
-  assert.equal(on(gas, .5).pw.id, 'output');
-  const d = on(gas, 1);
-  assert.equal(d.pw.id, 'rpm');
-  assert.equal(d.pw.text, '1310');
-  assert.equal(d.pw.name, '转速');
-  assert.equal(on(Object.assign({}, gas, {rpm: 0}), 3).pw.id, 'rpm');
-  assert.equal(on(Object.assign({}, gas, {rpm: 0}), 3).pw.id, 'output');
+  const run = {gear: 'D3', speed: 40, eng: 2, power: 22, output: 35}, both = d => (d.split ? 'rpm+power' : d.pw.id);
+  let d = on(Object.assign({}, run, {hyb: 1, rpm: 0}), 1);
+  assert.equal(both(d), 'power');
+  assert.equal(d.pw.text + d.pw.u, '22kW');
+  assert.equal(d.ot.text, '35');
+  // 混动：发动机停了又转，两样的位置都不换。转速五十一格
+  d = on(Object.assign({}, run, {hyb: 2, rpm: 1310}), 3);
+  assert.equal(both(d), 'rpm+power');
+  assert.deepEqual([d.rp.text, d.el.text, d.ot.text, d.rp.real], ['1300', '22', '35', true]);
+  d = on(Object.assign({}, run, {hyb: 2, rpm: 0, eng: 0, power: -12, output: -18}), 8);
+  assert.equal(both(d), 'rpm+power');
+  assert.deepEqual([d.rp.text, d.el.text, d.ot.text], ['0', '-12', '-18']);
+  assert.ok(d.el.k < 0 && d.ot.k < 0 && d.rp.k < .001);
+  // 转速断一下不换，断久了才换
+  assert.equal(both(on(Object.assign({}, run, {hyb: 2}), 2)), 'rpm+power');
+  assert.equal(both(on(Object.assign({}, run, {hyb: 2}), 5)), 'output');
+  // 不知道是混动还是纯电：发动机转过就当混动
+  const other = signals(), blind = (v, n) => { let q; for (let i = 0; i < n; i++) q = other(v, {}, 50); return both(q); };
+  assert.equal(blind(Object.assign({}, run, {rpm: 0, eng: 0}), 60), 'output');
+  assert.equal(blind(Object.assign({}, run, {rpm: 1400}), 60), 'rpm+power');
   // 固定看转速：没有实测就按车速和挡位算，写明是估算；停着算不出来
   const est = on(Object.assign({}, run, {hyb: 2}), 3, {meter: 'rpm'});
   assert.equal(est.rpmReal, false);
   assert.ok(est.rpmEst > 0);
   assert.equal(est.pw.name, '估算转速');
-  assert.equal(on({gear: 'P', speed: 0, eng: 2}, 3, {meter: 'rpm'}).pw.text, '--');
+  assert.equal(on({gear: 'N', speed: 0, eng: 2}, 3, {meter: 'rpm'}).pw.text, '--');
+});
+
+test('挂进 P 看用电，充电看充了多少，一离开 P 就换回来', () => {
+  const feed = signals(), on = (v, sec, set) => { let d; for (let i = 0; i < sec * 20; i++) d = feed(v, set, 50); return d; };
+  const park = {gear: 'P', speed: 0, eng: 0, hyb: 2, rpm: 0, power: 2.5, output: 0, use: {k: 'park', kw: 2.63, ac: 2.1, low: .38, kwh: .84, back: 0, min: 35, avg: 1.44, left: 20.1, soc: 92}};
+  let d = on(Object.assign({}, park, {gear: 'D1', speed: 20}), 3);
+  assert.ok(d.split);
+  // 倒车、挂 D 时路过一下 P 不算
+  assert.ok(on(park, 1).split);
+  d = on(park, 3);
+  assert.equal(d.split, false);
+  assert.deepEqual([d.pw.id, d.pw.name, d.pw.text, d.pw.u], ['use', '用电', '2.6', 'kW']);
+  assert.ok(Math.abs(d.pw.p - 69.45) < .5, '刻度：2 是 60，4 是 90');
+  assert.deepEqual([d.us.now, d.us.ac, d.us.sum, d.us.time, d.us.left, d.us.back, d.us.name], ['2.6', '2.1', '0.84', '35 分钟', '20 小时', '', '这次停车']);
+  d = on(Object.assign({}, park, {power: -6.6, use: {k: 'charge', kw: -6.6, kwh: 3.21, min: 95, soc: 61}}), 3);
+  assert.deepEqual([d.pw.id, d.pw.name, d.pw.text, d.us.sum, d.us.time, d.us.ac], ['use', '充电', '6.6', '3.21', '1 小时 35 分', '--']);
+  assert.ok(d.pw.p < 0);
+  assert.ok(on(Object.assign({}, park, {gear: 'R'}), .1).split);
+  // 选了固定一种，停着照样看用电
+  assert.equal(on(park, 3, {meter: 'output'}).pw.id, 'use');
+  assert.equal(on(Object.assign({}, park, {gear: 'D1'}), 1, {meter: 'output'}).pw.id, 'output');
+  // 断了写 --，不写 0
+  d = feed({}, {}, 7000);
+  assert.deepEqual([d.pw.text, d.el.text, d.ot.text, d.us.now, d.us.ac, d.us.on], ['--', '--', '--', '--', '--', false]);
+});
+
+test('往电池里充时写明是回收还是充电，稳住半秒多才换，往外给电就马上不写', () => {
+  const feed = signals(), on = (v, sec) => { let d; for (let i = 0; i < sec * 20; i++) d = feed(v, {}, 50); return d; };
+  const run = {gear: 'D3', speed: 40, eng: 2, hyb: 2, rpm: 1500}, go = (power, output, sec) => on(Object.assign({}, run, {power, output}), sec).el;
+  assert.equal(go(22, 35, 3).word, '');
+  assert.equal(go(-12, -18, 3).word, '回收');
+  // 发动机边带车边充。晃一下不换
+  assert.equal(go(-12, 30, .5).word, '回收');
+  assert.equal(go(-12, 30, 2).word, '充电');
+  const e = go(22, 35, 1);
+  assert.equal(e.word, '');
+  assert.ok(e.text[0] !== '-');
+  // 没有能量输出时算回收，没有电功率就什么都不写
+  assert.equal(go(-12, undefined, 9).word, '回收');
+  assert.equal(go(undefined, 30, 9).word, '');
 });
 
 function element(tag) {

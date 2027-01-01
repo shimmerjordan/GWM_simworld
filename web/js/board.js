@@ -53,9 +53,9 @@ function Board(host, S) {
     else frame(g, q, o);
     g.restore(); Fade.edge(g, q, q.w * Z, q.h * Z); for (const n of nat) if (n.i > q.i && over(n, q)) Fade.cut(g, n, q.x, q.y); if (o.view.push) o.view.push();
   }
-  /* 画面类的组件：四个角描一描，没有画面时写句话 */
+  /* 画面类的组件：四个角描一描，没有画面时写句话。玻璃上看不清小灰字，HUD 上就空着，编辑时才写 */
   function frame(g, q, o) {
-    const p = q.p || {}, L = Parts.look(me.layout.skin, p.c || me.layout.c, S.which === 'hud', p.b), w = q.w, h = q.h; if (o.fake) o.fake(g, w, h); else if (o.say && !L.hud) { g.fillStyle = 'rgba(12,17,23,.72)'; g.fillRect(0, 0, w, h); }
+    const p = q.p || {}, L = Parts.look(me.layout.skin, p.c || me.layout.c, S.which === 'hud', p.b), w = q.w, h = q.h; if (L.hud && o.say && !S.edit) return; if (o.fake) o.fake(g, w, h); else if (o.say && !L.hud) { g.fillStyle = 'rgba(12,17,23,.72)'; g.fillRect(0, 0, w, h); }
     if (p.b) { const c = Math.min(w, h) * .16, m = L.hud ? 1 : 1.5; g.lineWidth = m; g.strokeStyle = P2.rgba(L.ac, .45); g.strokeRect(m / 2, m / 2, w - m, h - m); g.lineWidth = m * 2.4; g.strokeStyle = L.ac; g.beginPath(); for (const [x, y, a, b] of [[m, m, 1, 1], [w - m, m, -1, 1], [w - m, h - m, -1, -1], [m, h - m, 1, -1]]) { g.moveTo(x, y + b * c); g.lineTo(x, y); g.lineTo(x + a * c, y); } g.stroke(); }
     if (o.say) { const f = L.hud ? Math.min(13, h * .2) : Math.min(24, h * .1, w * .06); P2.icon(g, {map: 'road', media: 'note', cam: 'door', car3d: 'wheel'}[q.k], w / 2, h / 2 - f * 1.1, f * 1.7, L.dm); P2.t(g, o.say, w / 2, h / 2 + f * .9, f, L.dm, {max: w * .92}); }
   }

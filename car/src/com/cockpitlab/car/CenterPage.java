@@ -117,10 +117,11 @@ final class CenterPage extends FrameLayout {
         switch (act) {
             case "facts": return Json.map("pick", true);
             case "mapAsk": return c.onUi(() -> {
+                if (p.mapNone()) throw new HttpServer.Halt(409, Cockpit.NO_MAP);
                 try { p.cast.ask(a); }
                 catch (ActivityNotFoundException | SecurityException e) {
-                    p.cast.failed("这台车机没有截屏确认框，地图画面用不了", e);
-                    throw new HttpServer.Halt(409, "这台车机没有截屏确认框");
+                    p.cast.failed(Cockpit.NO_MAP, e);
+                    throw new HttpServer.Halt(409, Cockpit.NO_MAP);
                 }
                 return Json.map("ok", true);
             });

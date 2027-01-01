@@ -152,7 +152,8 @@ public abstract class OutService extends Service {
         web.loadUrl(Pages.AT + "web/out.html?s=" + out + (soft ? "&soft=23" : ""));
     }
 
-    private static String cut(String s) { return s == null ? "" : s.length() > 400 ? s.substring(0, 400) : s; }
+    private static String cut(String s) { return cut(s, 400); }
+    private static String cut(String s, int n) { return s == null ? "" : s.length() > n ? s.substring(0, n) : s; }
 
     /** 页面里叫 Bridge 的那个东西。每个方法都在网页内核自己的线程上 */
     private final class Bridge {
@@ -161,7 +162,8 @@ public abstract class OutService extends Service {
             return s == null ? "" : s;
         }
         @JavascriptInterface public void ready() { Wire.tell(hub, Wire.READY, null); }
-        @JavascriptInterface public void stat(String s) { Wire.tell(hub, Wire.STAT, p -> p.writeString(cut(s))); }
+        // 这一条要整个解析，不能断在半截
+        @JavascriptInterface public void stat(String s) { Wire.tell(hub, Wire.STAT, p -> p.writeString(cut(s, 2000))); }
         @JavascriptInterface public void log(String s) { Wire.tell(hub, Wire.LOG, p -> p.writeString(cut(s))); }
         @JavascriptInterface public void video(String json) {
             if (json != null && json.length() <= 2048) ui.post(() -> {

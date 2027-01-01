@@ -16,8 +16,7 @@ import com.cockpitlab.core.Cockpit;
 public final class CockpitService extends Service {
     static final String AUTO = "auto", SWAP = "swap", QUIT = "quit";
     private static final String CH = "run";
-    /** 开机后等系统和仪表都稳定了再投 */
-    private static final long AUTO_DELAY = 20000, SWAP_DELAY = 4000;
+    private static final long SWAP_DELAY = 4000;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private Cockpit c;
@@ -44,7 +43,8 @@ public final class CockpitService extends Service {
         boolean back = i == null && c.autoEnabled(), swap = SWAP.equals(a);
         if ((AUTO.equals(a) || swap || back) && !autoPending) {
             autoPending = true;
-            long wait = swap ? SWAP_DELAY : AUTO_DELAY;
+            // 等系统和仪表都稳定了再投
+            long wait = swap ? SWAP_DELAY : c.autoWait();
             c.box.step("自动投屏", (back ? "应用被系统重新拉起，" : swap ? "刚换好新版，" : "车机刚开机，") + wait / 1000 + " 秒后投");
             h.postDelayed(() -> { autoPending = false; c.autoProject(); }, wait);
         }

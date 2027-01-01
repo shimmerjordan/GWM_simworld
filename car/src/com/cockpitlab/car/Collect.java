@@ -238,7 +238,7 @@ final class Collect {
     }
 
     /** 跑系统自带的只读小工具。命令写死在代码里，不接受外面传进来的 */
-    private static List<String> exec(String... cmd) throws IOException {
+    static List<String> exec(String... cmd) throws IOException {
         java.lang.Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
         try {
             p.getOutputStream().close();

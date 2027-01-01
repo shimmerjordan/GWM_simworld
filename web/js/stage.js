@@ -28,8 +28,8 @@ function Stage(host, which, opt) {
   reelEl.style.cssText = 'position:absolute;left:0;top:0;width:' + W + 'px;height:' + H + 'px;overflow:hidden;display:none'; wallV.style.width = W + 'px'; wallV.style.height = H + 'px'; wallV.style.display = pageV.style.display = glV.style.display = overV.style.display = tagV.style.display = 'none'; tagV.style.zIndex = 60; tagV.style.left = hud ? '170px' : (W - TW) / 2 + 'px'; tagV.style.top = hud ? '58px' : '100px';
   const pad = document.createElement('canvas'), gb = pad.getContext('2d'), gp = pageEl.getContext('2d'), go = overEl.getContext('2d'), tape = Tape(); let car = null, dress = null, th = null, L = null, bg = 'none', file = null, cuts = [], cutKey = '', themeKey = '', ok = false; const imgs = {};
   const img = (src, f) => { if (imgs[src]) { if (imgs[src].ok) f(imgs[src]); else imgs[src].wait.push(f); return; } const i = new Image(); i.wait = [f]; imgs[src] = i; i.onload = () => { i.ok = true; i.wait.forEach(g => g(i)); }; i.onerror = () => { log('图片打不开 ' + src); i.wait.forEach(g => g(null)); delete imgs[src]; }; i.src = base + src; };
-  /* dials：主题自己的表也画；scenic：主题的背景要画；face：底子上写着的名字和单位，变了要重画底子 */
-  const face = () => D.pw.id + D.rpmReal + (D.pedal != null), dials = () => !hud && bg === 'theme', scenic = () => dials() || !hud && bg === 'scene', pick = v => typeof v === 'function' ? v(D, me) : v, reel = () => scenic() && !!th && !!th.photo && me.set.photoSrc === 'list' && (me.set.mediaList || []).length > 0;
+  /* dials：主题自己的表也画；scenic：主题的背景要画；face：底子上画的是哪种表，变了要重画底子 */
+  const face = () => D.pw.id + D.split, dials = () => !hud && bg === 'theme', scenic = () => dials() || !hud && bg === 'scene', pick = v => typeof v === 'function' ? v(D, me) : v, reel = () => scenic() && !!th && !!th.photo && me.set.photoSrc === 'list' && (me.set.mediaList || []).length > 0;
 
   /* ---- 图片、视频、地图、摄像头。车机上它们在网页底下，网页让出位置；编辑时画个样子代替 */
   const place = r => { const k = hud ? me.set.hudZoom || 1 : 1, dx = hud ? me.set.hudX || 0 : 0, dy = hud ? me.set.hudY || 0 : 0; return [Math.round((r.x - W / 2) * k + W / 2 + dx), Math.round((r.y - H / 2) * k + H / 2 + dy), Math.round(r.w * k), Math.round(r.h * k)]; }, solid = () => !hud && bg !== 'none';
@@ -53,7 +53,7 @@ function Stage(host, which, opt) {
   function hole() {
     const o = board.find('map'), r = o && o.on ? o.q : me.mapped ? me.window : null; let s = ''; if (r) { const p = place(r), z = solid(); s = JSON.stringify([p[0], p[1], p[2], p[3], o && (o.q.p || {}).part || me.set.mapPart || 'mid', z || r.a == null ? 100 : r.a, z ? 0 : r.f || 0, o ? o.i : -1, r.fs || '']); } if (s === holeKey) return; holeKey = s; ask('hole', s);
   }
-  /* 谁亮着、洞开在哪、名字单位换没换。一秒看十次就够，不用每帧看 */
+  /* 谁亮着、洞开在哪、画的是哪种表。一秒看十次就够，不用每帧看 */
   function look(t0) {
     if (looked && t0 - looked < 90 && !opt.now) return; looked = t0; const mapped = !!me.map(), f = face(); if (mapped !== me.mapped) { me.mapped = mapped; glV.style.visibility = mapped && !board.find('car3d') ? 'hidden' : ''; cutKey = null; } if (f !== unit) { unit = f; stale = true; }
     const l = natives(), k = JSON.stringify(l.map(n => [n.i, n.x, n.y, n.w, n.h, n.a, n.f, n.fs])); if (k !== cutKey) { cutKey = k; cuts = l; clip(); wallAt = 0; again(); } hole();
@@ -122,20 +122,20 @@ function Stage(host, which, opt) {
   }
   function dress3d() {
     const o = board.find('car3d'), q = o && o.q, t = !o && dials() && th.car; lift(t ? t.box : null); if (o) carOn([q.x, q.y, q.w, q.h], q, o.i); else carOn(t && t.box); if (!car) { if (o) board.hint(o, '三维画面打不开'); return; } if (!o && !t) return;
-    const c = o && hud ? Parts.look(L.skin, (q.p || {}).c || L.c, hud) : null, l = c ? {style: 'holo', line: c.ac, fill: .9, sky: '#0a2a3a', hor: c.ac, gnd: '#04121a', keyDir: [-.4, .6, .6], shadow: 0, box: 1} : o ? bg === 'scene' && th.car && th.car.look || {sky: '#4a6078', hor: '#c3d2e0', gnd: '#20262c', keyDir: [.45, .75, .4]} : t.look || {}; Object.assign(car.look, LOOK0, {mats: {}}, l); if (me.set.paint && !hud && !l.paint) car.look.paint = me.set.paint;
+    const c = o && hud ? Parts.look(L.skin, (q.p || {}).c || L.c, hud) : null, l = c ? {style: 'holo', line: c.ac, fill: .9, sky: '#0a2a3a', hor: c.ac, gnd: '#04121a', keyDir: [-.4, .6, .6], shadow: 0, box: 1} : o ? bg === 'scene' && th.car && th.car.look || {sky: '#4a6078', hor: '#c3d2e0', gnd: '#20262c', keyDir: [.45, .75, .4]} : t.look || {}; Object.assign(car.look, LOOK0, {mats: {}}, l); if (me.set.paint && !hud && !l.paint) car.look.paint = me.set.paint; car.mods = me.set.mods || '';
   }
   const LOOK0 = {style: 'real', sky: '#8fa6bd', hor: '#d9e2ea', gnd: '#4a4d50', key: '#ffffff', keyDir: [-.45, .75, .35], box: 1.5, exposure: 1, shadow: 1, line: '#58e0ff', fill: 1, paint: null, outline: 0};
-  /* 镜头站着不动。开了哪扇门就转到哪一边，关上再转回来，转完又停住 */
-  const SIDE = {doorFL: -2.25, doorRL: -.95, doorFR: 2.25, doorRR: .95, tail: .5, hood: 2.75}; let cam = null, from = null, to = null, toKey = '', turnAt = 0, carAt = 0;
+  /* 镜头站着不动。开了哪扇门就转到哪一边，关上再转回来，转完又停住。框换了地方就直接摆好，不转 */
+  const SIDE = {doorFL: -2.25, doorRL: -.95, doorFR: 2.25, doorRR: .95, tail: .5, hood: 2.75}, VIEW = {fl: -2.5, fr: 2.5, side: 1.571, back: 0}; let cam = null, from = null, to = null, toKey = '', turnAt = 0, carAt = 0, spot = '';
   function shoot(t0, c) {
-    const open = Object.keys(D.doors).find(k => D.doors[k]), n = Object.assign({yaw: .52, pitch: hud ? .14 : .1, dist: 13.5, away: 0, hor: hud ? .28 : .42}, c, open ? {yaw: SIDE[open]} : null), k = JSON.stringify([n, me.box]);
+    const open = Object.keys(D.doors).find(k => D.doors[k]), n = Object.assign({yaw: .52, pitch: hud ? .14 : .1, dist: 13.5, away: 0, hor: hud ? .28 : .42}, c, me.set.carView in VIEW ? {yaw: VIEW[me.set.carView]} : null, open ? {yaw: SIDE[open]} : null), k = JSON.stringify([n, me.box]);
     /* 没定视角大小的自动取：近处的车轮不出下沿，车身横过来也放得下 */
-    if (k !== toKey) { toKey = k; if (!n.fov) { const dn = n.dist * Math.cos(n.pitch) - 2.5, h = n.dist * Math.sin(n.pitch) + 1.15; n.fov = 2 * Math.atan(Math.max(h / (1 - n.hor) / dn, 6.3 * me.box[3] / me.box[2] / n.dist) / 2); } from = cam && !opt.now ? cam : null; to = n; turnAt = t0; }
+    if (k !== toKey) { toKey = k; if (!n.fov) { const dn = n.dist * Math.cos(n.pitch) - 2.5, h = n.dist * Math.sin(n.pitch) + 1.15; n.fov = 2 * Math.atan(Math.max(h / (1 - n.hor) / dn, 6.3 * me.box[3] / me.box[2] / n.dist) / 2); } const b = me.box.join(); from = cam && !opt.now && b === spot ? cam : null; spot = b; to = n; turnAt = t0; }
     const u = from ? Math.min(1, (t0 - turnAt) / 900) : 1, e = u * u * (3 - 2 * u); if (u === 1) { from = null; cam = to; } else { cam = Object.assign({}, to); for (const k of ['pitch', 'dist', 'away', 'fov', 'hor']) cam[k] = from[k] + (to[k] - from[k]) * e; cam.yaw = from.yaw + (((to.yaw - from.yaw + Math.PI) % TAU + TAU) % TAU - Math.PI) * e; } Object.assign(car.cam, cam, {at: [Math.sin(cam.yaw) * cam.away, .95, Math.cos(cam.yaw) * cam.away]});
   }
   function drive(t0) {
     if (!car || !car.ready || !me.box || t0 - carAt < 30 || me.mapped && !board.find('car3d')) return; carAt = t0; const o = board.find('car3d'), b = me.box, i = o ? o.i : -1;
-    for (const k in D.open) car.open[k] = D.open[k]; for (const k in D.lamp) car.lamp[k] = D.lamp[k]; car.steer = -D.steerF / 15.5 * RAD; car.pose(D, me.view === 'drive'); car.wheelTint = D.tyre.map(q => q.bad); shoot(t0, o ? null : th.car.cam);
+    for (const k in D.open) car.open[k] = D.open[k]; for (const k in D.lamp) car.lamp[k] = D.lamp[k]; car.steer = -D.wheelDeg * RAD; car.pose(D, me.view === 'drive'); car.wheelTint = D.tyre.map(q => q.bad); shoot(t0, o ? null : th.car.cam);
     car.holes = cuts.filter(n => n.i > i && !n.win).map(n => [(n.x - b[0]) / b[2], (n.y - b[1]) / b[3], (n.x + n.w - b[0]) / b[2], (n.y + n.h - b[1]) / b[3]]); if (car.draw() && glV.push) glV.push();
   }
 
@@ -165,13 +165,15 @@ function Stage(host, which, opt) {
   /* 取起来费事、现在又真的用得到的数：rpm pedal throttle torque steer tilt gps。主题和组件各自写明 need，没写到的车机就不用去取 */
   me.need = function () {
     const s = {}, add = l => (l || []).forEach(k => { s[k] = 1; }), m = me.set.meter || 'auto', p = n => { add(typeof n.need === 'function' ? n.need(n.q || {}) : n.need); }, auto = m === 'auto' || m === 'rpm';
-    if (dials()) { p(th.photo ? SKINS[me.set.photoSkin] || SKINS.dial : th); if (auto) s.rpm = 1; } if (me.box) add(['steer', 'tilt']); if (wallOn) s.steer = 1; board.items.forEach(o => { p({need: o.d.need, q: o.q.p}); if (o.d.pw && auto) s.rpm = 1; }); return Object.keys(s);
+    if (dials()) { p(th.photo ? SKINS[me.set.photoSkin] || SKINS.dial : th); s.rpm = 1; } if (me.box) add(['steer', 'tilt']); if (wallOn) s.steer = 1; board.items.forEach(o => { p({need: o.d.need, q: o.q.p}); if (o.d.pw && auto) s.rpm = 1; }); return Object.keys(s);
   };
 
   /* ---- 每一帧 */
-  let drawn = 0, moved = 0, tag = '';
+  let drawn = 0, moved = 0, tag = '', asked = false;
+  /* 屏刷新两次画一次，一秒 27 次：针和条一步只走一两个点，再密也看不出来，省下的显卡留给原厂画面。跟不上时刷新三次画一次。只有亮起来那一下跟着屏走 */
+  me.due = function () { const t = performance.now(); ticks++; pace(t); asked = opt.now || veil || me.boot < 1 || t - drawn >= (me.edit && window.calm || (me.slow ? 46 : 28)); return asked; };
   me.frame = function () {
-    const t0 = performance.now(); ticks++; pace(t0); if (!th || !ok) return; if (!opt.now && !veil && me.boot >= 1 && (hud || me.edit || me.slow) && t0 - drawn < (me.edit && window.calm || 28)) return; drawn = t0;
+    const go = asked || me.due(), t0 = performance.now(); asked = false; if (!go || !th || !ok) return; drawn = t0;
     const was = me.draws, n = car ? car.drawn : 0, rough = me.rough = D.off && D.real < (me.rough ? 48 : 40); me.view = me.force || (D.gear === 'P' || D.gear == null || D.anyOpen && D.real < 4 ? 'park' : rough ? 'trail' : 'drive');
     look(t0); drift(t0); if (stale) still(); drive(t0); if (dials()) { slow(t0); moves(); } if (fresh) page(); const b = board.frame(D); label();
     if (b || me.draws !== was || car && car.drawn !== n || !moved) moved = t0; me.idle = t0 - moved > 3000;
@@ -179,12 +181,12 @@ function Stage(host, which, opt) {
     me.boot = opt.now || me.edit || !bootAt ? 1 : Math.min(1, (t0 - bootAt) / 1700); me.sweep = me.boot < 1 ? Math.sin(Math.PI * me.boot) : 0; if (veil) me.boot = 0; if (veil && (full() || t0 - veil > 4000)) { veil = 0; bootAt = t0; host.style.transition = 'opacity .3s'; light(); } busy += performance.now() - t0; done++;
   };
   function label() { const t = me.edit || opt.quiet ? '' : D.demo ? '演示数据' : !D.live && Live.mode && !hud ? '没有实车数据' : ''; if (t === tag) return; tag = t; tagV.style.display = t ? '' : 'none'; if (!t) return; const g = tagEl.getContext('2d'); g.clearRect(0, 0, TW, TH); P2.rr(g, 0, 0, TW, TH, TH / 2); g.fillStyle = D.demo ? 'rgba(255,170,30,.94)' : 'rgba(20,26,33,.8)'; g.fill(); P2.t(g, hud ? '演示' : t, TW / 2, TH / 2 + 1, hud ? 12 : 14, D.demo ? '#231500' : 'rgba(255,255,255,.75)'); put(tagV); }
-  /* 每秒数一次帧，歇着的时候不数。车机一秒 55 帧，连着三秒不到 45 就改成一秒画 30 次，过一分钟再放开试试；试两回还不行，就一直这样。
+  /* 每秒数一次帧，歇着的时候不数。车机一秒 55 帧，连着三秒不到 45 就改成一秒画 18 次，过一分钟再放开试试；试两回还不行，就一直这样。
      会动的背景开着还是很慢，就换成不动的 */
   let ticks = 0, done = 0, busy = 0, ft = 0, bad = 0, low = 0, told = 0, falls = 0, fell = 0;
   function pace(t0) {
-    if (me.idle) ft = 0; if (!ft) { ft = t0; ticks = done = busy = 0; } if (t0 - ft <= 1000) return; const n = me.fps = Math.round(ticks * 1000 / (t0 - ft)); me.cost = busy / Math.max(1, done); ft = t0; ticks = done = busy = 0; low = low ? Math.min(low, n) : n; if (opt.now || me.edit || veil || t0 - bootAt < 5000) return;
-    bad = n < 45 ? bad + 1 : 0; if (me.slow) { if (falls < 3 && t0 - fell > 60000) { me.slow = false; bad = 0; } } else if (bad > 2) { me.slow = true; falls++; fell = t0; log('画面跟不上，一秒只有 ' + n + ' 帧，' + (falls < 3 ? '先' : '以后都') + '按一秒 30 次画'); } else if (falls && t0 - fell > 120000) falls = 0;
+    if (me.idle) ft = 0; if (!ft) { ft = t0; ticks = done = busy = 0; } if (t0 - ft <= 1000) return; const n = me.fps = Math.round(ticks * 1000 / (t0 - ft)); me.cost = busy / Math.max(1, done); ft = t0; ticks = done = busy = 0; low = low ? Math.min(low, n) : n; if (opt.now || me.edit || me.test || veil || t0 - bootAt < 5000) return;
+    bad = n < 45 ? bad + 1 : 0; if (me.slow) { if (falls < 3 && t0 - fell > 60000) { me.slow = false; bad = 0; } } else if (bad > 2) { me.slow = true; falls++; fell = t0; log('画面跟不上，一秒只有 ' + n + ' 帧，' + (falls < 3 ? '先' : '以后都') + '按一秒 18 次画'); } else if (falls && t0 - fell > 120000) falls = 0;
     lag = wallOn && n < 25 ? lag + 1 : 0; if (lag > 5) { tired = true; log('背景动起来太慢，一秒 ' + n + ' 帧，换成不动的'); wallSet(); }
   }
   /* 从上次问到现在：帧数、最差的一秒、一帧要算多久，平均每秒画了几张画布、几次三维车、几个组件 */

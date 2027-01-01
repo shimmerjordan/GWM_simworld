@@ -150,7 +150,9 @@ public final class Sim {
         machine.frozen.clear();
         machine.boot++;
         machine.bootAt = System.nanoTime();
-        machine.skew += 45000;
+        // 断电到内核起来几秒，内核起来一分钟后应用才启动
+        machine.skew += 65000;
+        machine.bootSkew = machine.skew;
         frames.clear();
     }
 

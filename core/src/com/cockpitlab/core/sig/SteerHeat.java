@@ -24,6 +24,9 @@ public final class SteerHeat {
 
     public SteerHeat(Cockpit c) { this.c = c; }
 
+    /** 正在替人按，还要看日志里的反应 */
+    public boolean busy() { return busy; }
+
     private boolean linked() { return !c.sig.isDemo() && c.live.link() > 0 && c.pf.up() - c.live.link() < QUIET; }
 
     /** 现在开没开。日志没连着，或者连上以后还没见过它变，就是 null */

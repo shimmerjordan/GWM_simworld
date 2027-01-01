@@ -8,10 +8,10 @@ import com.cockpitlab.core.guard.Guard;
 import com.cockpitlab.core.guard.Prefs;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.log.BlackBox;
+import com.cockpitlab.core.sig.Needs;
 import com.cockpitlab.core.sig.QnxParser;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.SignalStore;
-import com.cockpitlab.core.sig.Tilt;
 import com.cockpitlab.core.theme.Editor;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.core.theme.ThemeStore;
@@ -150,6 +150,28 @@ final class CoreTests {
                 eq(false, s.parked(0));
                 eq(null, s.parked(60000));
             });
+            g.test("谁要用什么：名字认得出，各记各的时限，刚投上的先只读日志，一直不报的全要", () -> {
+                eq(Needs.ALL, Needs.of((Object) null));
+                eq(Needs.ALL, Needs.of(5));
+                eq(Needs.LOG, Needs.of(""));
+                eq(Needs.LOG | Needs.RPM | Needs.GPS, Needs.of(" rpm  gps 没听过"));
+                Needs n = new Needs();
+                yes(!n.any(Needs.ALL, 0), "没人说过就有人要");
+                n.ask(Needs.LOG | Needs.TILT, 1000, 30000);
+                // 后说的短，不能把先说的长的顶掉
+                n.ask(Needs.LOG, 2000, 100);
+                yes(n.any(Needs.LOG, 30999) && n.any(Needs.TILT | Needs.GPS, 30999), "早早就不要了");
+                yes(!n.any(Needs.BUS | Needs.GPS | Needs.STEER, 1000), "多要了");
+                yes(!n.any(Needs.ALL, 31000), "过了点还要");
+                eq(Needs.LOG, n.of("hud", 50000));
+                eq(Needs.LOG, n.of("hud", 64999));
+                eq(Needs.ALL, n.of("hud", 65000));
+                n.told("hud", Needs.of("tilt"), 66000);
+                eq(Needs.LOG | Needs.TILT, n.of("hud", 900000));
+                // 收回再投，又从头等它报
+                n.gone("hud");
+                eq(Needs.LOG, n.of("hud", 900001));
+            });
             g.test("切到手动后，没改过的值定在原处，不会过期", () -> {
                 SignalStore s = new SignalStore();
                 s.setDemo(true);
@@ -253,35 +275,6 @@ final class CoreTests {
                 yes(Double.isNaN(s.num(Sig.SPEED, 9000)), "行驶中非零车速不该被 keepAlive 续命");
                 near(73.3, s.num(Sig.FUEL, 9000), 0.01);
                 near(94.0, s.num(Sig.SOC, 9000), 0.01);
-            });
-        });
-
-        SUITES.put("姿态", g -> {
-            // 屏幕后仰 a 度安装；车头抬 p 度、右倾 r 度时传感器读到的重力方向
-            g.test("任意安装角度下俯仰和侧倾都对", () -> {
-                for (double mount : new double[]{0, 12, 25, -10}) for (double p : new double[]{0, 10, -20, 30}) for (double r : new double[]{0, 8, -25}) {
-                    Tilt t = new Tilt();
-                    yes(t.level(sensor(mount, 0, 0)), "平放记不下来");
-                    double[] q = sensor(mount, p, 0), w = sensor(mount, 0, r);
-                    near(p, t.pitch(q), 0.01);
-                    near(0, t.roll(q), 0.01);
-                    near(r, t.roll(w), 0.01);
-                    near(0, t.pitch(w), 0.01);
-                }
-            });
-            g.test("读数不正常时不记", () -> {
-                Tilt t = new Tilt();
-                yes(!t.level(new double[]{0, 0, 0}), "收了零向量");
-                yes(!t.level(new double[]{0, 0, 9.8}), "屏幕平躺时分不出前后，应拒绝");
-                yes(!t.level(new double[]{Double.NaN, 9, 0}), "收了非数字");
-                yes(!t.ready(), "失败后不该可用");
-            });
-            g.test("滤波", () -> {
-                Tilt t = new Tilt();
-                t.feed(0, 9.8, 0, 0);
-                double[] v = null;
-                for (int i = 1; i <= 20; i++) v = t.feed(3, 9.3, 0, i * 20);
-                yes(v[0] > 1 && v[0] < 2.6, "0.4 秒应走一半多一点，实际 " + v[0]);
             });
         });
 
@@ -734,16 +727,5 @@ final class CoreTests {
                 }
             });
         });
-    }
-
-    /** 坐标：车右 X、车头 Y、天 Z。屏幕朝车尾，上边向车头方向后仰 mount 度 */
-    private static double[] sensor(double mount, double pitch, double roll) {
-        double m = Math.toRadians(mount), p = Math.toRadians(pitch), r = Math.toRadians(roll);
-        // 天空方向在车身坐标里：抬头时偏向车头，右倾时偏向车左
-        double ux = -Math.sin(r), uy = Math.sin(p), uz = Math.cos(p) * Math.cos(r);
-        if (pitch != 0) { ux = 0; uz = Math.cos(p); }
-        // 面对屏幕的人看车头方向，屏幕的右就是车的右
-        double x = ux, y = uy * Math.sin(m) + uz * Math.cos(m), z = -uy * Math.cos(m) + uz * Math.sin(m);
-        return new double[]{x * 9.81, y * 9.81, z * 9.81};
     }
 }

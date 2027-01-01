@@ -28,8 +28,10 @@ public final class SimPlatform implements Platform {
     public static final class Machine {
         final File dir;
         volatile List<Screen> screens = new ArrayList<>();
-        volatile long skew;
+        volatile long skew, bootSkew;
         volatile int boot = 1, install = 1;
+        /** 车机系统的版本 */
+        volatile String build = "1553";
         volatile long bootAt = System.nanoTime();
         /** 下一次开窗直接失败 */
         public volatile boolean failOpen;
@@ -56,6 +58,10 @@ public final class SimPlatform implements Platform {
         volatile Tape tape;
         /** 一启动就去连实车数据 */
         public volatile boolean eager;
+        /** 系统里没有截屏确认框 */
+        volatile boolean mapNone;
+        /** 安卓上的命令各说什么，按开头认 */
+        final Map<String, List<String>> says = new ConcurrentHashMap<>();
         /** 方向盘加热：无障碍开没开，设置页打不打得开，空调画面收了没有，按一下会怎样 */
         public volatile boolean a11yReady, a11yOpenOk = true, steerHeatFinished;
         public volatile java.util.function.Function<Boolean, String> onSteerHeat;
@@ -86,6 +92,8 @@ public final class SimPlatform implements Platform {
     /** 应用是否连着虚拟车的数据接口 */
     volatile boolean linked;
     final SimEyes eyes = new SimEyes(this);
+    /** 定位和姿态开着没有 */
+    volatile boolean gps = true, tilt = true;
 
     public SimPlatform(Machine m) {
         this.m = m;
@@ -128,6 +136,8 @@ public final class SimPlatform implements Platform {
     }
 
     @Override public String missing(Screen s, boolean overlay) { return null; }
+
+    @Override public void sense(boolean gps, boolean tilt) { this.gps = gps; this.tilt = tilt; }
 
     @Override public void close(String out) { windows.remove(out); }
 
@@ -176,7 +186,7 @@ public final class SimPlatform implements Platform {
     }
 
     @Override public Map<String, Object> facts() {
-        return Json.map("platform", "电脑仿真器", "java", System.getProperty("java.version"));
+        return Json.map("platform", "电脑仿真器", "java", System.getProperty("java.version"), "build", m.build);
     }
 
     @Override public com.cockpitlab.core.cam.Eyes eyes() { return eyes; }
@@ -194,6 +204,12 @@ public final class SimPlatform implements Platform {
     }
 
     @Override public boolean eager() { return m.eager; }
+    @Override public boolean mapNone() { return m.mapNone; }
+    @Override public List<String> lines(String... cmd) {
+        String c = String.join(" ", cmd);
+        for (Map.Entry<String, List<String>> e : m.says.entrySet()) if (c.startsWith(e.getKey())) return e.getValue();
+        return List.of();
+    }
 
     @Override public void carLink(boolean on) { linked = on; }
 
@@ -233,7 +249,7 @@ public final class SimPlatform implements Platform {
     @Override public void panic(String why) { m.onPanic.accept(why); }
     @Override public String version() { return "0.6.1"; }
     @Override public long wall() { return System.currentTimeMillis() + m.skew; }
-    @Override public long up() { return (System.nanoTime() - m.bootAt) / 1000000 + m.skew + 60000; }
+    @Override public long up() { return (System.nanoTime() - m.bootAt) / 1000000 + m.skew - m.bootSkew + 60000; }
     @Override public String bootId() { return "boot-" + boot; }
     @Override public String installId() { return "app-" + m.install; }
 }

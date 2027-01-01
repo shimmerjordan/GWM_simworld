@@ -38,7 +38,7 @@ public final class Qnx implements Closeable {
     // ------------------------------------------------------------ 只读名单
 
     private static final String PATH = "/[A-Za-z0-9._/+@=,-]*";
-    private static final Pattern OK = Pattern.compile("uname -a|date|mount|df -k|ifconfig -a|netstat -(?:rn|an)|slog2info(?: -W| -b [A-Za-z0-9_]+(?:,[A-Za-z0-9_]+)*)?"
+    private static final Pattern OK = Pattern.compile("uname -a|date|mount|df -k|ifconfig -a|netstat -(?:rn|an)|slog2info(?: -W| -b [A-Za-z0-9_]+(?:,[A-Za-z0-9_]+)*(?: -W)?)?"
             + "|pidin(?: (?:ar|channels|env|extsched|family|fds|flags|info|irqs|libs|mem|net|pmem|sched|syspage|threads|timers|ttimes))?"
             // 后面几个把图片、字库这类二进制文件转成文字打出来，补采时用。车上有哪个就用哪个
             + "|use " + PATH + "|ls -l[Rd]? " + PATH + "|ls -l /tmp/ck_cam\\*|(?:cat|od -An -v -tx1|hd -v|xxd -p|base64|openssl base64 -in) " + PATH);
@@ -370,29 +370,50 @@ public final class Qnx implements Closeable {
     /** 跟着读的时候，请它马上重新接一次 */
     public void again() { anew = true; }
 
+    /** 跟着读的一段是怎么完的：该重新接了，那边自己停了，太久没有新的，收的人说够了 */
+    public enum End { AGAIN, STOPPED, QUIET, ENOUGH }
+
+    /** 每个程序开始写日志时的第一行。跟着读的时候，不管多久以前的都会先补一遍，不算听到了声音 */
+    public static final String BORN = "-----ONLINE-----";
+
     /**
-     * 一直跟着日志往下读，直到 keep 说停。每 renew 毫秒重新接一次：slog2info 只跟着它启动时已经在的程序，后起的程序要重接才看得到。
+     * 跟着日志往下读一段：到 keep 说停、有人要 again()、满了 renew 毫秒，或者太久没有新的为止。first 是头一行最多等多久，quiet 是后面的。
+     * 除了 ENOUGH，回来以后这个连接还能接着用。断线抛 IOException。
+     */
+    public synchronized End tail(String cmd, Sink sink, long renew, long first, long quiet, Keep keep) throws IOException {
+        String why = refuse(cmd);
+        if (why != null) throw new Refused("“" + cmd + "”" + why);
+        String begin = send(cmd), stop = "CKEND_" + n + "_";
+        long from = System.nanoTime(), last = from, wait = first;
+        boolean on = false;
+        anew = false;
+        while (true) {
+            String l = line(200);
+            long now = System.nanoTime();
+            if (l != null) {
+                if (!on) { last = now; if (l.endsWith(begin)) on = true; continue; }
+                if (l.contains(stop)) return End.STOPPED;
+                if (!sink.line(l)) return End.ENOUGH;
+                if (!l.contains(BORN)) { last = now; wait = quiet; }
+            }
+            boolean mute = now - last > wait * 1000000;
+            if (!mute && keep.on() && !anew && now - from <= renew * 1000000) continue;
+            try { halt(stop, 5000, sink); }
+            catch (IOException e) { throw mute ? new IOException(wait / 1000 + " 秒没有新日志") : e; }
+            return mute ? End.QUIET : End.AGAIN;
+        }
+    }
+
+    /**
+     * 一直跟着全部的日志往下读，直到 keep 说停。每 renew 毫秒重新接一次：slog2info 只跟着它启动时已经在的程序，后起的程序要重接才看得到。
      * 断线抛 IOException，由调用的人决定重连。
      */
-    public synchronized void follow(final Sink sink, final long renew, long quiet, final Keep keep) throws IOException {
+    public synchronized void follow(Sink sink, long renew, long quiet, Keep keep) throws IOException {
         while (keep.on()) {
-            String begin = send("slog2info -W"), stop = "CKEND_" + n + "_";
-            long from = System.nanoTime(), last = from;
-            boolean on = false;
-            anew = false;
-            while (true) {
-                String l = line(200);
-                long now = System.nanoTime();
-                if (l != null) {
-                    last = now;
-                    if (!on) { if (l.endsWith(begin)) on = true; continue; }
-                    if (l.contains(stop)) throw new IOException("日志自己停了：" + human(l));
-                    if (!sink.line(l)) return;
-                }
-                if (now - last > quiet * 1000000) throw new IOException(quiet / 1000 + " 秒没有新日志");
-                if (!keep.on() || anew || now - from > renew * 1000000) break;
-            }
-            halt(stop, 5000, sink);
+            End e = tail("slog2info -W", sink, renew, quiet, quiet, keep);
+            if (e == End.ENOUGH) return;
+            if (e == End.STOPPED) throw new IOException("日志自己停了");
+            if (e == End.QUIET) throw new IOException(quiet / 1000 + " 秒没有新日志");
         }
     }
 

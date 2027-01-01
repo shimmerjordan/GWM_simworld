@@ -4,6 +4,7 @@ import com.cockpitlab.core.Cockpit;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.PageApi;
 import com.cockpitlab.core.sig.BusFeed;
+import com.cockpitlab.core.sig.Needs;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.Valid;
 
@@ -68,6 +69,17 @@ final class BusTests {
             for (long end = System.nanoTime() + ms * 1000000; System.nanoTime() < end; Thread.sleep(20)) if (!x.getAsBoolean()) throw new AssertionError(what + " 没有一直成立，现在是“" + state() + "” " + c().live.get("why"));
         }
         void again() throws Exception { c().onUi(() -> { c().sources().get(BusFeed.LABEL).go.run(); return null; }); }
+        /** 仪表投上了，人去看别的应用了。画面只说要这几样 */
+        void cast(String need) throws Exception {
+            c().onUi(() -> { c().foregroundOnly(false); c().project("cluster", c().target("cluster").id, true); c().confirm("cluster"); c().onBackground(); return null; });
+            need(need);
+        }
+        /** 过一会儿就说没有画面要用，也断开了 */
+        void rests() throws Exception {
+            until("歇着", () -> state().equals("没有画面要用，先歇着"));
+            await("断开", 1000, () -> b.links() == 0);
+        }
+        void need(String need) { c().stat("cluster", Json.map("fps", 60, "need", need)); }
 
         @Override public void close() {
             open = false;
@@ -99,6 +111,9 @@ final class BusTests {
         double num(int k) { return v.num(k); }
         String why(String k) { return (String) v.why().get(k); }
     }
+
+    /** 在信号服务那里订了哪些编号 */
+    private static List<String> subs(Rig r) { return r.b.asked.stream().filter(x -> x.startsWith("2 ")).map(x -> x.split(" ")[1]).toList(); }
 
     static void add() {
         SUITES.put("总线", g -> {
@@ -160,7 +175,7 @@ final class BusTests {
                     r.reads();
                 }
             });
-            g.test("日志断了、断电了、没有画面要用，都马上断开", () -> {
+            g.test("日志断了、断电了，马上断开；没有画面要用，过半分钟再断；要用了马上接上", () -> {
                 try (Rig r = new Rig(x -> { })) {
                     r.reads();
                     r.ign = 2;
@@ -170,8 +185,12 @@ final class BusTests {
                     r.ign = 4;
                     r.reads();
                     r.c().onUi(() -> { r.c().onBackground(); return null; });
-                    r.says("没有画面要用");
-                    await("断开", 1000, () -> r.b.links() == 0);
+                    r.pass(21000);
+                    yes(!r.state().contains("没有画面要用"), "走开一会儿就歇了");
+                    r.reads();
+                    r.rests();
+                    eq("没有画面要用，先歇着", r.why("rpm"));
+                    yes(Double.isNaN(r.rpm()), "转速还在");
                     r.c().onUi(() -> { r.c().onForeground(); return null; });
                     r.reads();
                     r.log = false;
@@ -179,6 +198,49 @@ final class BusTests {
                     r.says("等实车数据");
                     await("断开", 1000, () -> r.b.links() == 0);
                     yes(Double.isNaN(r.rpm()), "转速还在");
+                }
+            });
+            g.test("画面上没有转速、油门就不连；要了转速才连，只给转速；再要油门，不用重新连", () -> {
+                try (Rig r = new Rig(x -> { })) {
+                    r.reads();
+                    r.cast("steer gps");
+                    r.rests();
+                    int n = r.b.asked.size();
+                    r.pass(6000);
+                    eq(n, r.b.asked.size());
+                    r.need("rpm");
+                    r.reads();
+                    r.stays("只有转速", 900, () -> Double.isNaN(r.live("pedal")) && Double.isNaN(r.live("throttle")) && Double.isNaN(r.live("torque")) && !Double.isNaN(r.rpm()));
+                    n = r.b.asked.size();
+                    r.need("rpm pedal");
+                    await("油门", 2000, () -> Math.abs(r.live("pedal") - 12.6) < 0.7);
+                    eq(n, r.b.asked.size());
+                    // 老的画面不说要什么，就全给
+                    r.c().stat("cluster", Json.map("fps", 60));
+                    await("四项都有", 2000, () -> Math.abs(r.live("throttle") - 7.1) < 0.7 && Math.abs(r.live("torque") - 23) < 0.1);
+                    // 不要转速了，过半分钟收回，油门照样有
+                    r.need("pedal");
+                    r.until("转速收回", () -> Double.isNaN(r.rpm()) && r.c().live.get("rpm") == null);
+                    await("油门照样有", 9000, () -> Math.abs(r.live("pedal") - 12.6) < 0.7);
+                    yes(Double.isNaN(r.rpm()), "转速又有了");
+                }
+            });
+            g.test("信号服务：只订要用的和拿来核对的；要的多了在原来的连接上加", () -> {
+                try (Rig r = new Rig(x -> { x.b.frames = "other"; x.ign = 2; })) {
+                    r.cast("rpm");
+                    // 刚起来的头半分钟是全要
+                    r.until("只剩转速要用", () -> !r.c().needed(Needs.PEDAL));
+                    eq(List.of(), r.b.asked);
+                    r.ign = 4;
+                    r.says("还没有转速");
+                    r.pass(9000);
+                    r.reads();
+                    eq(List.of("17915648", "10555376", "36768976", "36773072", "38145232", "38149328"), subs(r));
+                    int n = r.b.asked.size();
+                    r.need("rpm pedal");
+                    await("油门", 3000, () -> Math.abs(r.live("pedal") - 12.6) < 0.7);
+                    eq(List.of("2 6317952 ", "2 40968064 "), r.b.asked.subList(n, r.b.asked.size()));
+                    eq(1, r.b.links());
                 }
             });
             g.test("名字服务不回答：用车上固定的那两个端口", () -> {

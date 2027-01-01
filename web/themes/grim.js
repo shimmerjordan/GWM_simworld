@@ -1,34 +1,33 @@
-/* 黑堂：战争机器里的一座圣堂，烛火前面是黄铜仪表。左边辉光管报车速，右边荧光屏报动力；提醒写在羊皮纸条上，贴在窗前 */
+/* 黑堂：战争机器里的一座圣堂，烛火前面是黄铜仪表。左边辉光管报车速，右边荧光屏报动力；提醒写在羊皮纸条上，贴在窗前，停着时用了多少电也写一条 */
 'use strict';
 (function () {
-  const L = {x: 395, y: 372}, R = {x: 1525, y: 372}, A0 = -138, A1 = 138, INK = '#241509', RD = '#a01c10', GR = '#6dffa4', DIM = 'rgba(109,255,164,.62)', AM = '#ffb23a', C = {f: F.crt, w: 400}, CR = o => Object.assign({}, C, o), IV = {f: F.rom, w: 700};
+  const L = {x: 395, y: 372}, R = {x: 1525, y: 372}, A0 = -138, A1 = 138, B0 = -135, B1 = 135, T1 = P2.rpA(1), T2 = P2.elA(1), INK = '#241509', RD = '#a01c10', GR = '#6dffa4', LB = '#8fe8b0', LM = '#d8ff5e', DIM = 'rgba(109,255,164,.62)', AM = '#ffb23a', C = {f: F.crt, w: 400}, CR = o => Object.assign({}, C, o), IV = {f: F.rom, w: 700};
   /* 辉光管里的数字，自己画的笔画，56×100 一格 */
   const DIG = {0: 'M28 4C47 4 52 26 52 50S47 96 28 96 4 74 4 50 9 4 28 4Z', 1: 'M13 21L31 5V96', 2: 'M6 27C6 12 15 4 28 4S51 13 51 27C51 46 28 62 5 95H52', 3: 'M6 13C12 7 20 4 28 4 42 4 50 13 50 26S40 47 25 48C42 48 52 57 52 72S42 96 27 96C17 96 9 92 4 84', 4: 'M40 96V5L4 68H54', 5: 'M48 5H13L9 46C14 40 21 37 29 37 43 37 52 49 52 66S43 96 27 96C17 96 9 92 4 84', 6: 'M46 11C41 6 36 4 30 4 13 4 4 26 4 56 4 80 13 96 29 96S52 84 52 68 43 41 30 41C18 41 8 50 5 62', 7: 'M4 5H52C36 34 25 62 21 96', 8: 'M28 48C16 46 7 38 7 25S15 4 28 4 49 13 49 25 40 46 28 48C14 50 4 59 4 73S14 96 28 96 52 87 52 73 42 50 28 48Z', 9: 'M10 89C15 94 20 96 26 96 43 96 52 74 52 45 52 20 43 4 27 4S4 16 4 32 13 59 26 59C38 59 48 50 51 38', '-': 'M10 50H46'};
-  const pos = p => A0 + (A1 - A0) * (p + 60) / 210, sp = v => A0 + (A1 - A0) * Math.min(1, v / 240);
+  const pos = P2.pwA, sp = v => A0 + (A1 - A0) * Math.min(1, v / 240);
   let lever = -1;
   /* 又有导航又有歌时，同一个位置六秒换一次；停着不换 */
   const other = (D, n) => n && D.title && D.real > 1 ? Math.floor(D.t / 6) % 2 : 0;
   Theme('grim', {
     name: '黑堂', tip: '黄铜仪表和烛光圣堂', color: '#e0912f', window: {x: 640, y: 130, w: 640, h: 440}, frame: 'frame.webp',
     wall: {pic: 'wall.webp', over: 0},
-    key: (D, S) => P2.key(D) + '|' + D.pw.id + '|' + D.title + '|' + D.artist + '|' + D.nav.cur + '|' + P2.flash('grim', D.warn.join(), D.t) + '|' + other(D, S.nav()),
+    key: (D, S) => P2.key(D) + '|' + D.title + '|' + D.artist + '|' + D.nav.cur + '|' + P2.flash('grim', D.warn.join(), D.t) + '|' + other(D, S.nav()),
     /* 刻度、字都是刻在象牙盘上的，画一次 */
     base(g, D) {
       /* 炉火照在铜上 */
       g.globalCompositeOperation = 'lighter'; for (const x of [395, 1525]) { g.fillStyle = P2.rg(g, x, 660, 4, 158, ['rgba(255,110,24,.24)', 'rgba(255,70,10,.08)', 'rgba(255,60,0,0)']); g.fillRect(x - 200, 500, 400, 220); } g.globalCompositeOperation = 'source-over';
-      for (const [c, lab] of [[L, 'km/h'], [R, '']]) { P2.ticks(g, c.x, c.y, 175, 185, A0, A1, c === L ? 48 : 42, 1.6, 'rgba(36,21,9,.78)'); P2.arc(g, c.x, c.y, 185, A0, A1, 1.6, 'rgba(36,21,9,.7)'); if (lab) P2.t(g, lab, c.x, c.y + 157, 23, INK, IV); }
-      P2.ticks(g, L.x, L.y, 169, 185, A0, A1, 12, 3.4, INK); P2.nums(g, L.x, L.y, 152, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240].map(v => v % 40 ? '' : v), 23, INK, IV); P2.arc(g, L.x, L.y, 181, sp(120), A1, 8, 'rgba(160,28,16,.55)');
-      P2.ticks(g, R.x, R.y, 169, 185, A0, A1, 7, 3.4, INK); P2.arc(g, R.x, R.y, 181, A0, pos(0), 8, 'rgba(24,120,104,.60)'); P2.arc(g, R.x, R.y, 181, pos(90), A1, 8, 'rgba(160,28,16,.60)');
+      for (const [c, n, k, a, e] of [[L, 48, 4, A0, A1]].concat(D.split ? [[R, 30, 5, B0, T1], [R, 30, 5, B1, T2]] : [[R, 42, 6, B0, B1]])) { P2.ticks(g, c.x, c.y, 175, 185, a, e, n, 1.6, 'rgba(36,21,9,.78)'); P2.arc(g, c.x, c.y, 185, a, e, 1.6, 'rgba(36,21,9,.7)'); P2.ticks(g, c.x, c.y, 169, 185, a, e, n / k, 3.4, INK); }
+      P2.t(g, 'km/h', L.x, L.y + 157, 23, INK, IV); P2.nums(g, L.x, L.y, 152, A0, A1, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240].map(v => v % 40 ? '' : v), 23, INK, IV); P2.arc(g, L.x, L.y, 181, sp(120), A1, 8, 'rgba(160,28,16,.55)');
+      for (const [a, e, c] of D.split ? [[B1, P2.elA(0), '24,120,104'], [P2.rpA(5 / 6), T1, '160,28,16']] : D.pw.id === 'rpm' ? [[pos(120), B1, '160,28,16']] : [[B0, pos(0), '24,120,104'], [pos(90), B1, '160,28,16']]) P2.arc(g, R.x, R.y, 181, a, e, 8, 'rgba(' + c + ',.45)');
+      P2.marks(g, D, R.x, R.y, 152, 22, [INK, '#0d5a4c', RD], IV); P2.t(g, '动力', R.x, R.y + 157, 20, INK);
       for (const x of [331, 395, 459]) { g.save(); g.translate(x - 21, 326); g.scale(.75, .92); g.lineWidth = 2.2; g.strokeStyle = 'rgba(255,170,90,.085)'; for (const d of ['8', '0', '4', '7']) g.stroke(new Path2D(DIG[d])); g.restore(); }
       /* 荧光屏 */
-      g.save(); g.beginPath(); g.arc(R.x, R.y, 111, 0, TAU); g.clip(); g.fillStyle = P2.rg(g, R.x, R.y, 10, 130, ['rgba(24,120,66,.60)', 'rgba(8,56,30,.45)', 'rgba(2,20,10,.5)']); g.fillRect(R.x - 112, R.y - 112, 224, 224); g.strokeStyle = 'rgba(109,255,164,.20)'; g.lineWidth = 1.3; for (const r of [98, 72]) { g.beginPath(); g.arc(R.x, R.y, r, 0, TAU); g.stroke(); } P2.ticks(g, R.x, R.y, 92, 98, 0, 360, 60, 1.3, 'rgba(109,255,164,.34)'); P2.ticks(g, R.x, R.y, 84, 98, 0, 360, 12, 1.8, 'rgba(109,255,164,.45)'); g.fillStyle = 'rgba(0,10,4,.20)'; for (let y = -112; y < 112; y += 3) g.fillRect(R.x - 112, R.y + y, 224, 1); g.restore();
+      g.save(); g.beginPath(); g.arc(R.x, R.y, 111, 0, TAU); g.clip(); g.fillStyle = P2.rg(g, R.x, R.y, 10, 130, ['rgba(24,120,66,.60)', 'rgba(8,56,30,.45)', 'rgba(2,20,10,.5)']); g.fillRect(R.x - 112, R.y - 112, 224, 224); g.strokeStyle = 'rgba(109,255,164,.20)'; g.lineWidth = 1.3; for (const r of [98, 72]) { g.beginPath(); g.arc(R.x, R.y, r, 0, TAU); g.stroke(); } P2.ticks(g, R.x, R.y, 92, 98, 0, 360, 60, 1.3, 'rgba(109,255,164,.34)'); P2.ticks(g, R.x, R.y, 84, 98, 0, 360, 12, 1.8, 'rgba(109,255,164,.45)'); g.fillStyle = 'rgba(0,10,4,.20)'; for (let y = -112; y < 112; y += 3) g.fillRect(R.x - 112, R.y + y, 224, 1); g.restore(); if (D.split) { P2.t(g, '转速 rpm', R.x - 51, R.y + 9, 17, LB); g.fillStyle = 'rgba(109,255,164,.4)'; g.fillRect(R.x - 1, R.y - 50, 1.5, 68); }
       ['P', 'R', 'N', 'D', 'M'].forEach((s, i) => P2.t(g, s, 619, 264 + i * 54.5, 26, 'rgba(36,21,9,.86)', IV)); ['2H', '4H', '4L'].forEach((s, i) => P2.t(g, s, 1301, 262 + i * 46, 22, 'rgba(36,21,9,.86)')); ['前', '中', '后'].forEach((s, i) => P2.t(g, s, 1301, 408 + i * 42, 18, 'rgba(36,21,9,.86)'));
       P2.icon(g, 'batt', 272, 612, 23, '#e8c98a'); P2.icon(g, 'fuel', 1648, 612, 23, '#e8c98a');
     },
     slow(g, D, S) {
       const n = S.nav(), e = D.soc, f = D.fuel, low = v => v != null && v <= 10, w = D.warn;
-      /* 动力表的数随单位换 */
-      P2.nums(g, R.x, R.y, 152, A0, A1, D.pw.marks, D.pw.id === 'rpm' ? 20 : 22, i => i < 2 ? '#0d5a4c' : i > 5 ? RD : INK, IV); P2.t(g, D.pw.name, R.x, R.y + 157, 20, INK, {max: 150});
       if (D.limit) { const p = P2.xy(L.x, L.y, 177, sp(D.limit)); g.beginPath(); g.arc(p[0], p[1], 8, 0, TAU); g.fillStyle = '#b01c12'; g.fill(); g.strokeStyle = 'rgba(255,190,170,.6)'; g.lineWidth = 1.5; g.stroke(); }
       P2.drum(g, D.odo, L.x, 457, 6, 17, 20, {col: '#efe0bd', edge: '#120a05', f: F.cond});
       /* 液柱：左边电，右边油 */
@@ -49,12 +48,16 @@
     },
     fast: [
       {box: [203, 180, 384, 384], key: D => D.kmh + (D.over ? '!' : '') + P2.step(sp(D.spdF), .25), draw(g, D, S) { tubes(g, D.kmh.length > 2 ? D.kmh.slice(-3) : (' ' + D.kmh).slice(-3).padStart(3), D.over); pin(g, L, S.sweep > 0 ? A0 + (A1 - A0) * S.sweep : sp(D.spdF)); }},
-      {box: [1333, 180, 384, 384], key: D => D.pw.text + D.pw.u + P2.step(pos(D.pw.on ? D.pw.p : 0), .25), draw(g, D, S) { P2.big(g, 'grW', D.pw.text, R.x, R.y - 6, 84, GR, CR({max: 150, glow: [GR, 10]})); P2.big(g, 'grU', D.pw.u, R.x, R.y + 46, 30, GR, CR({max: 120, glow: [GR, 6]})); pin(g, R, S.sweep > 0 ? A0 + (A1 - A0) * S.sweep : pos(D.pw.on ? D.pw.p : 0)); }},
       /* 挡杆：黑铁牌滑到那一格，字是亮的 */
       {box: [589, 227, 60, 292], key: D => { const i = 'PRNDM'.indexOf(D.gear || '?'); if (i < 0) { lever = -1; return ''; } lever = lever < 0 || Math.abs(lever - i) < .02 ? i : i + (lever - i) * Math.exp(-D.dt / .09); return D.gear + D.gearN + lever.toFixed(2); }, draw(g, D) {
         g.translate(589, 227 + lever * 54.5); P2.rr(g, 9, 10, 42, 54, 6); g.fillStyle = P2.lg(g, 0, 10, 0, 64, ['#3a2414', '#140a05', '#2a190d']); g.fill(); g.strokeStyle = '#d99a3c'; g.lineWidth = 2; g.stroke(); const m = D.gear === 'R' ? '#ff5a3a' : '#ffbe50'; P2.t(g, D.gear, D.gearN ? 24 : 30, 38, 34, m, {f: F.cond, glow: [m, 12]}); if (D.gearN) P2.t(g, D.gearN, 41, 45, 21, m);
-      }}
-    ]
+      }},
+      P2.strip({box: [700, 524, 520, 40], col: INK, dm: INK, size: 25, small: 18, on: (D, S) => !S.mapped, bg(g) { g.drawImage(P2.spr('grS', 1, 520, 40, sheet), 700, 524); }})
+    ].concat(P2.dial({x: R.x, y: R.y, r: 190, lit: (g, a, b, q) => P2.arc(g, R.x, R.y, 181, a, b, 8, q.neg ? '#12806a' : q.hot ? RD : 'rgba(36,21,9,.62)'), pin: (g, a) => pin(g, R, a),
+      one(g, D, q) { P2.rich(g, q[0] + ' ' + D.pw.u, R.x, R.y - 22, 72, q[2] ? LM : GR, {num: C, zh: C, small: 34}); P2.t(g, q[1], R.x, R.y + 18, 19, q[2] ? LM : LB); },
+      rp(g, D) { P2.num(g, D.rp.text, R.x - 51, R.y - 24, 56, GR, C); }, el(g, D, q) { P2.num(g, q[0], R.x + 51, R.y - 24, 56, q[2] ? LM : GR, CR({tab: 2})); P2.t(g, q[1] + ' kW', R.x + 51, R.y + 9, 17, q[2] ? LM : LB); },
+      more: [[R.x - 84, R.y + 32, 168, 36], (g, f) => P2.rich(g, f.join(' '), R.x, R.y + 50, 34, GR, {num: C, zh: {}, dm: LB, small: 18, max: 158, tab: '-88'})]
+    }))
   });
   /* 辉光管。光晕费时间，每个数字存一张小图 */
   function tubes(g, s, hot) {
@@ -64,6 +67,11 @@
   const pin = (g, c, a) => P2.needle(g, 'grP', c.x, c.y, a, 184, 40, 1, q => {
     P2.poly(q, [[-6, -120], [6, -120], [2, -181], [-2, -181]]); q.fillStyle = 'rgba(0,0,0,.38)'; q.save(); q.translate(4, 4); q.fill(); q.restore(); q.fillStyle = '#160c07'; q.fill(); P2.poly(q, [[-3.2, -146], [3.2, -146], [1.4, -181], [-1.4, -181]]); q.fillStyle = '#d0260f'; q.fill();
   });
+  /* 横着的羊皮纸条，毛边 */
+  function sheet(q) {
+    const r = i => { const v = Math.sin(i * 91.7) * 437.5; return v - Math.floor(v); }; q.beginPath(); for (let i = 0; i <= 40; i++) q.lineTo(6 + 508 * i / 40, 3 + r(i) * 2.4); for (let i = 1; i < 6; i++) q.lineTo(514 + (r(i + 50) - .5) * 8, 3 + 34 * i / 6); for (let i = 40; i >= 0; i--) q.lineTo(6 + 508 * i / 40, 37 - r(i + 60) * 2.4); for (let i = 5; i > 0; i--) q.lineTo(6 + (r(i + 110) - .5) * 8, 3 + 34 * i / 6); q.closePath();
+    q.fillStyle = P2.lg(q, 0, 0, 520, 0, ['#c9a866', '#e6d09c', '#e9d5a4', '#dfc68e', '#b98f50']); q.fill(); q.strokeStyle = 'rgba(92,52,16,.6)'; q.lineWidth = 1.4; q.stroke();
+  }
   /* 羊皮纸条，火漆封口，竖着写提醒 */
   function paper(g, s, x, y, a) {
     const n = Math.min(11, s.length), h = 74 + n * 29, c = P2.spr('grO' + s, 1, 90, h + 20, q => {

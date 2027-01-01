@@ -55,7 +55,8 @@ public final class Fdb implements Closeable {
         }
     }
 
-    public void listen(int... codes) throws IOException { s.getOutputStream().write(ask(codes, null)); }
+    /** 订阅。可以分几次，后面的加在前面的上。没有退订：退订时名单空着，会把别人订的也一起退掉 */
+    public void listen(int... codes) throws IOException { if (codes.length > 0) s.getOutputStream().write(ask(codes, null)); }
 
     /** 整个类只会拼这一种消息。names 不是 null 时，第几个编号只要第几个名字的 */
     static byte[] ask(int[] codes, String[] names) {

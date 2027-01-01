@@ -433,6 +433,9 @@ public final class Cams implements Eyes.Back, Around.Host {
         return on("turn") || on("float") || around.busy();
     }
 
+    /** 悬浮窗里放的是小仪表 */
+    public boolean gauge() { return busy() && on("float") && Eyes.GAUGE.equals(Json.str(set(), "floatWhat", "")); }
+
     /** 开机后要不要起来：小窗开着的话，没人打开应用也得在 */
     public static boolean wanted(com.cockpitlab.core.guard.Prefs p) {
         Map<String, Object> m = Json.obj(p.raw("cams"));

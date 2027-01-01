@@ -388,12 +388,13 @@ final class UiTests {
                 Thread.sleep(400);
                 eq(Guard.OFF, state(s, "cluster"));
                 s.machine.advance(4000);
-                T.await("自己投回去", 4000, () -> state(s, "cluster").equals(Guard.ON));
+                // 状态先变，窗口晚几毫秒才开，要等窗口也在了再断
+                T.await("自己投回去", 4000, () -> state(s, "cluster").equals(Guard.ON) && s.platform().windows().containsKey("cluster"));
                 // 每秒看一次屏还在不在，没有收到断开的消息也一样
                 gone.run();
                 T.await("发现屏没了", 4000, () -> { s.machine.advance(300); return state(s, "cluster").equals(Guard.OFF); });
                 back.run();
-                T.await("又投回去", 4000, () -> { s.machine.advance(1500); return state(s, "cluster").equals(Guard.ON); });
+                T.await("又投回去", 4000, () -> { s.machine.advance(1500); return state(s, "cluster").equals(Guard.ON) && s.platform().windows().containsKey("cluster"); });
                 // 自己收回的，屏再断开、接上也不投
                 c.onUi(() -> { c.stopOut("cluster", "测试"); return null; });
                 gone.run();

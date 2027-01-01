@@ -2,6 +2,7 @@ package com.cockpitlab.sim;
 
 import com.cockpitlab.core.Cockpit;
 import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.sig.Pose;
 import com.cockpitlab.core.sig.Sig;
 
 import java.util.ArrayList;
@@ -20,7 +21,7 @@ import java.util.TreeMap;
  * 车的动力只求像，不求准：质量、阻力、功率取的是大概值。
  */
 public final class VirtualCar {
-    private static final double G = 9.81, MASS = 2750, BASE = 2.85, RATIO = 15.5;
+    private static final double G = 9.81, MASS = 2750, BASE = 2.85, RATIO = 17.3;
     private static final String AVAS = "avasSvr.1757312", PRO = "PRO.1654907", CLST = "CLST.471108", HMI = "HMI.471110", GAUGE = "GAUGE.684106", HUD = "HUD.684108";
 
     private final FakeQnx log;
@@ -29,6 +30,9 @@ public final class VirtualCar {
     private final Map<String, Double> in = new TreeMap<>();
     private String scene = "city";
     private double rpm, foot;
+    /** 空调、低压电器、对外放电：开了电源以来各用了多少千瓦时。cold 是空调开了多久 */
+    private final double[] spent = new double[3];
+    private double cold;
     private double t, v, a, steer, yaw, x, y, heading = 90, odo = 12680.7, trip, kw, push, amps, volt = 368, fuelUse, used, temp = 14.5, blinkAt = -1;
     private int gear = 1, eng, blink, edges;
     private boolean on = true, logOff;
@@ -64,7 +68,8 @@ public final class VirtualCar {
         Object[] d = {"throttle", 0, "brake", 0, "wheel", 0, "lever", 5, "dFL", 0, "dFR", 0, "dRL", 0, "dRR", 0, "dT", 0, "pos", 1, "low", 1, "high", 0, "turn", 0,
                 "lock", 1, "belt", 0, "mode", 0, "four", 2, "lockR", 0, "espOff", 0, "hyb", 2, "regen", 2, "hudSw", 1, "hudDrv", 1, "hudNavi", 1, "fuel", 63.4, "soc", 71,
                 "tp0", 238, "tp1", 236, "tp2", 241, "tp3", 240, "acc", 0, "accSet", 80, "pitch", 0, "roll", 0, "traffic", 1, "lanes", 1, "nav", 1, "music", 1, "power", 1,
-                "steerHeat", 0, "acOn", 0, "acFan", 2};
+                // 下面两个单位是千瓦：plug 插着充电，v2l 对外放电
+                "steerHeat", 0, "acOn", 0, "acFan", 2, "plug", 0, "v2l", 0};
         for (int i = 0; i < d.length; i += 2) in.put((String) d[i], ((Number) d[i + 1]).doubleValue());
     }
 
@@ -122,11 +127,15 @@ public final class VirtualCar {
     public synchronized String scene() { return scene; }
     public synchronized void cut(boolean off) { logOff = off; }
 
+    /** 刚才放的是录下的日志，应用听到的不是这台车的。把现在的都再说一遍 */
+    public synchronized void again() { told.clear(); }
+
     /** 断电再上电 */
     public synchronized void ignition(boolean up) {
         on = up;
         in.put("power", up ? 1.0 : 0.0);
-        if (up) { told.clear(); due.clear(); } else { v = 0; eng = 0; in.put("lever", 0.0); }
+        if (!logOff) log.log("vt_avm.380992..0", "slog", "[signalAdapter][1032]PEPS2_SysPowerMod value:" + (up ? 2 : 0));
+        if (up) { told.clear(); due.clear(); Arrays.fill(spent, 0); } else { v = 0; eng = 0; in.put("lever", 0.0); }
     }
 
     // ------------------------------------------------------------ 动起来
@@ -193,7 +202,11 @@ public final class VirtualCar {
         else if (!need && eng == 2 && p < 30 && t > due.getOrDefault("engKeep", 0.0)) { eng = 8; due.put("eng", t + 0.3); } else if (eng == 8 && t > due.getOrDefault("eng", 0.0)) eng = 0;
         if (need) due.put("engKeep", t + 6);
         double back = brk > 0 || pull == 0 ? -Math.min(58, MASS * Math.max(0, Math.min(2.2, brk * 9.2 + (v > 3 ? 0.3 + 0.2 * in("regen") : 0))) * v / 1000 * 0.62) : 0;
-        double batt = 0.45 + (eng == 2 ? p * 0.35 - 4 : p) + back;
+        // 空调刚开时最费电，几分钟后降下来
+        cold = in("acOn") > 0 ? cold + dt : 0;
+        double[] use = {cold > 0 ? 0.8 + 2.2 * Math.exp(-cold / 200) : 0, 0.35, in("v2l")};
+        for (int i = 0; i < use.length; i++) spent[i] += use[i] * dt / 3600;
+        double batt = 0.1 + use[0] + use[1] + use[2] - (v == 0 && in("lever") == 0 ? in("plug") : 0) + (eng == 2 ? p * 0.35 - 4 : p) + back;
         kw += (batt - kw) * Math.min(1, dt / 0.25);
         push += (p + back - push) * Math.min(1, dt / 0.25);
         volt = 344 + soc * 0.27 - kw * 0.09;
@@ -409,12 +422,16 @@ public final class VirtualCar {
         int acOn = (int) in("acOn");
         pro(3407893, acOn);
         pro(3407887, acOn > 0 ? Math.max(1, (int) in("acFan")) : 0);
-        if (fresh("acKw", acOn)) pro(9306201, f6(acOn > 0 ? 0.85 : 0.0));
+        // 车自己记的用电：满 0.01 千瓦时才写一行
+        for (int i = 0; i < spent.length; i++) {
+            double e = Math.round(spent[i] * 100) / 100.0;
+            if (e > 0 && fresh("spent" + i, e)) pro(9306201 + i, f6(e));
+        }
         double amp = Math.round(amps * 5) / 5.0, vol = Math.round(volt * 4) / 4.0;
         if (every("amp", 0.5) && fresh("amp", amp)) pro(3997716, f6(amp));
         if (every("volt", 0.5) && fresh("volt", vol)) pro(7340033, f6(vol));
         double now = v < 1 ? fuelUse : Math.min(99, fuelUse / (v * 3.6) * 100);
-        if (eng == 2 && every("cons", 1)) pro(7012366, f6(now));
+        if (eng == 2 && every("cons", 1)) { pro(7012367, v < 1 ? 1 : 0); pro(7012366, f6(now)); }
         double kwh = Math.round(in("soc") / 100 * 32.9 * 10) / 10.0;
         if (every("kwh", 5) && fresh("kwh", kwh)) pro(3997774, f6(kwh));
         if (fresh("cabin", temp)) pro(3407913, f6(temp));
@@ -454,14 +471,6 @@ public final class VirtualCar {
         boolean[] b = bsd();
         String adas = "AccStatus:" + (in("acc") > 0 ? 3 : v > 0 ? 2 : 1) + ", AccSpeedStatus:1, AccSpeed:" + (int) in("accSet") + ", TjaIcaStatus:0, TjaIcaAngle:0, Tjaicaicu3state:0, BSDRightRearWarning:" + (b[1] ? 1 : 0) + ", BSDLeftRearWarning:" + (b[0] ? 1 : 0);
         if (fresh("adas", adas)) log.log(HUD, "HUD", "ADAS pilot data received. LeftColor:0, RightColor:0, " + adas);
-        if (v > 0.2 || in("traffic") > 0) {
-            if (every("tgt", 0.11)) targets();
-            if (v > 0.2 && every("lane", 0.065)) {
-                int c2 = (int) Math.max(-15000, Math.min(15000, v > 1 ? yaw / v / 2 * 1e6 : 0)), l = in("lanes") > 0 ? 180 : 0;
-                int[] c0 = {-l, l, -l * 3, l * 3, -640, 420};
-                for (int i = 0; i < 6; i++) log.log(HMI, "HMI", "[adasDps.hpp][34] NTF_LineAndRoad i=" + i + " [c0=" + c0[i] + " c1=0 c2=" + c2 + " c3=0]");
-            }
-        }
         if (every("avas", 30)) avasOther();
         // 实车上话最多的就是它，一秒五六百行，没有一行用得上
         if (every("noise", 0.02)) for (int i = 0; i < (v > 0 ? 9 : 3); i++) log.log(AVAS, "slog", "[onBroadcast][507]onBroadcast msg_code:" + (10555376 + rnd.nextInt(90) * 16) + ".");
@@ -473,36 +482,22 @@ public final class VirtualCar {
         return new boolean[]{l, r};
     }
 
-    /** 一批二十行：1 是正前方，2、3 是左右前方，其余空着 */
-    private void targets() {
-        Other[] pick = new Other[4];
-        if (in("traffic") > 0) for (Other o : others) {
-            int i = o.lane == 0 ? 1 : o.lane < 0 ? 2 : 3;
-            if (o.z > 4.7 && o.z < 160 && (pick[i] == null || o.z < pick[i].z)) pick[i] = o;
-        }
-        for (int i = 0; i < 20; i++) {
-            Other o = i < 4 ? pick[i] : null;
-            String s = o != null ? "t= " + (o.kind + 1) + " x=" + (int) ((o.z - 4.7) * 10) + " y=" + (int) (o.x * 10) + " h=0 d=1 c=6" : i > 5 ? "t= 1 x=4095 y=0 h=0 d=0 c=0" : "t= 1 x=0 y=0 h=" + (i > 3 ? 255 : 0) + " d=0 c=0";
-            log.log(HMI, "HMI", "[adasDps.hpp][68] NTF_AllTartgets i=" + i + " [" + s);
-        }
-    }
-
     // ------------------------------------------------------------ 安卓那边的数据：定位、姿态、导航、音乐
 
-    static final String[] PHONE = {"定位", "重力传感器", "高德", "音乐"};
+    static final String[] PHONE = {Pose.GPS, Pose.STILL, Pose.GUESS, "加速度传感器", "高德", "音乐"};
 
-    /** 和真机一样由应用自己的来源送进去，不经过 QNX */
+    /** 和真机一样由应用自己的来源送进去，不经过 QNX。画面用不到的就不送 */
     public synchronized void android(Cockpit c) {
-        if (every("gps", 0.5)) {
-            c.feed(Sig.SPEED, v < 0.42 ? 0 : v * 3.6, "定位", 5);
-            if (v > 1.4) c.feed(Sig.HEADING, heading, "定位", 5);
-            c.feed(Sig.ALTITUDE, scene.equals("trail") ? 2846 + 30 * Math.sin(odo * 9) : 46, "定位", 5);
-            c.feed(Sig.SATS, 17, "定位", 5);
+        SimPlatform p0 = c.pf instanceof SimPlatform ? (SimPlatform) c.pf : null;
+        if ((p0 == null || p0.gps) && every("gps", 0.5)) {
+            // 定位说的是往哪边走，倒车时和车头正好相反
+            c.pose.fix(v * 3.6, v < 0.3 ? Double.NaN : (heading + ((int) in("lever") == 7 ? 180 : 0)) % 360, scene.equals("trail") ? 2846 + 30 * Math.sin(odo * 9) : 46);
+            c.feed(Sig.SATS, 17, Pose.GPS, 5);
         }
-        if (every("tilt", 0.06)) {
+        if ((p0 == null || p0.tilt) && every("tilt", 0.06)) {
             double p = in("pitch") + rnd.nextGaussian() * 0.1, r = in("roll") + rnd.nextGaussian() * 0.1;
-            c.feed(Sig.PITCH, p, "重力传感器", 5);
-            c.feed(Sig.ROLL, r, "重力传感器", 5);
+            c.feed(Sig.PITCH, p, "加速度传感器", 5);
+            c.feed(Sig.ROLL, r, "加速度传感器", 5);
         }
         if (every("nav", 1)) {
             List<Leg> r = ROUTES.get(scene);

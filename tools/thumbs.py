@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""重画选主题、选模板时看的小图：web/art/thumb/*.webp。改了主题或模板的样子就跑一次。
+"""重画选主题、选模板、选车衣时看的小图：web/art/thumb/*.webp。改了主题或模板的样子就跑一次。
 
   python tools/thumbs.py [chrome 的路径] [只画哪几张，逗号隔开]
 
@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'web/art/thumb'
 CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
-# 图片视频组件里放的样图、每个主题停在演示的第几秒（挑一个好看的时刻）
+# 图片视频组件里放的样图、每个主题停在演示的第几秒（挑一个好看的时刻）。HUD 停在发动机在转的时候，三个数都有；“导航”停在有车道的时候
 MEDIA, AT = 'web/art/photo/scene.webp', {'coast': 41, 'kart': 26, 'block': 26, 'suit': 44}
 # 原厂画面垫在底下，地图和摄像头的位置画个样子：真的画面在车上是系统贴上去的，这里没有
 UNDER = r'''(() => { const hud = /s=hud/.test(location.search), W = hud ? 480 : 1920, H = hud ? 240 : 720, st = window.stage, D = st.D || Live.D, put = z => { const c = document.createElement('canvas'); c.width = W; c.height = H; c.style.cssText = 'position:absolute;left:0;top:0;z-index:' + z; document.body.appendChild(c); return c.getContext('2d'); };
@@ -69,6 +69,11 @@ def wanted():
             yield (name, *((480, 240) if which == 'hud' else (1920, 720)), f's={which}&{which}={i}&theme=offroad&map=1&media=a.webp')
 
 
+def skins():
+    """自带的车衣：编号都写在 Looks.java 里，第一个是不贴"""
+    return re.search(r'SKINS = \{([^}]*)\}', (ROOT / 'core/src/com/cockpitlab/core/theme/Looks.java').read_text(encoding='utf-8')).group(1).replace('"', '').split(', ')[2::2]
+
+
 def main():
     from PIL import Image
     a = [x for x in sys.argv[1:] if x.endswith('.exe') or '/' in x]; only = [y for x in sys.argv[1:] if x not in a for y in x.split(',')]; OUT.mkdir(parents=True, exist_ok=True)
@@ -82,7 +87,8 @@ def main():
         t = Tab(json.loads(api('new?about:blank', 'PUT'))['webSocketDebuggerUrl']); t.call('Page.enable'); t.call('Emulation.setDefaultBackgroundColorOverride', color={'r': 0, 'g': 0, 'b': 0, 'a': 255})
         for name, w, h, q in wanted():
             if only and name not in only: continue
-            t.call('Emulation.setDeviceMetricsOverride', width=w, height=h, deviceScaleFactor=1, mobile=False); t.call('Page.navigate', url=f'http://127.0.0.1:{srv.server_address[1]}/web/out.html?{q}&demo=drive&at={AT.get(name, 26)}&shot=1'); t0 = time.time()
+            at = AT.get(name, 12 if re.match('hud-(?!navi)', name) else 26)
+            t.call('Emulation.setDeviceMetricsOverride', width=w, height=h, deviceScaleFactor=1, mobile=False); t.call('Page.navigate', url=f'http://127.0.0.1:{srv.server_address[1]}/web/out.html?{q}&demo=drive&at={at}&shot=1'); t0 = time.time()
             while time.time() - t0 < 20 and not t.js('!!(window.stage&&stage.boot>=1&&document.fonts.status!=="loading")'): time.sleep(.1)
             t.js('document.fonts.load("700 50px " + F.orb) && 0')  # 原厂的字只画一次，字体要先到
             # 原厂 HUD 只留车速和限速时的大排法
@@ -90,6 +96,12 @@ def main():
             time.sleep(2.2 if w > 480 else .6); t.js(UNDER); time.sleep(.2)
             im = Image.open(io.BytesIO(base64.b64decode(t.call('Page.captureScreenshot', format='png')['data']))).convert('RGB').resize((480, 180) if w > 480 else (384, 192), Image.LANCZOS); f = OUT / f'{name}.webp'; im.save(f, quality=84, method=6)
             print(f'{name} {f.stat().st_size // 1024} KB', t.js("(window.stage&&(stage.glError||stage.wallError))||document.getElementById('e').textContent") or '', flush=True)
+        # 车衣的小图只要图案，不用开画面
+        l = [i for i in skins() if not only or 'skin-' + i in only]
+        if l: t.call('Page.navigate', url='about:blank'); time.sleep(.3); t.js((ROOT / 'web/js/wrap.js').read_text(encoding='utf-8'))
+        for i in l:
+            u = t.js("(()=>{const c=document.createElement('canvas');c.width=320;c.height=120;c.getContext('2d').drawImage(wrapPattern('" + i + "'),100,100,640,240,0,0,320,120);return c.toDataURL('image/png')})()")
+            f = OUT / f'skin-{i}.webp'; Image.open(io.BytesIO(base64.b64decode(u.split(',')[1]))).convert('RGB').save(f, quality=84, method=6); print(f'skin-{i} {f.stat().st_size // 1024} KB', flush=True)
         if not only: Image.new('RGB', (480, 180), '#12181e').save(OUT / 'blank.webp', quality=80)
     finally:
         pr.kill(); srv.shutdown()

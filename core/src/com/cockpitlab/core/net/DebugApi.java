@@ -8,6 +8,7 @@ import com.cockpitlab.core.log.BlackBox;
 import com.cockpitlab.core.net.HttpServer.Halt;
 import com.cockpitlab.core.net.HttpServer.Req;
 import com.cockpitlab.core.net.HttpServer.Res;
+import com.cockpitlab.core.sig.Needs;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.theme.MediaBox;
 import com.cockpitlab.core.theme.Theme;
@@ -53,9 +54,12 @@ public final class DebugApi implements HttpServer.Handler {
         String key = auth != null && auth.startsWith("Bearer ") ? auth.substring(7) : null, who = c.pairing.who(key, c.pf.up());
         if (who == null) throw new Halt(401, "没有配对，或车机上已把这部手机移除");
 
-        if (at.equals("GET /api/state")) r.json(c.onUi(new Callable<Object>() {
-            @Override public Object call() { return c.state(); }
-        }));
+        if (at.equals("GET /api/state")) {
+            c.need(Needs.LOG, Needs.PHONE);
+            r.json(c.onUi(new Callable<Object>() {
+                @Override public Object call() { return c.state(); }
+            }));
+        }
         else if (at.equals("GET /api/logs")) logs(q, r);
         else if (at.equals("GET /api/shot")) shot(q, r);
         else if (at.equals("GET /api/cam")) c.cams.live(q, r, who);
@@ -102,6 +106,7 @@ public final class DebugApi implements HttpServer.Handler {
             final String mode = Json.str(m, "mode", "");
             final List<String> list = l;
             c.box.info("遥控", who + "：开始" + Capture.title(mode));
+            c.rouse();
             bad = c.onUi(new Callable<String>() {
                 @Override public String call() {
                     String s = c.cap.start(mode, list);
@@ -125,12 +130,14 @@ public final class DebugApi implements HttpServer.Handler {
         long after = q.qn("after", 0), seen = c.pf.up();
         long[] at = {after, 0};
         java.io.OutputStream o = r.stream("application/x-ndjson; charset=utf-8");
+        c.need(Needs.ALL, Needs.PHONE);
         while (true) {
             c.live.await(at[0], 1000);
             long now = c.pf.up();
             if (now - seen > 3000) {
                 seen = now;
                 if (c.pairing.who(key, now) == null) return;
+                c.need(Needs.ALL, Needs.PHONE);
             }
             o.write((c.live.diff(at[0], now, at) + "\n").getBytes("UTF-8"));
             o.flush();
@@ -241,11 +248,15 @@ public final class DebugApi implements HttpServer.Handler {
         return String.format("%.1f MB", n / 1048576.0);
     }
 
-    private void act(final Map<String, Object> m, Res r, final String who) throws Exception { r.json(act(m, who)); }
+    private void act(final Map<String, Object> m, Res r, final String who) throws Exception {
+        c.rouse();
+        r.json(act(m, who));
+    }
 
     /** 做一件事。手机和车上的网页画面都从这里走 */
     Object act(final Map<String, Object> m, final String who) throws Exception {
         final String act = Json.str(m, "act", ""), out = Json.str(m, "out", "");
+        if (act.equals("install")) c.rouse();
         Object v = c.onUi(new Callable<Object>() {
             @Override public Object call() throws Exception {
                 try { return run(m, act, out, who); }

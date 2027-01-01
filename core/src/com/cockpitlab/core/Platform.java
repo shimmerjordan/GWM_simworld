@@ -107,8 +107,17 @@ public interface Platform extends Guard.Clock {
 
     void askText(String title, String initial, TextBack back);
 
+    /** 在车机的安卓上跑一条只读的命令，它说的话一行一条；跑不了是空的。只用来看开机的情况和自己留下的出错记录 */
+    default List<String> lines(String... cmd) { return java.util.Collections.<String>emptyList(); }
+
+    /** 系统里没有截屏确认框，地图画面用不了 */
+    default boolean mapNone() { return false; }
+
     /** 一启动就去连实车数据。仿真器和测试里由人来连 */
     default boolean eager() { return true; }
+
+    /** 现在要不要定位、要不要姿态。每秒在界面线程上说一次，不要的就关掉，省得一直在算 */
+    default void sense(boolean gps, boolean tilt) { }
 
     /** 连接或断开车辆接口。真车上是只读的标准 Car API，仿真器里是虚拟车 */
     void carLink(boolean on);

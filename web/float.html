@@ -4,7 +4,7 @@
 body{width:640px;height:320px;position:relative;color:#f4f7f9;font:24px/1 "Barlow Condensed","Noto Sans SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;text-shadow:0 1px 5px rgba(0,0,0,.75)}
 #bg,#sh{position:absolute;left:0;top:0;width:640px;height:320px}#bg{background:#10151a center/cover}#sh{background:radial-gradient(230px 200px at 158px 166px,rgba(6,9,13,.86) 0,rgba(6,9,13,.72) 62%,rgba(6,9,13,0) 100%),linear-gradient(90deg,rgba(6,9,13,.3),rgba(6,9,13,.2) 44%,rgba(6,9,13,.72) 60%,rgba(6,9,13,.8))}
 svg{position:absolute;left:0;top:0}.a{position:absolute;white-space:nowrap}
-#spd{left:0;width:316px;top:96px;text-align:center;font-weight:700;font-size:118px;letter-spacing:-2px}#spd.over{color:#ff5a48}#u{left:0;width:316px;top:205px;text-align:center;font-size:25px;color:#c3ccd4}#pw{left:0;width:316px;top:259px;text-align:center;font-size:25px}#pw b{font-size:32px;margin:0 4px 0 8px}
+#spd{left:0;width:316px;top:96px;text-align:center;font-weight:700;font-size:118px;letter-spacing:-2px}#spd.over{color:#ff5a48}#u{left:0;width:316px;top:205px;text-align:center;font-size:25px;color:#c3ccd4}#pw span{position:absolute;top:259px;width:156px;text-align:center;font-size:23px;white-space:nowrap}#pw span+span{left:160px}#pw b{font-size:32px;margin:0 3px 0 6px}#pw .in{color:#4fe08f}#pw u{display:inline-block;width:.42em;text-align:center;text-decoration:none}
 #gear{left:348px;top:26px;font-weight:700;font-size:92px;color:var(--ac)}#gear i{font-style:normal;font-size:50px;margin-left:2px}#mode{left:440px;top:33px;font-size:23px;line-height:36px;color:#e2e8ec;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif}
 #lim{right:20px;top:28px;width:78px;height:78px;border-radius:50%;background:#fff;border:9px solid #d8232a;color:#15181c;text-align:center;font-weight:700;font-size:44px;line-height:61px;text-shadow:none;opacity:0}#lim.t{font-size:33px}
 .e{left:348px;width:268px;height:42px}.e label{position:absolute;left:0;top:3px;font-size:25px;color:#c3ccd4;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif}.e b{position:absolute;left:38px;top:0;font-size:32px}.e s{position:absolute;right:0;top:4px;font-size:26px;text-decoration:none;color:#d5dde3}.e div{position:absolute;left:0;top:35px;width:268px;height:6px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden}.e div i{display:block;height:6px;border-radius:3px}
@@ -39,11 +39,18 @@ function wear(s) {
   put('look', l[0] + pic, () => { document.documentElement.style.setProperty('--ac', l[0]); was.arc = null; $('bg').style.backgroundImage = pic ? 'url(' + pic + ')' : 'linear-gradient(135deg,#25303a,#0d1115)'; $('bg').style.backgroundPosition = l[2] || '50% 50%'; });
 }
 function energy(id, v, km) { const e = $(id), n = v == null ? '--' : Math.round(v) + '%'; put(id, n + km + D.live, () => { e.className = 'a e' + (v != null && v <= 10 ? ' low' : ''); e.style.opacity = D.live ? 1 : .6; e.children[1].textContent = n; e.children[2].textContent = km == null ? '--' : Math.round(km) + ' km'; e.children[3].firstChild.style.width = Math.max(0, Math.min(100, v || 0)) + '%'; }); }
+/* 速度下面左右两样：[名字, 数, 单位, 在往电池里充]。混动时是转速和电功率，停着时是用电和空调，别的时候是主表和它旁边的一样 */
+function pair() {
+  const M = D.pw, E = D.el, U = D.us, O = ['输出', D.ot.text, '%', D.ot.k < -.01], R = [D.rp.name.slice(0, 2), D.rp.text, 'rpm'], P = [E.word || '电功率', E.word ? E.text.replace('-', '') : E.text, 'kW', !!E.word || E.k < -.01];
+  return M.id === 'use' ? [[M.name, M.text, 'kW', U.in], U.kind === 'charge' ? ['充进', U.sum, 'kWh'] : ['空调', U.ac || '--', 'kW']] : D.split || M.id === 'rpm' ? [R, P] : M.id === 'power' ? [P, O] : [O, P];
+}
 function draw() {
-  wear(Live.set || {theme: Q.get('theme') || 'offroad'}); const N = D.nav, k = D.pw;
+  wear(Live.set || {theme: Q.get('theme') || 'offroad'}); const N = D.nav, l = pair();
   txt($('spd'), D.kmh); put('over', !!D.over, v => { $('spd').className = 'a' + (v ? ' over' : ''); });
-  put('pw', k.name + k.text + k.u, () => { $('pw').innerHTML = k.name + '<b>' + k.text + '</b>' + k.u; });
-  const a = pos(0), b = pos(k.on ? k.p : 0); put('arc', b.toFixed(1), () => { const c = b < a ? '#4fe08f' : LOOK[(Live.set || {}).theme || Q.get('theme')] ? LOOK[(Live.set || {}).theme || Q.get('theme')][0] : '#ff9a2e'; $('va').setAttribute('d', Math.abs(b - a) < .4 ? '' : arc(a, b)); $('va').setAttribute('stroke', c); const q = at(b, RR).split(' '); $('dot').setAttribute('cx', q[0]); $('dot').setAttribute('cy', q[1]); });
+  /* 每位数一样宽，变了也不左右晃 */
+  put('pw', l.join(), () => { $('pw').innerHTML = l.map(q => '<span' + (q[3] ? ' class=in' : '') + '>' + q[0] + '<b>' + String(q[1]).replace(/\d/g, '<u>$&</u>') + '</b>' + q[2] + '</span>').join(''); });
+  /* 速度外面的一圈一直是能量输出 */
+  const a = pos(0), b = pos(D.ot.k * (D.ot.k < 0 ? 60 : 150)); put('arc', b.toFixed(1), () => { const c = b < a ? '#4fe08f' : LOOK[(Live.set || {}).theme || Q.get('theme')] ? LOOK[(Live.set || {}).theme || Q.get('theme')][0] : '#ff9a2e'; $('va').setAttribute('d', Math.abs(b - a) < .4 ? '' : arc(a, b)); $('va').setAttribute('stroke', c); const q = at(b, RR).split(' '); $('dot').setAttribute('cx', q[0]); $('dot').setAttribute('cy', q[1]); });
   put('gear', (D.gear || '--') + (D.gearN || ''), () => { $('gear').innerHTML = (D.gear || '--') + (D.gearN ? '<i>' + D.gearN + '</i>' : ''); });
   put('mode', [D.mode, D.four, D.hyb, D.limit].join(), () => { $('mode').innerHTML = esc(D.mode && D.four ? D.mode.replace('标准四驱', '四驱') + ' ' + D.four.replace('4L', D.mode.indexOf('4L') < 0 ? '4L' : '') : D.mode || D.four || '') + '<br>' + esc(D.hyb || ''); });
   put('lim', D.limit, v => { $('lim').className = 'a' + (v > 99 ? ' t' : ''); $('lim').textContent = v || ''; $('lim').style.opacity = v ? 1 : 0; });

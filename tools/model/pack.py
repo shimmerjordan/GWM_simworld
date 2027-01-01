@@ -27,9 +27,9 @@ def chunks(v, n, ao, uv, f, lim=65000):
 
 
 def write(path, meshes, head, textures=()):
-    """meshes: [(部件, 材质, 点, 法线, 遮蔽, 贴图坐标或 None, 三角)]"""
+    """meshes: [(部件, 材质, 点, 法线, 遮蔽, 贴图坐标或 None, 三角)]，改装件后面多一个字母，见 mods.py"""
     meta, vb, ib, tri = [], [], [], 0
-    for part, mat, v, n, ao, uv, f in meshes:
+    for part, mat, v, n, ao, uv, f, *opt in meshes:
         n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); v, n, ao, uv, f = weld(v, n, ao, uv, f)
         for v1, n1, a1, u1, f1 in chunks(v, n, ao, uv, f):
             t = [('p', '<i2', 3), ('a', '<u2'), ('n', 'i1', 3), ('q', 'i1')] + ([('t', '<u2', 2)] if u1 is not None else [])
@@ -37,6 +37,7 @@ def write(path, meshes, head, textures=()):
             if u1 is not None: r['t'] = np.round(np.clip(u1, 0, 1) * 65535)
             m = {'part': part, 'mat': mat, 'v': len(v1), 'i': int(f1.size)}
             if u1 is not None: m['uv'] = 1
+            if opt: m['opt'] = opt[0]
             meta.append(m); vb.append(r.tobytes()); ib.append(f1.astype('<u2').tobytes() + (b'\0\0' if f1.size % 2 else b'')); tri += len(f1)
     head = dict(head, mesh=meta, tex=[{'name': k, 'size': len(b)} for k, b in textures]); h = json.dumps(head, separators=(',', ':'), ensure_ascii=False).encode(); h += b' ' * (-len(h) % 4)
     with open(path, 'wb') as o:

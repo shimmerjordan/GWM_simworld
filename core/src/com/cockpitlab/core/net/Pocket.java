@@ -48,7 +48,7 @@ public final class Pocket {
 
     private static final String LATER = "unsent", SET = "set", LAYOUT = "layouts", MEDIA = "media";
     /** 这几样不是人改的，不用送 */
-    private static final List<String> AUTO = Arrays.asList("mediaVer", "demo", "mapOk", "mapMessage", "mediaList");
+    private static final List<String> AUTO = Arrays.asList("mediaVer", "demo", "mapOk", "mapNone", "mapMessage", "mediaList", "bench");
     private static final int CHUNK = 192 * 1024;
 
     public final Cockpit home;

@@ -43,13 +43,15 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Long> restarts = new ArrayDeque<Long>();
     private IBinder remote;
-    private boolean bound, closed, ended;
+    private boolean bound, closed, ended, killed;
     private int pid;
     private String bad;
     private Runnable after;
     private volatile boolean ready;
     private volatile long seen, opened, frames;
     private volatile String stat = "";
+    /** 报的情况看不懂，已经记过一次 */
+    private boolean odd;
     private long told, logAt;
     private int logs;
 
@@ -109,6 +111,8 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
         cut();
         if (closed) { end(); return; }
         clear();
+        c.past.died(name(), killed);
+        killed = false;
         long now = SystemClock.uptimeMillis();
         while (!restarts.isEmpty() && now - restarts.peek() > AGAIN_IN) restarts.poll();
         if (restarts.size() >= AGAIN) { bad = "画面几分钟里停了 " + (AGAIN + 1) + " 次，不再重开。"; return; }
@@ -126,7 +130,7 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
     }
 
     private void kill() {
-        if (pid != 0) Process.killProcess(pid);
+        if (pid != 0) { killed = true; Process.killProcess(pid); }
         else if (closed) { unbind(); end(); }
     }
 
@@ -224,7 +228,7 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
                 return true;
             case Wire.STAT:
                 stat = d.readString();
-                if (out.equals("cluster")) try { c.wallNote(Json.str(Json.parseObj(stat), "wall", "")); } catch (Json.ParseError e) { c.wallNote(""); }
+                try { c.stat(out, Json.parseObj(stat)); } catch (Json.ParseError e) { if (!odd) note("画面报的情况看不懂：" + stat); odd = true; }
                 return true;
             case Wire.LOG: note(d.readString()); return true;
             case Wire.SURFACE: {

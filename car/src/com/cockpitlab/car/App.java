@@ -1,8 +1,10 @@
 package com.cockpitlab.car;
 
 import android.app.Application;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Build;
 import android.webkit.WebView;
 
@@ -13,6 +15,10 @@ public final class App extends Application {
     private Cockpit cockpit;
     private AndroidPlatform platform;
     private Sources sources;
+    /** 车机正常关机会先说一声。没听到就没了的，是突然断的 */
+    private final BroadcastReceiver off = new BroadcastReceiver() {
+        @Override public void onReceive(Context x, Intent i) { if (cockpit != null) cockpit.past.bye("随车机关机"); }
+    };
 
     static App of(Context c) { return (App) c.getApplicationContext(); }
 
@@ -28,7 +34,7 @@ public final class App extends Application {
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             try {
                 Cockpit c = cockpit;
-                if (c != null) c.box.crash("线程 " + t.getName(), e);
+                if (c != null) { c.box.crash("线程 " + t.getName(), e); c.past.bye("崩溃了：" + e.getClass().getSimpleName()); }
             } finally { old.uncaughtException(t, e); }
         });
     }
@@ -41,9 +47,12 @@ public final class App extends Application {
             cockpit = new Cockpit(platform);
             platform.attach(cockpit);
             AGfx.images(cockpit.themes.images());
+            // 开机自己起来的，也先当作没人打开。打开应用的话，界面马上会说
+            cockpit.behind();
             cockpit.start();
             sources = new Sources(this, cockpit);
             sources.start();
+            registerReceiver(off, new IntentFilter(Intent.ACTION_SHUTDOWN));
         }
         return cockpit;
     }
@@ -58,6 +67,7 @@ public final class App extends Application {
 
     void shutdown() {
         if (cockpit == null) return;
+        unregisterReceiver(off);
         sources.stop();
         cockpit.stop();
         platform.release();

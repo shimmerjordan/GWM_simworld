@@ -14,11 +14,22 @@ const P2 = {
     g.save(); g.translate(x0, y); if (k !== 1) g.scale(k, 1); if (o.glow) { g.shadowColor = o.glow[0]; g.shadowBlur = o.glow[1]; } if (o.line) { g.strokeStyle = o.line[0]; g.lineWidth = o.line[1]; g.lineJoin = 'round'; put('strokeText'); g.shadowBlur = 0; } g.fillStyle = col; put('fillText'); g.restore(); return w * k;
   },
   w(g, s, size, o) { P2.font(g, size, o); return g.measureText(s).width; },
+  /* 会变的数：每位一样宽，变了也不左右晃。tab 是平常几位：按这么宽居中、右边对齐，多出来的位和负号往左伸；不写就整个居中。o 里 a 是 l、r 时照常对齐。交回宽度 */
+  num(g, s, x, y, size, col, o) {
+    o = o || {}; P2.font(g, size, o); const wide = c => g.measureText(c).width, e = Math.max(wide('0'), wide('4'), wide('8')), l = [...'' + s].map(c => [c, c >= '0' && c <= '9' ? e : wide(c) * (c === '-' ? 1.15 : 1)]), w = l.reduce((a, q) => a + q[1], 0); if (!col) return w;
+    g.save(); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = col; if (o.glow) { g.shadowColor = o.glow[0]; g.shadowBlur = o.glow[1]; } let q = o.a === 'l' ? x : o.a === 'r' ? x - w : o.tab ? x + o.tab * e / 2 - w : x - w / 2;
+    const at = l.map(c => (q += c[1]) - c[1] / 2); if (o.line) { g.strokeStyle = o.line[0]; g.lineWidth = o.line[1]; g.lineJoin = 'round'; l.forEach((c, i) => g.strokeText(c[0], at[i], y)); g.shadowBlur = 0; } l.forEach((c, i) => g.fillText(c[0], at[i], y)); g.restore(); return w;
+  },
+  /* 一行字里数大、汉字和单位小，用空格隔开写：'能量输出 28 %'。o：a 对齐，num zh 两种字体，dm 小字的颜色，small 小字多大，tab 数最少占多宽（写个样子，比如 '-88'），max 最宽。交回宽度 */
+  rich(g, s, x, y, size, col, o) {
+    o = o || {}; const m = o.small || Math.max(17, Math.round(size * .7)), gap = Math.round(size * .2), line = o.line && {line: o.line}, l = ('' + s).split(' ').filter(Boolean).map(t => { const n = /^[-\d.]+$/.test(t); return [t, n, n ? Math.max(P2.num(g, t, 0, 0, size, 0, o.num), o.tab ? P2.num(g, o.tab, 0, 0, size, 0, o.num) : 0) : P2.w(g, t, m, o.zh)]; }), w = l.reduce((a, q) => a + q[2] + gap, -gap), k = o.max && w > o.max ? o.max / w : 1; if (!col) return w * k;
+    g.save(); g.translate(o.a === 'l' ? x : o.a === 'r' ? x - w * k : x - w * k / 2, y); g.scale(k, 1); let q = 0; l.forEach(c => { q += c[2]; c[1] ? P2.num(g, c[0], q, 0, size, col, Object.assign({}, o.num, line, {a: 'r'})) : P2.t(g, c[0], q, (size - m) * .27, m, o.dm || col, Object.assign({}, o.zh, line, {a: 'r'})); q += gap; }); g.restore(); return w * k;
+  },
   rr(g, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); },
   poly(g, p, open) { g.beginPath(); p.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); if (!open) g.closePath(); },
   arc(g, cx, cy, r, a0, a1, w, col, cap) { if (a1 < a0) { const t = a0; a0 = a1; a1 = t; } g.beginPath(); g.arc(cx, cy, r, (a0 - 90) * RAD, (a1 - 90) * RAD); g.lineWidth = w; g.lineCap = cap || 'butt'; g.strokeStyle = col; g.stroke(); },
-  /* 一圈小格。fill(i, 0..1) 返回颜色 */
-  segs(g, cx, cy, r0, r1, a0, a1, n, gap, fill) { const s = (a1 - a0) / n; for (let i = 0; i < n; i++) { const c = fill(i, (i + .5) / n); if (!c) continue; const b = a0 + s * i + gap / 2, e = a0 + s * (i + 1) - gap / 2; g.beginPath(); g.arc(cx, cy, r1, (b - 90) * RAD, (e - 90) * RAD); g.arc(cx, cy, r0, (e - 90) * RAD, (b - 90) * RAD, true); g.closePath(); g.fillStyle = c; g.fill(); } },
+  /* 一圈小格，a1 比 a0 小就反着排。fill(i, 0..1) 返回颜色 */
+  segs(g, cx, cy, r0, r1, a0, a1, n, gap, fill) { const s = (a1 - a0) / n; for (let i = 0; i < n; i++) { const c = fill(i, (i + .5) / n); if (!c) continue; const p = a0 + s * (s < 0 ? i + 1 : i), b = p + gap / 2, e = p + Math.abs(s) - gap / 2; g.beginPath(); g.arc(cx, cy, r1, (b - 90) * RAD, (e - 90) * RAD); g.arc(cx, cy, r0, (e - 90) * RAD, (b - 90) * RAD, true); g.closePath(); g.fillStyle = c; g.fill(); } },
   ticks(g, cx, cy, r0, r1, a0, a1, n, w, col, skip) { g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'butt'; g.beginPath(); for (let i = 0; i <= n; i++) { if (skip && i % skip === 0) continue; const a = a0 + (a1 - a0) * i / n, p = P2.xy(cx, cy, r0, a), q = P2.xy(cx, cy, r1, a); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); } g.stroke(); },
   nums(g, cx, cy, r, a0, a1, list, size, col, o) { list.forEach((s, i) => { const p = P2.xy(cx, cy, r, a0 + (a1 - a0) * i / (list.length - 1)); P2.t(g, s, p[0], p[1], size, typeof col === 'function' ? col(i, s) : col, o); }); },
   turn(g, cx, cy, a, f) { g.save(); g.translate(cx, cy); g.rotate(a * RAD); f(g); g.restore(); },
@@ -93,7 +104,7 @@ const P2 = {
   /* 横着的罗盘带 */
   compass(g, D, x, y, w, col, hot, o) { o = o || {}; const h = D.heading; if (h == null) return; g.save(); g.beginPath(); g.rect(x - w / 2, y - 30, w, 60); g.clip(); const k = w / 110; for (let a = Math.floor((h - 60) / 5) * 5; a <= h + 60; a += 5) { const q = x + (a - h) * k, big = a % 45 === 0, al = Math.max(0, 1 - Math.pow(Math.abs(q - x) / (w / 2), 2)); g.globalAlpha = al; g.fillStyle = col; g.fillRect(q - .7, y + (big ? 2 : 6), 1.4, big ? 10 : 6); if (big) P2.t(g, P2.dir((a + 360) % 360), q, y - 8, o.size || 15, col, o); } g.restore(); g.fillStyle = hot; g.beginPath(); g.moveTo(x, y + 13); g.lineTo(x + 5, y + 21); g.lineTo(x - 5, y + 21); g.closePath(); g.fill(); },
   /* 慢变的数，变了才重画文字层 */
-  key: D => [D.demo, D.gear, D.gearN, D.mode, D.hyb, D.four, D.soc, D.fuel, D.ev, D.dte, D.odo, D.trip && D.trip.toFixed(1), D.air, D.clock, D.revs ? D.rear : '', D.limit, D.over, D.nav.icon, P2.dist(D.nav.dist), D.nav.road, D.warn.join(), D.lockF, D.lockC, D.lockR, D.acc.on, D.acc.set, D.live, D.engOn, D.steerHeat, D.tripFuel, D.volt, D.regen, D.epb, D.tyre.map(t => (t.p || 0).toFixed(1) + t.t).join()].join('|'),
+  key: D => [D.demo, D.gear, D.gearN, D.mode, D.hyb, D.four, D.soc, D.fuel, D.ev, D.dte, D.odo, D.trip && D.trip.toFixed(1), D.air, D.clock, D.revs ? D.rear : '', D.limit, D.over, D.nav.icon, P2.dist(D.nav.dist), D.nav.road, D.warn.join(), D.lockF, D.lockC, D.lockR, D.acc.on, D.acc.set, D.live, D.engOn, D.steerHeat, D.tripFuel, D.epb, D.tyre.map(t => (t.p || 0).toFixed(1) + t.t).join()].join('|'),
   /* 转向灯箭头，d = -1 左，1 右 */
   sig(g, x, y, s, d, col, glow) { g.save(); g.translate(x, y); g.scale(d * s / 40, s / 40); P2.poly(g, [[20, 0], [1, -17], [1, -7.5], [-18, -7.5], [-18, 7.5], [1, 7.5], [1, 17]]); g.fillStyle = col; if (glow !== 0) { g.shadowColor = col; g.shadowBlur = glow || 14; } g.fill(); g.restore(); },
   pill(g, x, y, w, h, bg, line, lw, r) { P2.rr(g, x - w / 2, y - h / 2, w, h, r == null ? h / 2 : r); if (bg) { g.fillStyle = bg; g.fill(); } if (line) { g.strokeStyle = line; g.lineWidth = lw || 1.5; g.stroke(); } },
@@ -107,6 +118,39 @@ const P2 = {
   step: (v, s) => Math.round(v / s) * s,
   /* 新来的提醒闪四秒，之后一直亮着。id 是谁在问，k 是提醒的内容，空的是没有 */
   flash(id, k, t) { const f = P2.seen[id] || (P2.seen[id] = {}); if (f.k !== k) { f.k = k; f.t = t; } return !!k && (t - f.t > 4 || (t - f.t) * 5 % 2 < 1); }, seen: {},
+  /* ---- 动力表。混动时一圈分成两半：左边转速，右边电功率，都从下往上长，中间留一条缝。这三个把数换成角度；marks 写刻度上的数，col 是 [平常, 回收, 过高] */
+  rpA: k => -135 + 128 * k, elA: k => 135 - 128 * (1 + (k < 0 ? k : 2 * k)) / 3, pwA: p => -135 + 270 * (p + 60) / 210,
+  marks(g, D, x, y, r, size, col, o) {
+    if (!D.split) { P2.nums(g, x, y, r, -135, 135, D.pw.marks, size, i => D.pw.id !== 'rpm' && i < 2 ? col[1] : i > 5 ? col[2] : col[0], o); return; }
+    P2.nums(g, x, y, r, -135, P2.rpA(1), D.rp.marks, size, i => i > 4 ? col[2] : col[0], o); P2.nums(g, x, y, r, 135, P2.elA(1), D.el.marks, size, i => i < 2 ? col[1] : col[0], o);
+  },
+  /* 圆表上会动的几块，坐标都是整块屏的。o：x y 圆心，r 画到多远；lit(g, a, b, q) 点亮 a 到 b 度，pin(g, a, q) 画指针，q 是 {id, neg 在往电池里充, hot 过高}；
+     one rp el 写中间的数：整圈时一个，分两半时左右各一个；one 和 el 多给一个 P2.pw、P2.el 的结果。more 是 [框, 画法]，写主表旁边最要紧的一样 */
+  dial(o) {
+    const {x, y, r} = o, at = a => P2.step(a, .25), put = (g, id, z, a, neg, hot) => { const q = {id, neg, hot}; if (Math.abs(a - z) > .4) o.lit(g, Math.min(a, z), Math.max(a, z), q); if (o.pin) o.pin(g, a, q); }, box = [x - r, y - r, 2 * r, 2 * r];
+    return [
+      {box, key: D => D.split ? '' : P2.pw(D) + ',' + at(P2.pwA(D.pw.p)), draw(g, D, S) { const p = S.sweep > 0 ? 210 * S.sweep - 60 : D.pw.p; put(g, 'pw', P2.pwA(0), P2.pwA(p), p < 0, p > 120); o.one(g, D, P2.pw(D)); }},
+      {box: [x - r, y - r, r + 12, 2 * r], key: D => D.split ? D.rp.text + ',' + at(P2.rpA(D.rp.k)) : '', draw(g, D, S) { const k = Math.max(D.rp.k, S.sweep); put(g, 'rp', -135, P2.rpA(k), false, k > 5 / 6); o.rp(g, D); }},
+      {box: [x - 12, y - r, r + 12, 2 * r], key: D => D.split ? P2.el(D) + ',' + at(P2.elA(D.el.k)) : '', draw(g, D, S) { const k = S.sweep > 0 ? 1.5 * S.sweep - .5 : D.el.k; put(g, 'el', P2.elA(0), P2.elA(k), k < 0, false); o.el(g, D, P2.el(D)); }}
+    ].concat(o.more ? {box: o.more[0], key: D => { const f = P2.facts(D)[0]; return f ? f.join() : ''; }, draw(g, D) { o.more[1](g, P2.facts(D)[0], D); }} : []);
+  },
+  /* 电功率、主表怎么写：[数, 名字, 在往电池里充]。有“回收”“充电”这个词就不写负号 */
+  el(D) { const E = D.el, w = E.word; return [w ? E.text.replace('-', '') : E.text, w || '电功率', !!w || E.k < -.01]; },
+  pw: D => D.pw.id === 'power' ? P2.el(D) : [D.pw.text, D.pw.name, D.pw.k < -.01],
+  /* 主表以外还要写的：[名字, 数, 单位]，要紧的在前。停着时说电用到哪去了 */
+  facts(D) {
+    const U = D.us, id = D.pw.id, l = [], rp = D.rp.real && D.engOn ? ['转速', D.rp.text, 'rpm'] : null, e = P2.el(D), el = [e[1], e[0], 'kW'], ot = ['能量输出', D.ot.text, '%'];
+    if (D.split) return [ot]; if (id === 'use') { if (U.on) l.push(...U.kind === 'charge' ? [['充进', U.sum, 'kWh'], ['充了', U.time, ''], ['电量', P2.n(D.soc), '%']] : [['空调', U.ac, 'kW'], [U.name, U.sum, 'kWh'], ['停了', U.time, '']]); if (U.left) l.push(['还能用', U.left, '']); } else l.push(...id === 'rpm' ? [el, ot] : [id === 'power' ? ot : el]);
+    if (rp && id !== 'rpm') l.push(rp); return l;
+  },
+  /* 空地方写的几样，变得很慢。停着时是这次用了多少电、多久、还能用多久；开着时是这次走了多远、百公里用多少 */
+  trip(D) {
+    if (D.pw.id === 'use') return P2.facts(D).slice(1); const l = D.split ? [] : P2.facts(D).slice(1), U = D.us; if (D.trip != null) l.push(['本次', P2.n(D.trip, 1), 'km']); if (U.kind === 'drive' && U.per) l.push(['百公里', U.per, 'kWh']); if (D.tripFuel != null) l.push(['百公里', D.tripFuel.toFixed(1), 'L']); return l.length ? l.slice(0, 3) : [['本次', '--', 'km']];
+  },
+  /* 停着时的一条：这次停车用了多少、停了多久、还能用多久，几格平分。o：box 框，bg(g, n) 画底子，n 是几格；size 数多大，其余同 rich；on(D, S) 什么时候显示 */
+  strip(o) {
+    const [x, y, w, h] = o.box, list = D => P2.facts(D).slice(o.from == null ? 1 : o.from); return {box: o.box, key: (D, S) => D.pw.id === 'use' && o.on(D, S) ? list(D).join() : '', draw(g, D) { const l = list(D), c = w / l.length; if (!l.length) return; if (o.bg) o.bg(g, l.length); l.forEach((q, i) => P2.rich(g, q.join(' '), x + c * (i + .5), y + h / 2 + 1, o.size || 25, o.col, Object.assign({max: c - 16}, o))); }};
+  },
   /* 坡度、侧倾：窗口两边的弧形刻度，左右各一小块，主题放进 fast 里。on(D, S)：什么时候显示 */
   tilts(o, on) {
     const cx = o.x, cy = o.y, r = o.r, h = Math.ceil(r * .49 + 14), x0 = Math.floor((r - 16) * .87) - 2, w = Math.ceil(Math.max(r + 17, o.dx + 42)) - x0;

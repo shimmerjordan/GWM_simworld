@@ -53,7 +53,7 @@ const Factory = (function () {
   /* 中控页的预览没有虚拟车，从实时数据里凑出上面几个函数要的数。原厂 HUD 现在显示什么要看设置，用 use() 先说好；lay 是正在编辑，我们的画面不挪 */
   let now = {}, lay = null; const use = (set, edit) => { now = set || {}; lay = edit ? [now.hudX || 0, now.hudY || 0, now.hudZoom || 1] : null; };
   /* ink：画的时候字体到了没有。预览是数变了才重画，字体晚到的那一次也要算变了 */
-  const LEV = {P: 0, D: 5, N: 6, R: 7, M: 8}, from = D => ({on: true, ink: [F.orb, F.cond].map(f => document.fonts.check('700 20px ' + f)).join(), at: box(now), lay, shown: D.spd || 0, kw: D.pwr || 0, odo: D.odo || 0, run: D.run, x: 0, y: D.run, heading: D.heading || 0, limit: D.limit || 0, eng: D.engOn ? 2 : 0, others: D.cars.map(c => [c.x, c.z]),
+  const LEV = {P: 0, D: 5, N: 6, R: 7, M: 8}, from = D => ({on: true, ink: [F.orb, F.cond].map(f => document.fonts.check('700 20px ' + f)).join(), at: box(now), lay, shown: D.spd || 0, kw: D.pwr || 0, odo: D.odo || 0, run: D.run, x: 0, y: D.run, heading: D.heading || 0, limit: D.limit || 0, eng: D.engOn ? 2 : 0,
     in: {lever: LEV[D.gear] || 0, soc: D.soc || 0, fuel: D.fuel || 0, belt: D.unbelt ? 1 : 0, hyb: Math.max(0, HYB.indexOf(D.hyb)), four: D.four === '4L' ? 4 : D.four === '4H' ? 3 : 2, mode: 0, pos: D.pos ? 1 : 0, espOff: D.espOff ? 1 : 0, hudSw: 1, hudDrv: now.hudMid ? 0 : 1, hudNavi: now.hudMid ? 0 : 1, acc: 0}});
   /* 原厂在哪里写字：编辑时标出来。仪表上这些会盖住我们的画面，HUD 上也是 */
   const KEEP = {cluster: [[400, 56, 262, 70, '灯'], [932, 56, 220, 40, '挡位'], [1318, 98, 60, 60, '限速'], [1716, 240, 54, 58, '示宽灯'], [188, 548, 60, 38, 'EV'], [1670, 494, 62, 54, '菜单']], hud: [[118, 87, 113, 52, '车速'], [150, 141, 43, 46, '限速'], [222, 93, 137, 43, '车道和前车'], [294, 31, 12, 11, '巡航']]};

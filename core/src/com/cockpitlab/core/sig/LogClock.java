@@ -43,6 +43,16 @@ public final class LogClock {
         return ((((DAYS[m / 3] + day) * 24L + h) * 60 + min) * 60 + sec) * 1000 + a * 10 + b;
     }
 
+    /** 开机头几秒那边的钟还没对好，写的都是 1 月 1 日早上八点零几秒。这样的时刻不作数 */
+    static boolean unset(long t) { return t >= UNSET && t < UNSET + 600000; }
+
+    private static final long UNSET = (24 + 8) * 3600000L;
+
+    /** a 这个时刻是不是比 b 晚。写下的时刻里没有年份，差出半年就是跨了年，反过来算 */
+    static boolean after(long a, long b) { return a > b ? a - b < HALF_YEAR : b - a > HALF_YEAR; }
+
+    private static final long HALF_YEAR = 183L * 24 * 3600 * 1000;
+
     private static int two(String s, int i) {
         int a = s.charAt(i) == ' ' ? 0 : s.charAt(i) - '0', b = s.charAt(i + 1) - '0';
         return a < 0 || a > 9 || b < 0 || b > 9 ? -1 : a * 10 + b;
