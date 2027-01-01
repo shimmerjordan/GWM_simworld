@@ -310,7 +310,11 @@ def ask(f):
     """打开手机设置页里的“更新”，点“检查更新”。车机那一行也有个“更新”，所以要最后一个"""
     f.home()
     f.press('设置')
-    f.press('更新', last=True)
+    # 设置页刚出来时会再画一次，正好那时候点的会落空
+    for i in range(3):
+        f.press('更新', last=True)
+        if f.wait("document.querySelector('.mask')", 6):
+            break
     f.press('检查更新|重新检查', 10, must=False)
 
 
@@ -371,7 +375,7 @@ def phone():
     # 一启动就闪退的，从 GitHub 下载
     v = site.offer('crash', shut=True, near=False)
     ask(f)
-    if say(bool(f.seek(f'有新版 {re.escape(v)}', 30)), '设置页里能检查更新', f.said):
+    if say(bool(f.seek(f'有新版 {re.escape(v)}', 30)), '设置页里能检查更新', lambda: f'{f.said()} 来问过：{site.log[-8:]}'):
         shot('手机更新-版本')
         f.press('更新', 20, last=True)
         say(bool(f.seek(f'{re.escape(v)} 更新失败', 90)), '闪退的新版，自己退了回来，还说了一声', f.said)

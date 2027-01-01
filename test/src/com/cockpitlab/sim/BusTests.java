@@ -53,6 +53,9 @@ final class BusTests {
         void pass(long ms) throws Exception { pass(ms, 1500); }
         void pass(long ms, long step) throws Exception { for (; ms > 0; ms -= step) { s.machine.advance(Math.min(ms, step)); Thread.sleep(90); } }
 
+        /** 时间一直走到这件事成了。机器卡一下就会断开重连，从头数起，所以不能定死走多久 */
+        void until(String what, java.util.concurrent.Callable<Boolean> x) throws Exception { for (int i = 0; i < 60 && !x.call(); i++) pass(1500); await(what, 3000, x); }
+
         double rpm() { return c().truth.num(Sig.RPM, c().pf.up()); }
         double live(String k) { return c().live.get(k) instanceof Number n && c().pf.up() - c().live.at(k) < 2000 ? n.doubleValue() : Double.NaN; }
         String state() { Cockpit.Src x = c().sources().get(BusFeed.LABEL); return x == null ? "" : x.state; }
@@ -128,8 +131,9 @@ final class BusTests {
                     await("断开", 1000, () -> r.b.links() == 0);
                     r.gear = "P";
                     r.reads();
-                    r.pass(21000);
-                    await("记下这次没事", 3000, () -> r.c().prefs.num("busGood", 0) == 1 && r.c().prefs.raw("busMark") == null);
+                    r.pass(9000);
+                    eq(0, (int) r.c().prefs.num("busGood", 0));
+                    r.until("记下这次没事", () -> r.c().prefs.num("busGood", 0) == 1 && r.c().prefs.raw("busMark") == null);
                     r.gear = "D";
                     r.speed = 40;
                     r.b.dropAll();
@@ -432,8 +436,7 @@ final class BusTests {
                     eq(n, r.b.asked.size());
                     r.pass(31000, 5000);
                     r.reads();
-                    r.pass(21000);
-                    await("没事了就不再记着", 3000, () -> r.c().prefs.raw("busExit") == null);
+                    r.until("没事了就不再记着", () -> r.c().prefs.raw("busExit") == null);
                     r.c().prefs.set("busLock", "上次读的时候，应用突然退出了。自己熄火或者刚更新的话，点“再试”就行");
                     r.s.quit();
                     r.s.start();

@@ -208,6 +208,15 @@ def wire():
         adb(*w, check=False)
 
 
+def wires():
+    """接不上的时候看看卡在哪：线接上没有，应用在不在，它的端口开了没有"""
+    def ask(*a):
+        p = subprocess.run([str(emu.ADB), '-s', emu.SERIAL, *a], capture_output=True, env=emu.ENV, timeout=30)
+        return re.sub(r'\s+', ' ', (p.stdout + p.stderr).decode('utf-8', 'replace')).strip()
+    return '；'.join([f'接线：{ask(*WIRES[0])}', f'接着的：{ask("forward", "--list")}', f'设备：{ask("get-state")}', f'应用：{ask("shell", "pidof", CAR)}',
+                     f'端口：{ask("shell", "cat /proc/net/tcp /proc/net/tcp6 | grep -i :B929")}', ask('shell', 'logcat -d -t 3000 | grep -i cockpit | tail -12')])
+
+
 class Wired(Car):
     """隔着模拟器的 ADB 连车机应用。应用关掉它自己那条 ADB 连接时，模拟器偶尔会把这条也断掉，线就全没了，重接再试"""
 
@@ -236,8 +245,11 @@ def link(limit=90):
         except Exception as e:  # 还没起来时什么错都可能有
             why = e
             time.sleep(1)
+            # 这边就没人接：线断了，或者没接上
+            if isinstance(getattr(e, 'reason', None), ConnectionRefusedError):
+                wire()
     shot('没起来')
-    say(False, '车机应用起来了，手机接口能用', f'{why}\n' + sh('logcat -d -b crash -t 60'))
+    say(False, '车机应用起来了，手机接口能用', f'{why}\n{wires()}\n' + sh('logcat -d -b crash -t 60'))
     raise SystemExit(finish('没起来'))
 
 
@@ -594,7 +606,7 @@ class Face:
         return ok
 
     def said(self):
-        return '网页上写着：' + re.sub(r'\s+', ' ', self.run('document.body.innerText') or '')[:900]
+        return '网页上写着：' + re.sub(r'\s+', ' ', self.run("[...document.querySelectorAll('.mask')].map(e=>'【弹窗】'+e.innerText+'【后面】').join('')+document.body.innerText") or '')[:900]
 
     def tap(self, x, y):
         if not self.map:
