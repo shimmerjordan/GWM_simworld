@@ -441,11 +441,10 @@ final class KeyTests {
                     r.s.machine.advance(9000);
                     Thread.sleep(500);
                     int w = r.times(WIN), d = r.times(DOOR);
-                    Thread.sleep(3600);
-                    yes(r.times(WIN) - w >= 2 && r.times(DOOR) - d >= 2, "车窗 " + (r.times(WIN) - w) + " 次，车门 " + (r.times(DOOR) - d) + " 次，“" + r.state() + "”");
+                    await("车窗、车门各又问了两次", 5000, () -> r.times(WIN) - w >= 2 && r.times(DOOR) - d >= 2);
                     File[] work = new File(r.s.machine.dir, "app/cap-work").listFiles(File::isDirectory);
                     Callable<String> tape = () -> Files.readString(work[0].toPath().resolve("timeline.txt"));
-                    yes(tape.call().contains(WIN + " {1,9,1,26}") && tape.call().contains(ROOF + " 报错"), tape.call());
+                    await("都记下了", 4000, () -> tape.call().contains(WIN + " {1,9,1,26}") && tape.call().contains(ROOF + " 报错"));
                     r.car.put(WIN, "{1,9,1,1}");
                     await("关窗记下了", 4000, () -> tape.call().contains(WIN + " {1,9,1,1}"));
                     r.c().cap.act("cancel");

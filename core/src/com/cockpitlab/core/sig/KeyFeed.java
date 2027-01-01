@@ -146,12 +146,13 @@ public final class KeyFeed {
                 continue;
             }
             if (bad == 0) say("正在连接", false);
-            long from = c.pf.up();
-            try { talk(h, p); bad = 0; continue; }
+            long[] on = {0};
+            try { talk(h, p, on); bad = 0; continue; }
             catch (Exception e) { s = tell(e); }
             if (!mine()) return;
             h.away(Rule.Kind.KEY);
-            if (c.pf.up() - from > CALM) bad = 0;
+            // 接上以后好好地问了一阵才断的，等多久从头算
+            if (on[0] > 0 && c.pf.up() - on[0] > CALM) bad = 0;
             long to = c.pf.up() + WAIT[Math.min(bad++, WAIT.length - 1)];
             boolean none = s.equals(NONE);
             // 根本没有这个服务，就没有碰过它
@@ -170,8 +171,8 @@ public final class KeyFeed {
         return s;
     }
 
-    /** 接上，一个一个地问，直到不该问了。断了、太慢、不让读，都抛异常 */
-    private void talk(Hub h, KeyPlan p) throws Exception {
+    /** 接上，一个一个地问，直到不该问了。断了、太慢、不让读，都抛异常。on 里记下什么时候接上的 */
+    private void talk(Hub h, KeyPlan p, long[] on) throws Exception {
         if (last != null) last.rest();
         Asker a = last = new Asker(c.pf.keys());
         try {
@@ -179,7 +180,8 @@ public final class KeyFeed {
             a.ask(null);
             synchronized (this) { if (!mine()) return; h.on(Rule.Kind.KEY); }
             open = true;
-            p.asking(p.hello(), c.pf.up());
+            on[0] = c.pf.up();
+            p.asking(p.hello(), on[0]);
             put(h, p, p.hello(), a);
             for (long told = 0; mine() && hold() == null; ) {
                 long now = c.pf.up();
