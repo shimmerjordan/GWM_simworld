@@ -231,7 +231,7 @@ public final class SimPlatform implements Platform {
     }
 
     @Override public void panic(String why) { m.onPanic.accept(why); }
-    @Override public String version() { return "0.6.0"; }
+    @Override public String version() { return "0.6.1"; }
     @Override public long wall() { return System.currentTimeMillis() + m.skew; }
     @Override public long up() { return (System.nanoTime() - m.bootAt) / 1000000 + m.skew + 60000; }
     @Override public String bootId() { return "boot-" + boot; }
