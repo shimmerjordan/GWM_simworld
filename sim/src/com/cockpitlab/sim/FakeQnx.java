@@ -67,8 +67,8 @@ public final class FakeQnx implements Closeable {
     volatile String dropOn;
     /** 这条命令一直不结束，按 Ctrl+C 才停 */
     volatile String hangOn;
-    /** 登录要多久，毫秒。真车上要一秒上下 */
-    volatile int slow;
+    /** 登录要多久，毫秒。真车上要一秒上下；每条命令另外要多久，真车上三十多 */
+    volatile int slow, lag;
     /** 按下 Ctrl+C 以后这么多毫秒里敲的字都丢掉。真车上偶尔会这样 */
     volatile int swallow;
     /** 别的程序还写了这么多行日志。真车上全部日志有三万行、三四兆 */
@@ -87,6 +87,8 @@ public final class FakeQnx implements Closeable {
     /** 环视：在跑的录像程序，和它们会出的毛病 */
     final FakeCamcorder.Trouble cam = new FakeCamcorder.Trouble();
     private final Map<Integer, FakeCamcorder> recorders = new java.util.concurrent.ConcurrentSkipListMap<>();
+    /** 正开着的，按端口找 */
+    private static final Map<Integer, FakeQnx> ALL = new ConcurrentHashMap<>();
     private final AtomicInteger pids = new AtomicInteger(5300000);
     /** 一共启动过几次录像程序 */
     final AtomicInteger recorded = new AtomicInteger();
@@ -98,11 +100,16 @@ public final class FakeQnx implements Closeable {
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 16);
         fill();
+        ALL.put(port(), this);
         thread("fake-qnx", this::accept);
         thread("fake-qnx-log", this::ticks);
     }
 
     public int port() { return server.getLocalPort(); }
+
+    /** 这个“地址:端口”上的那一个，没有是 null */
+    static FakeQnx at(String at) { return ALL.get(Integer.parseInt(at.substring(at.lastIndexOf(':') + 1))); }
+
     public int logins() { return logins.get(); }
 
     private static void thread(String name, Runnable r) {
@@ -123,14 +130,21 @@ public final class FakeQnx implements Closeable {
     /** 别的应用自己开的，不归我们管 */
     FakeCamcorder stranger(String file, String cfg) throws IOException {
         synchronized (files) { files.put(file, cfg); }
-        return record("camcorder -n VCAP_ENCODE -s 1 -c " + file, true);
+        return record("camcorder -n VCAP_ENCODE -s 1 -c " + file, "/dev/null");
     }
 
-    private FakeCamcorder record(String args, boolean immune) throws IOException {
+    /** log 是它说的话写到哪 */
+    private FakeCamcorder record(String args, String log) throws IOException {
         String cfg;
         synchronized (files) { cfg = files.get(args.substring(args.indexOf(" -c ") + 4)); }
         if (cfg == null) throw new IOException("没有设置文件：" + args);
-        FakeCamcorder x = new FakeCamcorder(pids.addAndGet(4096), args, cfg, immune, cam);
+        int pid = pids.addAndGet(4096);
+        FakeCamcorder x = new FakeCamcorder(pid, args, cfg, cam, t -> {
+            // 文件删掉以后，它还开着的那一份外面就看不到了
+            synchronized (files) { files.computeIfPresent(log, (k, v) -> v + t); }
+            log("camcorder." + pid, "camcorder", "SIM_ONLY " + t.trim());
+        });
+        synchronized (files) { files.put(x.out, ""); files.put("/dev/shmem/slogger2/camcorder." + pid, ""); }
         recorders.put(x.pid, x);
         recorded.incrementAndGet();
         x.start();
@@ -143,6 +157,7 @@ public final class FakeQnx implements Closeable {
 
     @Override public void close() {
         closed = true;
+        ALL.remove(port(), this);
         for (FakeCamcorder x : recorders.values()) x.kill();
         try { server.close(); } catch (IOException e) { /* 退出时关不掉也没关系 */ }
         dropAll();
@@ -231,7 +246,7 @@ public final class FakeQnx implements Closeable {
                     + Math.round(get("soc")) + " energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254");
             // 这里的 gear 是挡杆的位置
             if (i % 300 == 0) log("avasSvr.1753217", "slog", String.format(Locale.US, "[writeData][358][AVAS-OTHER]receive mode:2, gear:%d, speed:%.3f, speedValid:1, engineRuning:%d, power mode:2, powermodValid:1",
-                    (int) get(car.containsKey("lever") ? "lever" : "gear"), get("speed"), get("rpm") > 0 ? 1 : 0));
+                    (int) get(car.containsKey("lever") ? "lever" : "gear"), get("speed"), get("rpm") > 0 ? 3 : 1));
         }
     }
 
@@ -286,6 +301,8 @@ public final class FakeQnx implements Closeable {
         files.put("/etc/system/config/display_config.json", "{\n  \"note\": \"SIM_ONLY\",\n  \"cluster\": {\"w\": 1920, \"h\": 720}\n}\n");
         files.put("/etc/hosts", "127.0.0.1 localhost\n193.18.1.200 qnx\n");
         files.put("/etc/passwd", "root::0:0::/root:/bin/sh\n");
+        files.put("/etc/pf.conf", "# SIM_ONLY\npass all\n");
+        files.put("/etc/vidc_enc_test_cfg.txt", "# SIM_ONLY\nOutFile=/tmp/out.h264\n");
         files.put("/usr/lib/graphics/sa8155/graphics.conf", "begin khronos\n  begin egl display 1\n    egl-dlls = SIM_ONLY\n  end egl display\nend khronos\n\nbegin winmgr\n  begin globals\n    alloc-config = SIM_ONLY\n  end globals\n"
                 + "  begin display 1\n    video-mode = 1920 x 720 @ 60\n  end display\n  begin display 2\n    video-mode = 480 x 240 @ 60\n  end display\nend winmgr\n");
         files.put("/usr/bin/pidin", "\177ELF");
@@ -301,8 +318,11 @@ public final class FakeQnx implements Closeable {
         for (int i = 0; i < 20; i++) log("HMI.467015", "HMI", "[SimBoot] SIM_ONLY boot line " + i);
     }
 
-    private static final String[] PROCS = {"       1   1 procnto-smp-instr -v", "   36885   1 screen -c /usr/lib/graphics/sa8155/graphics.conf", "   49183   1 AudioEngine", "  430145   1 safteTT",
-            "  467015   1 /opt/hmi/bin/HMI --config=/opt/hmi/config/hud_layout.ini", "  614475   1 GAUGE", "  630864   1 WHUD", " 1753217   1 avasSvr", "   90001   1 telnetd"};
+    /** 实车上一行就是八位的编号和整句命令，后面多一个空格 */
+    private static final String[] PROCS = {"       1 procnto-smp-instr -v ", "   36885 screen -c /usr/lib/graphics/sa8155/graphics.conf ", "   49183 AudioEngine ", "   49185 ais_server -L0 ", "  430145 safteTT ",
+            "  467015 /opt/hmi/bin/HMI --config=/opt/hmi/config/hud_layout.ini ", "  614475 GAUGE ", "  630864 WHUD ", "  380992 vt_avm ", " 1753217 avasSvr ", "   90001 telnetd "};
+
+    private static String udp(String from, String to) { return String.format("udp        0      0  %-22s %-22s            ", from, to); }
 
     private static String ls(char type, long size, String name) {
         return String.format("%s  1 root      root      %10d Dec 28 2026  %s", type == 'd' ? "drwxrwxr-x" : type == 'l' ? "lrwxrwxrwx" : "-rw-r--r--", size, name);
@@ -341,8 +361,6 @@ public final class FakeQnx implements Closeable {
         final BlockingQueue<Integer> keys = new LinkedBlockingQueue<>();
         volatile boolean intr, gone;
         int code;
-        /** 忽略了挂断信号，后面启动的程序也跟着忽略 */
-        boolean trapped;
         final List<FakeCamcorder> mine = new ArrayList<>();
 
         Session(Socket s) throws IOException { this.s = s; in = s.getInputStream(); out = s.getOutputStream(); }
@@ -379,7 +397,7 @@ public final class FakeQnx implements Closeable {
             } finally {
                 gone = true;
                 // 退出登录时，终端会给它启动的程序发挂断信号
-                for (FakeCamcorder x : mine) if (!x.immune || cam.clingy) x.kill();
+                if (!cam.hardy) for (FakeCamcorder x : mine) x.kill();
                 logins.decrementAndGet();
                 open.remove(s);
                 s.close();
@@ -422,7 +440,7 @@ public final class FakeQnx implements Closeable {
                 String c = part.trim();
                 if (c.isEmpty()) continue;
                 if (c.equals("exit")) return false;
-                if (c.equals("trap '' 1")) { trapped = true; code = 0; continue; }
+                if (lag > 0 && !c.startsWith("echo ")) Thread.sleep(lag);
                 java.util.regex.Matcher to = WRITE.matcher(c);
                 if (to.matches()) {
                     ran.add(c);
@@ -448,10 +466,13 @@ public final class FakeQnx implements Closeable {
         /** 放到后台去跑的，只认录像程序。说的话写进 > 后面的文件 */
         void behind(String c) throws IOException {
             int k = c.lastIndexOf(" >");
-            String log = c.substring(k + 2), what = c.substring(0, k);
+            String log = c.substring(k + 2).trim(), what = c.substring(0, k);
             if (noCam || !what.startsWith("camcorder ")) { file(log, "sh: " + what + ": cannot execute - No such file or directory\n"); return; }
-            try { mine.add(record(what, trapped)); file(log, "SIM_ONLY VCAP_ENCODE start\n"); }
-            catch (IOException e) { file(log, "SIM_ONLY " + e.getMessage() + "\n"); }
+            file(log, "");
+            try {
+                mine.add(record(what, log));
+                say("[" + mine.size() + "] " + mine.get(mine.size() - 1).pid + "\n");
+            } catch (IOException e) { file(log, "SIM_ONLY " + e.getMessage() + "\n"); }
         }
 
         void dump(List<String> l) throws IOException, InterruptedException {
@@ -496,7 +517,6 @@ public final class FakeQnx implements Closeable {
             else if (c.equals("pidin ar")) {
                 o.add("     pid Arguments");
                 o.addAll(List.of(PROCS));
-                // 实车上一行就是编号和整句命令，后面多一个空格
                 for (FakeCamcorder x : recorders.values()) if (!x.dead) o.add(String.format("%8d %s ", x.pid, x.args));
             } else if (c.equals("command -v camcorder")) { if (noCam) rc = 1; else o.add("/bin/camcorder"); }
             else if (c.startsWith("kill ")) {
@@ -504,7 +524,20 @@ public final class FakeQnx implements Closeable {
                 if (x == null || x.dead) { o.add("sh: kill: No such process"); rc = 1; }
                 else if (c.startsWith("kill -9 ") || !cam.deaf) x.kill();
             } else if (c.startsWith("rm -f ")) { synchronized (files) { for (String f : c.substring(6).split(" ")) files.remove(f); } }
-            else if (c.startsWith("pidin") || c.startsWith("mount") || c.startsWith("df") || c.startsWith("ifconfig") || c.startsWith("netstat")) o.add("SIM_ONLY " + c);
+            else if (c.equals("netstat -an")) {
+                o.add("Active Internet connections (including servers)");
+                o.add("Proto Recv-Q Send-Q  Local Address          Foreign Address        State      ");
+                o.add("tcp        0     62  193.18.1.200.23        193.18.1.201.65207     ESTABLISHED");
+                o.add(udp("*.514", "*.*"));
+                o.add(udp("193.18.1.200.50001", "*.*"));
+                for (FakeCamcorder x : recorders.values()) if (x.from() > 0) o.add(udp("*." + x.from(), "*.*"));
+            } else if (c.equals("ls -l /tmp/ck_cam*")) {
+                Map<String, Long> m = new TreeMap<>();
+                synchronized (files) { files.forEach((k, v) -> { if (k.startsWith("/tmp/ck_cam")) m.put(k, (long) v.getBytes(StandardCharsets.UTF_8).length); }); }
+                for (FakeCamcorder x : recorders.values()) m.computeIfPresent(x.out, (k, v) -> x.written);
+                if (m.isEmpty()) { o.add("ls: No such file or directory (/tmp/ck_cam*)"); rc = 1; }
+                m.forEach((k, v) -> o.add(ls('-', v, k)));
+            } else if (c.startsWith("pidin") || c.startsWith("mount") || c.startsWith("df") || c.startsWith("ifconfig") || c.startsWith("netstat")) o.add("SIM_ONLY " + c);
             else if (c.startsWith("ls -l")) {
                 String p = c.substring(c.indexOf('/'));
                 if (noScreen && p.startsWith("/dev/screen") || under(p).isEmpty()) { o.add("ls: No such file or directory (" + p + ")"); rc = 1; }
@@ -539,8 +572,15 @@ public final class FakeQnx implements Closeable {
             case "camSwap" -> cam.swap = (int) v;
             case "camMute" -> cam.mute = (int) v;
             case "camWarm" -> cam.warm = (int) v;
-            case "camFussy" -> cam.fussy = v > 0;
-            case "camClingy" -> cam.clingy = v > 0;
+            case "camHardy" -> cam.hardy = v > 0;
+            case "camGrow" -> cam.grow = (int) v;
+            case "camWall" -> cam.wall = (int) v;
+            case "camQuit" -> cam.quits = v > 0 ? "SIM_ONLY Error: qcarcam_open failed, input is busy" : null;
+            // 别的应用也来录第几路
+            case "camOther" -> {
+                try { stranger("/tmp/other.cfg", com.cockpitlab.core.cap.CamCmd.expect((int) v, "127.0.0.1", 47000, 9000).replace("/tmp/ck_cam", "/tmp/other")); }
+                catch (IOException e) { System.out.println("没开成：" + e); }
+            }
             case "camNone" -> noCam = v > 0;
             // 这一路的程序自己没了
             case "camDie" -> { FakeCamcorder x = recorder((int) v); if (x != null) x.kill(); }
@@ -557,7 +597,6 @@ public final class FakeQnx implements Closeable {
         q.put("soc", 71);
         FakeBus bus = new FakeBus(18401);
         bus.car = k -> k.equals("steer") ? 5.3 : q.get(k);
-        Gate.open(46104);
         Gate.open(46001);
         System.out.println("假的 QNX 在 " + q.port() + " 端口" + (a.length > 1 ? "，重放 " + a[1] : ""));
         if (a.length > 1) {

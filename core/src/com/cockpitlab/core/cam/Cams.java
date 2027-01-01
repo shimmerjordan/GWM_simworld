@@ -38,7 +38,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   camAgain           停用以后重新启用
  *
  * state() 里每一路（list）除了位置和摆法，环视的还有 run：on 已请它录、live 有画面、users 几处在看、fps、kbps、first 等第一张用了几毫秒、
- * lost 丢了几个包、dropped 扔了几张、tries 连着几次没成；bad 是为什么没有画面。
+ * lost 丢了几个包、dropped 扔了几张、tries 连着几次没成、port 收在哪个端口、came 一共来了几个包、fileKB 和 logKB 那边的画面文件和日志多大；
+ * bad 是为什么没有画面。
  */
 public final class Cams implements Eyes.Back, Around.Host {
     public static final String[] SEATS = {"front", "rear", "left", "right"}, NAMES = {"前", "后", "左", "右"};

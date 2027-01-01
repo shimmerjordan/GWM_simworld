@@ -10,17 +10,20 @@ import java.util.regex.Pattern;
  *
  * 句子都写死，能变的只有第几路、端口、收画面的地址、录多少张，而且先查过才放进去。
  * 写的文件只有 /tmp/ck_cam 开头的，在内存里，断电就没了。停的只有用我们自己的设置文件启动的录像程序，原厂的一个不碰。
+ *
+ * 设置和启动的写法照同款车上跑通过的来，只有文件名是自己的。画面文件必须叫 .h264：设置里没有写编码格式，程序多半是看名字认的。
  */
 public final class CamCmd {
     /** 环视四个镜头在 QNX 里的编号 */
     public static final int FIRST = 4, LAST = 7;
-    /** 画面写到哪里：不写；写成文件（有的版本非要一个文件不可，那就录得短一些，免得占满内存） */
-    public static final int NOWHERE = 0, FILE = 1;
-    /** 一次最多录多少张。30 张是一秒 */
-    static final int MOST = 54000;
+    /** 一次录多少张，30 张是一秒：和同款车上跑通过的一样，等于一直录；五分钟；半小时 */
+    public static final int ALWAYS = 100000000, SHORT = 9000, LONG = 54000;
+    /** 列出我们留在那边的文件 */
+    public static final String LIST = "ls -l /tmp/ck_cam*";
     private static final String AT = "/tmp/ck_cam";
     private static final Pattern IP = Pattern.compile("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})");
     private static final Pattern MINE = Pattern.compile("\\s*([1-9]\\d{0,9})\\s+(?:/[\\w./-]*/)?camcorder -n VCAP_ENCODE -s 1 -c " + AT + "([" + FIRST + "-" + LAST + "])\\.cfg\\s*");
+    private static final Pattern ANY = Pattern.compile("\\s*\\d+\\s+(?:/[\\w./-]*/)?camcorder(?:\\s.*)?");
 
     final String text;
 
@@ -33,35 +36,37 @@ public final class CamCmd {
 
     public static String config(int cam) { return AT + ok(cam) + ".cfg"; }
 
-    /** 录像程序自己说了什么，只在它不出画面时留一份 */
+    /** 录像程序自己写的画面文件。我们不读它，只看它多大 */
+    public static String file(int cam) { return AT + ok(cam) + ".h264"; }
+
+    /** 录像程序自己说了什么 */
     public static String log(int cam) { return AT + ok(cam) + ".log"; }
 
     /** 设置文件里的每一行 */
-    static String[] lines(int cam, String to, int port, int frames, int out) {
+    static String[] lines(int cam, String to, int port, int frames) {
         Matcher m = IP.matcher(to);
         boolean good = m.matches();
         for (int i = 1; good && i <= 4; i++) good = Integer.parseInt(m.group(i)) < 256;
         if (!good) throw new IllegalArgumentException("地址不对：" + to);
         if (port < 1024 || port > 65535) throw new IllegalArgumentException("端口不对：" + port);
-        if (frames < 30 || frames > MOST) throw new IllegalArgumentException("张数不对：" + frames);
+        if (frames != ALWAYS && (frames < 30 || frames > LONG)) throw new IllegalArgumentException("张数不对：" + frames);
         return new String[]{"QcarcamInput=" + ok(cam), "OutputFrameWidth=1280", "OutputFrameHeight=960", "FrameWidth=1280", "FrameHeight=960", "FPS=30", "Bitrate=2000000",
-                "NumFrames=" + frames, "InputFormat=3", "OutFile=" + (out == FILE ? AT + cam + ".out" : "/dev/null"), "EnableNetworkSink=1", "EnableRTP=1", "RemoteIP=" + to, "DestPort=" + port,
-                "PayLoadType=RTP_H264", "IFrameRequestPeriod=15"};
+                "NumFrames=" + frames, "InputFormat=3", "OutFile=" + file(cam), "EnableNetworkSink=1", "EnableRTP=1", "RemoteIP=" + to, "DestPort=" + port, "PayLoadType=RTP_H264", "IFrameRequestPeriod=15"};
     }
 
     /** 写好以后 cat 出来应该是什么样 */
-    public static String expect(int cam, String to, int port, int frames, int out) {
+    public static String expect(int cam, String to, int port, int frames) {
         StringBuilder b = new StringBuilder();
-        for (String s : lines(cam, to, port, frames, out)) b.append(b.length() == 0 ? "" : "\n").append(s);
+        for (String s : lines(cam, to, port, frames)) b.append(b.length() == 0 ? "" : "\n").append(s);
         return b.toString();
     }
 
     /** 写设置文件。终端一行放不下，分几句 */
-    public static List<CamCmd> write(int cam, String to, int port, int frames, int out) {
+    public static List<CamCmd> write(int cam, String to, int port, int frames) {
         List<CamCmd> l = new ArrayList<CamCmd>();
         StringBuilder b = new StringBuilder();
         String f = config(cam), sep = "";
-        for (String s : lines(cam, to, port, frames, out)) {
+        for (String s : lines(cam, to, port, frames)) {
             // 等号后面的数字和 > 之间要空一格，挨着会被当成文件编号
             String one = "echo " + s + (l.isEmpty() && b.length() == 0 ? " >" : " >>") + f;
             if (b.length() + one.length() > 190) { l.add(new CamCmd(b.toString())); b.setLength(0); sep = ""; }
@@ -72,12 +77,9 @@ public final class CamCmd {
         return l;
     }
 
-    /**
-     * 开始录。先忽略“挂断”信号，退出登录以后它才接着录。
-     * 除此以外和实车上跑通过的那句一个字不差：换一种放到后台的写法，它的输入就变了，不敢说还一样。
-     */
+    /** 开始录。log 是把它说的话留一份，平常都留：没有画面时只有它自己知道为什么 */
     public static CamCmd start(int cam, boolean log) {
-        return new CamCmd("trap '' 1;camcorder -n VCAP_ENCODE -s 1 -c " + config(cam) + " >" + (log ? log(cam) : "/dev/null") + " 2>&1 &");
+        return new CamCmd("camcorder -n VCAP_ENCODE -s 1 -c " + config(cam) + " > " + (log ? log(cam) : "/dev/null") + " 2>&1 &");
     }
 
     /** 这台车上有没有这个录像程序：有就打出它在哪，没有返回值不是 0 */
@@ -89,14 +91,17 @@ public final class CamCmd {
         return m.matches() ? Integer.parseInt(m.group(2)) : 0;
     }
 
+    /** pidin ar 里的这一行是不是别人开的录像程序。只告诉用户，不去停 */
+    public static boolean other(String line) { return ANY.matcher(line).matches() && mine(line) == 0; }
+
     /** 停掉 pidin ar 里这一行说的程序。不是我们开的返回 null，外面没有别的办法指定要停谁 */
     public static CamCmd kill(String line, boolean hard) {
         Matcher m = MINE.matcher(line);
         return !m.matches() || m.group(1).equals("1") ? null : new CamCmd("kill " + (hard ? "-9 " : "") + m.group(1));
     }
 
-    /** 删掉这一路的临时文件 */
-    public static CamCmd clean(int cam) { return new CamCmd("rm -f " + config(cam) + " " + AT + cam + ".out " + log(cam)); }
+    /** 删掉这一路的临时文件。.out 是 0.6.0 留下的 */
+    public static CamCmd clean(int cam) { return new CamCmd("rm -f " + config(cam) + " " + file(cam) + " " + log(cam) + " " + AT + cam + ".out"); }
 
     @Override public String toString() { return text; }
 }

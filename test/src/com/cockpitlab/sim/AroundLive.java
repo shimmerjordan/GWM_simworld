@@ -75,6 +75,9 @@ final class AroundLive {
 
         Phone phone(int cam) throws IOException { return new Phone(this, r.cli.open("/api/cam?raw=1&w=640&id=q" + cam, 8000), cam); }
 
+        /** 应用自己记下的环视日志 */
+        String log() { StringBuilder b = new StringBuilder(); for (var l : s.app().box.after(0, 500)) if (l.tag.equals("环视")) b.append(l.msg).append('\n'); return b.toString(); }
+
         /** 没等到的时候，看看应用自己记了什么 */
         String tale() {
             StringBuilder b = new StringBuilder("；在录 " + q.recording() + " 路");
@@ -152,6 +155,9 @@ final class AroundLive {
 
         @Override public void close() { in.close(); }
     }
+
+    /** 别的应用开的录像程序，也录前面那一路 */
+    private static final String OTHER = "QcarcamInput=7\nFrameWidth=1280\nFrameHeight=960\nOutputFrameWidth=1280\nOutputFrameHeight=960\nInputFormat=3\nEnableNetworkSink=1\nEnableRTP=1\nPayLoadType=RTP_H264\nFPS=30\nNumFrames=100000\nOutFile=/tmp/fe_1.h264\nRemoteIP=127.0.0.1\nDestPort=9\n";
 
     private static long middle(List<Long> l) { List<Long> s = new ArrayList<>(l); Collections.sort(s); return s.get(s.size() / 2); }
 
@@ -252,7 +258,7 @@ final class AroundLive {
         });
 
         T.SUITES.put("环视观看", g -> {
-            g.test("手机看一路：原样转发，开好就退出登录；后来的马上有画面；都走了过一会儿停掉、删干净", () -> {
+            g.test("手机看一路：原样转发，看着的时候一直登录着；后来的马上有画面；都走了过一会儿停掉、删干净、退出登录", () -> {
                 try (Car c = new Car().open()) {
                     Phone a = c.phone(4);
                     a.more(40);
@@ -260,7 +266,7 @@ final class AroundLive {
                     yes(a.whole() >= 38, "少了");
                     eq(1, a.lie.get("zoom"));
                     eq(1, c.q.recording());
-                    await("退出登录", 4000, () -> c.q.logins() == 0);
+                    eq(1, c.q.logins());
                     Phone b = c.phone(4);
                     b.more(20);
                     yes(b.first < 500 * SLOW, "后来的等了 " + b.first + " 毫秒");
@@ -300,13 +306,13 @@ final class AroundLive {
                     for (Phone x : l) x.more(45);
                     for (Phone x : l) x.whole();
                     eq(4, c.q.recording());
-                    await("退出登录", 4000, () -> c.q.logins() == 0);
+                    eq(1, c.q.logins());
                     eq(1, c.q.peak);
                     // 车机上按了关，手机马上知道，那边都停掉
                     c.set("ring", false);
                     await("断开", 2000, () -> l[0].ended != null && l[3].ended != null);
                     yes(l[0].ended.contains("关掉了环视"), l[0].ended);
-                    c.until("都停了", () -> c.q.recording() == 0);
+                    c.until("都停了", () -> c.q.recording() == 0 && c.q.logins() == 0);
                 }
             });
 
@@ -336,7 +342,7 @@ final class AroundLive {
                     Map<String, Object> m = c.run(6);
                     yes(Json.num(m, "lost", 0) > 0 && Json.num(m, "dropped", 0) > 0, "没有丢过：" + m);
                     c.q.cam.loss = c.q.cam.swap = 0;
-                    // 录像程序自己没了：四秒没有画面就重开，手机不用重连
+                    // 录像程序自己没了：一秒半没有画面就去看，马上重开，手机不用重连
                     long t = System.nanoTime();
                     c.q.recorder(6).kill();
                     await("重开了一次", 9000, () -> c.q.recorded.get() == 2 && c.q.recording() == 1);
@@ -346,24 +352,136 @@ final class AroundLive {
                     a.whole();
                 }
             });
+        });
 
-            g.test("不写文件就没画面的车：自动换第二种录法，记住，下一路直接用它", () -> {
+        T.SUITES.put("环视没画面", g -> {
+            g.test("录像程序自己退出：两三秒就知道，把它说的话告诉用户；好了自己接上", () -> {
                 try (Car c = new Car().open()) {
-                    c.q.cam.fussy = true;
+                    c.q.cam.quits = "SIM_ONLY Error: qcarcam_open failed";
                     Phone a = c.phone(4);
-                    await("开了第一次", 5000, () -> c.q.recorded.get() == 1);
-                    Thread.sleep(300);
-                    c.pass(8000);
-                    await("说在试", 3000, () -> a.said.contains("还在试"));
-                    c.pass(5000);
+                    long t = System.nanoTime();
+                    c.wait("说原因", 9000, () -> a.said.contains("录像程序自己退出了：SIM_ONLY Error: qcarcam_open failed"));
+                    long ms = (System.nanoTime() - t) / 1000000;
+                    yes(ms < 4000 * SLOW, "等了 " + ms + " 毫秒才说");
+                    yes(c.log().contains("程序已经没了") && c.log().contains("session 1\nSIM_ONLY input 4"), "日志里没有它说的话：" + c.log());
+                    c.q.cam.quits = null;
                     a.more(10);
                     a.whole();
-                    eq(1, (int) c.s.app().prefs.num("ringHow", 0));
-                    yes(c.q.file("/tmp/ck_cam4.cfg").contains("OutFile=/tmp/ck_cam4.out"), "没有换录法");
-                    int n = c.q.recorded.get();
+                    eq(null, c.cam(4).get("bad"));
+                }
+            });
+
+            g.test("程序在跑，就是没有包过来：说清卡在哪，两头的情况记进日志；有一样读不完，也不耽误再试", () -> {
+                try (Car c = new Car().open()) {
+                    c.q.cam.mute = 0xF0;
+                    c.q.cam.grow = 300000;
+                    c.q.hangOn = "cat /etc/pf.conf";
+                    Phone a = c.phone(5);
+                    c.wait("说原因", 14000, () -> a.said.contains("录像程序录到了画面，但没有发过来"));
+                    long t = System.nanoTime();
+                    c.wait("又开了一次", 9000, () -> c.q.recorded.get() == 2);
+                    long ms = (System.nanoTime() - t) / 1000000;
+                    yes(ms < 4600 * SLOW, "读东西耽误了再试：" + ms + " 毫秒");
+                    c.wait("记全了", 9000, () -> c.log().contains("系统日志里的 camcorder"));
+                    String log = c.log();
+                    for (String x : new String[]{"程序在跑（", "还没有包过来，往它的端口 [", "那边开着的 UDP：\nudp ", "收到 0 个包，没有画面。画面文件 ", "程序还在跑（", "画面文件第 5 秒时 ", "没交给任何程序的 0 个", "/etc/vidc_enc_test_cfg.txt：\n# SIM_ONLY", "/etc/rtp.cfg：\n什么也没有"})
+                        yes(log.contains(x), "日志里没有“" + x + "”：" + log);
+                    for (String x : c.q.ran) yes(!x.startsWith("use ") && !x.equals("slog2info"), "不该跑 " + x);
+                    c.q.cam.mute = 0;
+                    a.more(10);
+                    a.whole();
+                }
+            });
+
+            g.test("记情况不着急：几路都等着开的时候先开，开完才去读", () -> {
+                try (Car c = new Car().open()) {
+                    c.q.cam.mute = 0xF0;
+                    c.phone(4);
+                    await("开了第一路", 5000, () -> c.q.recorded.get() == 1);
+                    c.pass(7000);
+                    for (int i = 5; i < 8; i++) c.phone(i);
+                    // 不能快进：钟一跳，总有一路正好要开
+                    c.wait("读了", 20000, () -> c.q.ran.contains("cat /etc/vidc_enc_test_cfg.txt"));
+                    List<String> l = new ArrayList<>(c.q.ran);
+                    long n = l.subList(0, l.indexOf("cat /etc/vidc_enc_test_cfg.txt")).stream().filter(x -> x.startsWith("camcorder ")).map(x -> x.replaceAll("\\D+", "")).distinct().count();
+                    yes(n == 4, "只开了 " + n + " 路就去读了：" + l);
+                }
+            });
+
+            g.test("中间有只放行回话的防火墙：敲一下门画面就来；记住，下一路一开就敲", () -> {
+                try (Car c = new Car().open()) {
+                    c.q.cam.wall = 1;
+                    Phone a = c.phone(4);
+                    a.more(10);
+                    eq(true, c.s.app().prefs.raw("ringKnock"));
+                    eq(1, c.q.recorded.get());
                     Phone b = c.phone(6);
                     b.more(5);
-                    eq(n + 1, c.q.recorded.get());
+                    yes(b.first < 3500 * SLOW, "下一路等了 " + b.first + " 毫秒");
+                    System.out.println("  环视 要敲门的：头一路 " + a.first + " 毫秒，下一路 " + b.first + " 毫秒");
+                    a.whole();
+                }
+            });
+
+            g.test("一直被防火墙挡着：说是防火墙，不说成录像程序的毛病", () -> {
+                try (Car c = new Car().open()) {
+                    c.q.cam.wall = 2;
+                    Phone a = c.phone(4);
+                    c.wait("说原因", 14000, () -> a.said.contains("被系统的防火墙挡住了"));
+                    yes(String.valueOf(c.cam(4).get("bad")).contains("防火墙"), "状况里没有：" + c.cam(4));
+                    yes(Json.write(c.s.app().report()).contains("被系统的防火墙挡住了"), "上报里没有原因");
+                }
+            });
+
+            g.test("别的应用也在录：没有画面就请用户先关掉它，自己不去停；它走了就好", () -> {
+                try (Car c = new Car().open()) {
+                    FakeCamcorder other = c.q.stranger("/tmp/fe_1.cfg", OTHER);
+                    c.q.cam.mute = 1 << 4;
+                    Phone a = c.phone(4);
+                    c.wait("说原因", 14000, () -> a.said.contains("别的应用正在录环视，先关掉那个应用"));
+                    yes(!other.dead, "把别人的停了");
+                    yes(c.log().contains("别的应用也在录，不去动它：" + other.pid + " camcorder"), "没记下是谁：" + c.log());
+                    other.kill();
+                    c.q.cam.mute = 0;
+                    a.more(5);
+                    a.whole();
+                }
+            });
+        });
+
+        T.SUITES.put("环视内存", g -> {
+            g.test("画面文件在变大：头一次一直录，看清楚了就换成一次五分钟；长得再快也不过上限", () -> {
+                try (Car c = new Car().open()) {
+                    c.q.cam.grow = 3000000;
+                    Phone a = c.phone(4);
+                    a.more(5);
+                    yes(c.q.file("/tmp/ck_cam4.cfg").contains("NumFrames=100000000\n"), "头一次和跑通过的不一样");
+                    c.until("看清楚了", () -> Boolean.TRUE.equals(c.s.app().prefs.raw("ringGrow")));
+                    c.wait("换成短的", 5000, () -> String.valueOf(c.q.file("/tmp/ck_cam4.cfg")).contains("NumFrames=9000\n"));
+                    a.more(10);
+                    yes(Json.num(c.run(4), "tries", 9) == 0, "换新的算成没成了");
+                    int n = c.q.recorded.get();
+                    c.q.cam.grow = 2000000000;
+                    c.until("换新的", () -> c.q.recorded.get() > n);
+                    yes(c.log().contains("换新的接着录"), "没记下来");
+                    c.q.cam.grow = 0;
+                    a.more(5);
+                    eq(null, a.ended);
+                    a.whole();
+                    eq(1, c.q.recording());
+                }
+            });
+
+            g.test("画面文件不变大：以后一次录半小时；大小报得出来", () -> {
+                try (Car c = new Car().open()) {
+                    Phone a = c.phone(4);
+                    a.more(5);
+                    c.until("看清楚了", () -> Boolean.FALSE.equals(c.s.app().prefs.raw("ringGrow")));
+                    eq(1, c.q.recorded.get());
+                    yes(c.run(4).get("fileKB") != null && c.run(4).get("logKB") != null && Json.num(c.run(4), "port", 0) > 46000, "状况里没有：" + c.run(4));
+                    Phone b = c.phone(6);
+                    b.more(5);
+                    yes(c.q.file("/tmp/ck_cam6.cfg").contains("NumFrames=54000\n"), "没有换成半小时");
                 }
             });
         });
@@ -376,42 +494,74 @@ final class AroundLive {
                     c.open();
                     Phone a = c.phone(4);
                     a.more(10);
-                    await("环视退出来，日志还在", 4000, () -> c.q.logins() == 1);
-                    eq(2, c.q.peak);
+                    eq(2, c.q.logins());
                     c.q.put("turnL", 1);
                     await("日志照样在读", 3000, () -> c.s.app().live.get("turn") != null);
+                    a.close();
+                    await("走了", 5000, () -> Json.num(c.run(4), "users", 9) == 0);
+                    c.until("环视退出来，日志还在", () -> c.q.logins() == 1 && c.q.recording() == 0);
+                    eq(2, c.q.peak);
                 }
             });
 
-            g.test("一退出登录就断的车：两次以后学会一直登录着", () -> {
-                try (Car c = new Car().open()) {
-                    c.q.cam.clingy = true;
+            g.test("登录断了：录像程序跟着停的，再登录马上重开；还在跑的，画面不断也不重开", () -> {
+                for (boolean hardy : new boolean[]{false, true}) try (Car c = new Car().open()) {
+                    c.q.cam.hardy = hardy;
                     Phone a = c.phone(4);
-                    await("学会了", 30000, () -> c.s.app().prefs.bool("ringStay", false));
-                    a.more(100);
+                    a.more(20);
                     eq(1, c.q.logins());
+                    long t = System.nanoTime();
+                    c.q.dropAll();
+                    if (hardy) {
+                        a.more(30);
+                        c.until("再登录，去看了", () -> c.log().contains("原来开着 1 路，还在跑的 1 路"));
+                        eq(1, c.q.logins());
+                        eq(1, c.q.recorded.get());
+                    } else {
+                        c.wait("重开", 9000, () -> c.q.recorded.get() == 2);
+                        a.more(10);
+                        System.out.println("  环视 登录断了，" + (System.nanoTime() - t) / 1000000 + " 毫秒后又看了 10 张");
+                    }
+                    eq(null, a.ended);
                     a.whole();
-                    a.close();
-                    await("走了", 5000, () -> Json.num(c.run(4), "users", 9) == 0);
-                    c.until("看完照样退出来", () -> c.q.logins() == 0 && c.q.recording() == 0);
+                    eq(1, c.q.recording());
+                }
+            });
+
+            g.test("照车上的快慢算：登录一秒多，一条命令三十多毫秒，录像程序自己要 0.7 秒", () -> {
+                try (Car c = new Car().open()) {
+                    c.q.slow = 1200;
+                    c.q.lag = 33;
+                    c.q.cam.warm = 700;
+                    Phone[] l = new Phone[4];
+                    for (int i = 0; i < 4; i++) l[i] = c.phone(4 + i);
+                    for (Phone x : l) c.wait("出画面", 20000, () -> x.first >= 0);
+                    List<Long> t = new ArrayList<>();
+                    for (Phone x : l) t.add(x.first);
+                    Collections.sort(t);
+                    System.out.println("  环视 照车上的快慢，四路各等了 " + t + " 毫秒");
+                    yes(t.get(0) < 4000 * SLOW && t.get(3) < 11000 * SLOW, "慢了：" + t);
                 }
             });
         });
 
         T.SUITES.put("环视收尾", g -> {
-            g.test("应用突然没了：下次启动停掉自己开的，别人开的不动", () -> {
+            g.test("应用突然没了，录像程序还在跑：下次启动停掉自己开的，别人开的不动", () -> {
                 try (Car c = new Car().open()) {
-                    FakeCamcorder other = c.q.stranger("/tmp/fe_1.cfg", "QcarcamInput=7\nFrameWidth=1280\nFrameHeight=960\nOutputFrameWidth=1280\nOutputFrameHeight=960\nInputFormat=3\nEnableNetworkSink=1\nEnableRTP=1\nPayLoadType=RTP_H264\nFPS=30\nNumFrames=100000\nOutFile=/tmp/fe_1.h264\nRemoteIP=127.0.0.1\nDestPort=9\n");
+                    c.q.cam.hardy = true;
+                    FakeCamcorder other = c.q.stranger("/tmp/fe_1.cfg", OTHER);
                     Phone a = c.phone(4), b = c.phone(5);
                     a.more(5);
                     b.more(5);
                     eq(3, c.q.recording());
-                    await("退出登录", 4000, () -> c.q.logins() == 0);
+                    // 0.6.0 留下的设置，用不着了
+                    c.s.app().prefs.set("ringHow", 1, "ringStay", true);
                     c.s.crash("测试");
                     Thread.sleep(300);
                     eq(3, c.q.recording());
                     c.s.start();
                     yes(c.s.app().prefs.raw("ringLeft") != null, "没有记下来");
+                    yes(c.s.app().prefs.raw("ringHow") == null && c.s.app().prefs.raw("ringStay") == null, "旧设置还在");
                     Thread.sleep(300);
                     eq(3, c.q.recording());
                     c.until("停掉自己的", () -> c.q.recording() == 1);
@@ -515,8 +665,6 @@ final class AroundLive {
                     await("好了就不说了", 15000, () -> "".equals(c.s.platform().eyes.said.get("slot:cluster/a")));
                     a.onUi(() -> { a.cams.unspot("slot:cluster/a"); a.cams.unspot("slot:cluster/b"); return null; });
                     eq(0, panes(c).size());
-                    // 只断了一路，不能赖退出登录
-                    eq(null, a.prefs.raw("ringStay"));
                     // 屏上的小窗也一样，一直没画面要说
                     c.act("act", "camSure");
                     c.q.cam.mute = 1 << 4;

@@ -13,12 +13,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * 假的录像程序：照设置文件，把 sim/cam 里的一段录像一圈一圈地用 RTP 发出去，一秒 30 张。
  *
  * 和车上的一样：先发解码要用的参数，PPS 后面跟着一截没用的字节；一张画面拆成几个包，最后一个打结束记号；15 张里有一张完整的；发够张数自己退出。
  * 包的编号和时刻都从快要绕回 0 的地方开始，每次跑都会碰到绕回。
+ * 车上那个说了什么、退出登录以后还在不在、画面文件长不长，都还没见过，所以做成开关，平常按最坏的来：跟着登录一起停，画面文件不叫 .h264 就不录。
  */
 final class FakeCamcorder extends Thread {
     /** 出的毛病，几路共用，随时能改 */
@@ -26,9 +29,17 @@ final class FakeCamcorder extends Thread {
         /** 开始以后多久才有第一张（毫秒）；每一百个包丢几个；每隔几个包就把相邻两个调个儿，0 是不调 */
         volatile int warm = 700, swap;
         volatile double loss;
-        /** 哪几路不出声（第 4 路是 1<<4）；写到空设备就不出画面；不管怎样，一退出登录它就跟着停；不理好好说的“停” */
+        /** 哪几路不出声（第 4 路是 1<<4）；退出登录以后它还在；不理好好说的“停” */
         volatile int mute;
-        volatile boolean fussy, clingy, deaf;
+        volatile boolean hardy, deaf;
+        /** 开了半秒，说完这一句就自己退出，null 是好好录 */
+        volatile String quits;
+        /** 画面文件一秒长多少字节，0 是写个开头就不长了 */
+        volatile int grow;
+        /** 中间的防火墙：0 没有；1 应用先从收画面的端口往这边发过包才放行；2 一直不放行。拦下的也到了车机的网口，只是没交给应用 */
+        volatile int wall;
+        /** 到了车机网口的包；其中被拦下的 */
+        final AtomicLong came = new AtomicLong(), held = new AtomicLong();
         /** 不打“一张结束了”的记号；参数只在开头发一次 */
         volatile boolean noMark, once;
         /** 各路的镜头对着哪边，见 Scene.NAME */
@@ -41,38 +52,42 @@ final class FakeCamcorder extends Thread {
     private static final Map<Integer, List<byte[]>> CLIPS = new HashMap<>();
     private static final int PART = 1400;
 
-    final int pid, cam;
-    final String args;
-    /** 不理会挂断信号 */
-    final boolean immune;
+    final int pid, cam, port;
+    /** 启动的整句话；画面文件写在哪 */
+    final String args, out;
     private final Trouble bad;
-    private final int port, most;
+    private final Consumer<String> says;
+    private final int most;
     private final InetAddress to;
     private final Gate gate;
-    private final boolean nowhere;
     private final Random dice = new Random(7);
     volatile boolean dead;
+    /** 画面文件多大了；应用敲过门了 */
+    volatile long written = 24;
+    private volatile boolean open;
     /** 发了几张、几个包 */
     volatile int frames, packets;
     private int seq = 65500;
-    private DatagramSocket s;
+    private volatile DatagramSocket s;
     private byte[] held;
 
-    FakeCamcorder(int pid, String args, String cfg, boolean immune, Trouble bad) throws IOException {
+    /** says 收它说的话。设置不对就开不了，原因在异常里 */
+    FakeCamcorder(int pid, String args, String cfg, Trouble bad, Consumer<String> says) throws IOException {
         super("fake-camcorder-" + pid);
         setDaemon(true);
         Map<String, String> m = new HashMap<>();
         for (String l : cfg.split("\n")) { int k = l.indexOf('='); if (k > 0) m.put(l.substring(0, k).trim(), l.substring(k + 1).trim()); }
         this.pid = pid;
         this.args = args;
-        this.immune = immune;
         this.bad = bad;
+        this.says = says;
         cam = Integer.parseInt(m.get("QcarcamInput"));
         port = Integer.parseInt(m.get("DestPort"));
         most = Integer.parseInt(m.get("NumFrames"));
-        nowhere = m.get("OutFile").equals("/dev/null");
+        out = m.get("OutFile");
         for (String k : new String[]{"FrameWidth=1280", "FrameHeight=960", "OutputFrameWidth=1280", "OutputFrameHeight=960", "InputFormat=3", "EnableNetworkSink=1", "EnableRTP=1", "PayLoadType=RTP_H264", "FPS=30"})
-            if (!k.endsWith("=" + m.get(k.substring(0, k.indexOf('='))))) throw new IOException("设置不对：" + k);
+            if (!k.endsWith("=" + m.get(k.substring(0, k.indexOf('='))))) throw new IOException("Error: bad config, want " + k);
+        if (!out.endsWith(".h264")) throw new IOException("Error: unknown codec for OutFile " + out);
         to = InetAddress.getByName(m.get("RemoteIP"));
         // 这个地址不在这台电脑上：是安卓模拟器里的应用
         gate = NetworkInterface.getByInetAddress(to) == null ? Gate.at(port) : null;
@@ -103,6 +118,11 @@ final class FakeCamcorder extends Thread {
     @Override public void run() {
         try (DatagramSocket x = new DatagramSocket()) {
             s = x;
+            says.accept("SIM_ONLY test VCAP_ENCODE, session 1\nSIM_ONLY input " + cam + " 1280x960, rtp to " + to.getHostAddress() + ":" + port + "\n");
+            if (bad.quits != null) { sleep(500); says.accept(bad.quits + "\n"); return; }
+            Thread door = new Thread(() -> door(x), "fake-camcorder-door");
+            door.setDaemon(true);
+            door.start();
             List<byte[]> all = clip(bad.seat[cam - 4]);
             byte[] sps = null, pps = null;
             List<byte[]> pics = new ArrayList<>();
@@ -115,7 +135,8 @@ final class FakeCamcorder extends Thread {
             for (int n = 0; n < most && !dead; n++, ts += 3000) {
                 long wait = from + n * 33333333L - System.nanoTime();
                 if (wait > 0) sleep(wait / 1000000, (int) (wait % 1000000));
-                if ((bad.mute >> cam & 1) != 0 || bad.fussy && nowhere) continue;
+                written += bad.grow / 30;
+                if ((bad.mute >> cam & 1) != 0) continue;
                 byte[] p = pics.get(n % pics.size());
                 if (n == 0 || (p[0] & 31) == 5 && !bad.once) { send(sps, 0, sps.length, null, ts, false); send(tail, 0, tail.length, null, ts, false); }
                 picture(p, ts);
@@ -123,8 +144,16 @@ final class FakeCamcorder extends Thread {
             }
         } catch (IOException e) { if (!dead) System.out.println("假的录像程序停了：" + e); }
         catch (InterruptedException e) { /* 被停掉 */ }
-        dead = true;
+        finally { dead = true; }
     }
+
+    /** 等应用来敲门 */
+    private void door(DatagramSocket x) {
+        while (!open && !x.isClosed()) try { x.receive(new DatagramPacket(new byte[16], 16)); open = true; } catch (IOException e) { /* 上次发的没人收，或者停了 */ }
+    }
+
+    /** 从哪个端口往外发，还没开是 0 */
+    int from() { DatagramSocket x = s; return x == null || x.isClosed() ? 0 : x.getLocalPort(); }
 
     private void picture(byte[] p, int ts) throws IOException {
         if (p.length <= PART) { send(p, 0, p.length, null, ts, true); return; }
@@ -154,6 +183,8 @@ final class FakeCamcorder extends Thread {
     }
 
     private void put(byte[] o) throws IOException {
+        bad.came.incrementAndGet();
+        if (bad.wall > 1 || bad.wall == 1 && !open) { bad.held.incrementAndGet(); return; }
         if (gate != null) gate.send(o);
         else s.send(new DatagramPacket(o, o.length, to, port));
     }

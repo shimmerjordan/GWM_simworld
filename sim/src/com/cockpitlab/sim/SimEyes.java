@@ -47,6 +47,20 @@ final class SimEyes implements Eyes {
     @Override public int[] room() { return new int[]{2736, 1080}; }
     @Override public String missing(boolean open) { return pf.m.windowAllowed ? null : "先允许“显示在其他应用上层”"; }
 
+    /** 车机网口的计数，照安卓 9 的写法。数的是假的录像程序发过来多少、半路拦下多少 */
+    @Override public String net(String name) {
+        FakeQnx q = FakeQnx.at(pf.m.qnx);
+        long came = 5000 + (q == null ? 0 : q.cam.came.get()), given = came - (q == null ? 0 : q.cam.held.get());
+        if (name.equals("snmp")) return "Ip: Forwarding DefaultTTL InReceives InHdrErrors InAddrErrors ForwDatagrams InUnknownProtos InDiscards InDelivers OutRequests OutDiscards OutNoRoutes ReasmTimeout ReasmReqds ReasmOKs ReasmFails FragOKs FragFails FragCreates\n"
+                + "Ip: 1 64 " + came + " 0 0 0 0 0 " + given + " 4000 0 0 0 0 0 0 0 0 0\nUdp: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors InCsumErrors\nUdp: " + given + " 0 0 900 0 0 0\n";
+        try {
+            String face = java.net.NetworkInterface.getByInetAddress(java.net.InetAddress.getLoopbackAddress()).getName();
+            return "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+                    + "  wlan0: 1234567    2345    0    0    0     0          0         0   234567    1234    0    0    0     0       0          0\n"
+                    + String.format("%7s: %d %7d    0    0    0     0          0         0   234567    1234    0    0    0     0       0          0\n", face, came * 1400, came);
+        } catch (java.net.SocketException e) { return ""; }
+    }
+
     private static boolean ring(String cam) { return cam.startsWith("q"); }
 
     /** 收着环视的一路 */

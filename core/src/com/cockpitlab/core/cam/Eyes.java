@@ -172,4 +172,7 @@ public interface Eyes {
 
     /** 告诉一个小窗、网页画面里的一块，为什么没有画面；好了是空的 */
     void told(String where, String text);
+
+    /** 车机网口的计数：/proc/net 下面的 dev、snmp。环视没有画面时，看包到没到这边。读不到是空的。任何线程 */
+    default String net(String name) { return AroundClue.proc(name); }
 }

@@ -41,7 +41,7 @@ public final class Qnx implements Closeable {
     private static final Pattern OK = Pattern.compile("uname -a|date|mount|df -k|ifconfig -a|netstat -(?:rn|an)|slog2info(?: -W| -b [A-Za-z0-9_]+(?:,[A-Za-z0-9_]+)*)?"
             + "|pidin(?: (?:ar|channels|env|extsched|family|fds|flags|info|irqs|libs|mem|net|pmem|sched|syspage|threads|timers|ttimes))?"
             // 后面几个把图片、字库这类二进制文件转成文字打出来，补采时用。车上有哪个就用哪个
-            + "|use " + PATH + "|ls -l[Rd]? " + PATH + "|(?:cat|od -An -v -tx1|hd -v|xxd -p|base64|openssl base64 -in) " + PATH);
+            + "|use " + PATH + "|ls -l[Rd]? " + PATH + "|ls -l /tmp/ck_cam\\*|(?:cat|od -An -v -tx1|hd -v|xxd -p|base64|openssl base64 -in) " + PATH);
     /** /dev/screen 下面这几种是纯文字快照。同目录的 requests、ctx、blt 和图像缓冲是二进制，command 能改屏幕，都不碰 */
     private static final Pattern SCREEN = Pattern.compile("/dev/screen/\\d+/(?:(?:dpy|win)-[0-9A-Za-z]+|(str-[0-9A-Za-z]+)/\\1)");
 

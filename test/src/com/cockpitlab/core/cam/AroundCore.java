@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/** 环视里不用联网就能核对的部分：拼包、开停、拉直。和它们放在一个包里，才看得到里面。 */
+/** 环视里不用联网就能核对的部分：拼包、开停、找原因、拉直。和它们放在一个包里，才看得到里面。 */
 public final class AroundCore {
     public interface Body { void run() throws Exception; }
     public interface To { void test(String name, Body b); }
@@ -288,14 +288,16 @@ public final class AroundCore {
             n.seq = 3;
             n.ts = 12345;
             byte[] x = n.pack(nal(true, true, 900, 2), true);
-            e.in(x);
-            e.in(new byte[]{1, 2, 3});
-            e.in(new byte[40]);
+            // 收没收下要说得准：外面靠它数认得几个、认准是谁发来的
+            eq(false, e.rtp.feed(x, x.length, e.us));
+            eq(false, e.rtp.feed(new byte[]{1, 2, 3}, 3, e.us));
+            eq(false, e.rtp.feed(new byte[40], 40, e.us));
+            yes(Rtp.like(x, x.length) && !Rtp.like(new byte[40], 40) && !Rtp.like(x, 11), "认错了");
             frame(e, nal(false, true, 900, 1));
             eq("CKP", e.got());
             long was = e.times.get(2);
             e.us += 600000;
-            e.in(x);
+            eq(true, e.rtp.feed(x, x.length, e.us));
             eq("K", e.got());
             yes(e.times.get(3) > was + 500000, "时刻没有接上");
         });
@@ -361,17 +363,14 @@ public final class AroundCore {
             yes(!h.p.busy() && !h.p.dirty(), "停了还没放手");
         });
 
-        g.test("四路一起要：最近要的先开，上一路出了画面就开下一路，不死等两秒", () -> {
-            Hand h = new Hand();
-            for (int i = 0; i < 4; i++) h.p.join(i, h.t + i);
-            h.run(5000);
-            eq("开3@0.0 开2@0.8 开1@1.6 开0@2.4", h.did());
-            // 上一路迟迟没有画面，隔两秒多也接着开
-            h = new Hand();
-            h.dumb = 8;
-            for (int i = 0; i < 4; i++) h.p.join(i, h.t + i);
-            h.run(5000);
-            eq("开3@0.0 开2@2.2 开1@3.0 开0@3.8", h.did());
+        g.test("四路一起要：最近要的先开，一路接一路，不管上一路出没出画面都隔两秒多", () -> {
+            for (int dumb : new int[]{0, 8, 15}) {
+                Hand h = new Hand();
+                h.dumb = dumb;
+                for (int i = 0; i < 4; i++) h.p.join(i, h.t + i);
+                h.run(7000);
+                eq("开3@0.0 开2@2.2 开1@4.4 开0@6.6", h.did());
+            }
         });
 
         g.test("打转向要的那一路排到最前面，只是热着的让一让", () -> {
@@ -382,7 +381,7 @@ public final class AroundCore {
             h.run(100);
             h.p.join(1, h.t);
             h.run(5000);
-            eq("开3@0.0 开1@0.8 开0@1.6", h.did());
+            eq("开3@0.0 开1@2.2 开0@4.4", h.did());
         });
 
         g.test("没有画面：隔 4、8、16、32、60 秒再试，越试越慢，有人刚来看就快一点", () -> {
@@ -390,8 +389,8 @@ public final class AroundCore {
             h.dumb = 15;
             h.p.join(0, h.t);
             h.run(260000);
-            // 每次等 7 秒才算没成；隔得久的，先去停一次
-            eq("开0@0.0 停1@7.0 开0@11.0 停1@18.1 开0@26.1 停1@33.1 开0@49.1 停1@56.2 开0@88.2 停1@95.2 开0@155.2 停1@162.3 开0@222.3 停1@229.3", h.did());
+            // 每次等 8 秒才算没成；隔得久的，先去停一次
+            eq("开0@0.0 停1@8.0 开0@12.0 停1@20.1 开0@28.1 停1@36.1 开0@52.1 停1@60.2 开0@92.2 停1@100.2 开0@160.2 停1@168.3 开0@228.3 停1@236.3", h.did());
             yes(h.p.why(0) != null && h.p.tries(0) == 7, "没说原因：" + h.p.why(0) + " " + h.p.tries(0));
             h.p.leave(0, h.t);
             eq("", h.run(100000).did());
@@ -405,17 +404,65 @@ public final class AroundCore {
             eq(0, h.p.tries(0));
         });
 
-        g.test("播着播着断了：四秒没画面就重开", () -> {
+        g.test("播着播着断了：五秒没画面就重开", () -> {
             Hand h = new Hand();
             h.p.join(0, h.t);
             h.run(30000);
             h.dumb = 1;
-            h.run(4500);
-            eq("开0@0.0 开0@34.0", h.did());
+            h.run(5500);
+            eq("开0@0.0 开0@35.0", h.did());
             eq("画面断了", h.p.why(0));
+            yes(!h.p.alive(0) && !h.p.came(0), "新开的这一次还没有画面");
             h.dumb = 0;
             h.run(3000);
             eq(null, h.p.why(0));
+        });
+
+        g.test("去看过了，程序已经没了：不等够时间。没出过画面的隔四秒再试，播得好好的马上重开", () -> {
+            Hand h = new Hand();
+            h.dumb = 1;
+            h.p.join(0, h.t);
+            h.run(1500);
+            h.p.gone(0, "自己退出了", h.t);
+            eq("自己退出了", h.p.why(0));
+            h.dumb = 0;
+            h.run(4200);
+            eq("开0@0.0 停1@1.5 开0@5.5", h.did());
+            h.run(20000);
+            h.p.gone(0, "又退出了", h.t);
+            yes(h.p.came(0) && !h.p.alive(0), "来过画面，现在没有");
+            h.run(100);
+            eq("开0@25.7", h.did());
+            // 没开着的说它没了，不算数
+            h.p.gone(1, "乱说", h.t);
+            eq(null, h.p.why(1));
+        });
+
+        g.test("换新的接着录：马上重开，不算没成", () -> {
+            Hand h = new Hand();
+            h.p.join(0, h.t);
+            h.run(20000);
+            h.p.renew(0, h.t);
+            h.run(1000);
+            eq("开0@0.0 开0@20.0", h.did());
+            eq(null, h.p.why(0));
+            eq(0, h.p.tries(0));
+        });
+
+        g.test("不着急的事：有哪一路快要开了就不做", () -> {
+            Hand h = new Hand();
+            yes(h.p.free(h.t + 3000), "什么也没有，怎么不能做");
+            h.dumb = 1;
+            h.p.join(0, h.t);
+            yes(!h.p.free(h.t + 3000), "正要开");
+            h.run(1000);
+            yes(h.p.free(h.t + 3000), "都开着");
+            // 第二路要等上一路开了两秒多才开
+            h.p.join(1, h.t);
+            yes(!h.p.free(h.t + 3000) && h.p.free(h.t + 1000), "第二路在等");
+            h.run(7100);
+            // 第一路刚没成，四秒以后再开
+            yes(!h.p.on(0) && h.p.free(h.t + 3000) && !h.p.free(h.t + 4100), "没算准");
         });
 
         g.test("录满之前换新的：正看着的到 29 分钟才换，只是热着的一半就换", () -> {
@@ -423,7 +470,7 @@ public final class AroundCore {
             h.p.join(0, h.t);
             h.p.warm(1, true, h.t);
             h.run(3600000);
-            eq("开0@0.0 开1@0.8 开1@900.8 开0@1740.0 开1@1800.8 开1@2700.8 开0@3480.0", h.did());
+            eq("开0@0.0 开1@2.2 开1@902.2 开0@1740.0 开1@1802.2 开1@2702.2 开0@3480.0", h.did());
             eq(null, h.p.why(0));
             h.p.leave(0, h.t);
             h.p.warm(1, false, h.t);
@@ -494,6 +541,75 @@ public final class AroundCore {
             h.run(100);
             eq("停1001@5.0", h.did());
             yes(!h.p.busy(), "还有事");
+        });
+    }
+
+    // ------------------------------------------------------------ 没有画面时找原因
+
+    private static List<String> text(String... l) { return Arrays.asList(l); }
+
+    public static void clue(To g) {
+        // 前几行照实车上 netstat -an 的写法，录像程序那几行没见过真的，两种可能都试
+        final List<String> net = text("Active Internet connections (including servers)", "Proto Recv-Q Send-Q  Local Address          Foreign Address        State      ",
+                "tcp        0     62  193.18.1.200.23        193.18.1.201.65207     ESTABLISHED", "udp        0      0  *.514                  *.*                               ", "udp        0      0  193.18.1.200.50001     *.*                               ");
+
+        g.test("那边开着哪些 UDP 端口、录像程序从哪个端口发", () -> {
+            eq("[514, 50001]", AroundClue.ports(net));
+            List<String> now = new ArrayList<>(net);
+            now.add("udp        0      0  *.65012                *.*                               ");
+            eq("[65012]", AroundClue.from(now, "193.18.1.201", 46001, AroundClue.ports(net)));
+            // 开录之前没看过，就认不出来，不乱猜
+            eq("[]", AroundClue.from(now, "193.18.1.201", 46001, null));
+            // 表里写着发给谁的，只信它
+            now.add("udp        0      0  193.18.1.200.65013     193.18.1.201.46001                ");
+            eq("[65013]", AroundClue.from(now, "193.18.1.201", 46001, AroundClue.ports(net)));
+            eq("[65012]", AroundClue.from(now, "193.18.1.201", 46002, AroundClue.ports(net)));
+            eq("[]", AroundClue.from(net, "193.18.1.201", 46001, AroundClue.ports(net)));
+        });
+
+        g.test("文件多大：ls 的两种写法都认，没有是 -1", () -> {
+            List<String> l = text("-rw-r--r--   1 root      root            352 Jan 01  1970 /tmp/ck_cam4.cfg", "nrw-rw-rw-   2 root      root        1056768 Jan 01  1970 ck_cam4.h264", "-rw-r--r--   1 root      root              0 Jan 01 00:02 /tmp/ck_cam5.h264");
+            eq(352L, AroundClue.size(l, "/tmp/ck_cam4.cfg"));
+            eq(1056768L, AroundClue.size(l, "/tmp/ck_cam4.h264"));
+            eq(0L, AroundClue.size(l, "/tmp/ck_cam5.h264"));
+            eq(-1L, AroundClue.size(l, "/tmp/ck_cam5.log"));
+            eq(-1L, AroundClue.size(text("ls: No such file or directory (/tmp/ck_cam*)"), "/tmp/ck_cam4.h264"));
+        });
+
+        g.test("它说了一堆，挑出要紧的一句", () -> {
+            eq("", AroundClue.words(""));
+            eq("done", AroundClue.words("start\n\ndone\n"));
+            eq("qcarcam_open failed 3", AroundClue.words("start\nqcarcam_open failed 3\nbye\n"));
+            eq(61, AroundClue.words("error " + "x".repeat(90)).length());
+        });
+
+        g.test("系统日志：只认录像程序自己那一份的名字", () -> {
+            eq("[camcorder]", AroundClue.logs(text("total 3", "nrw-rw-rw-   2 root      root        1056768 Jan 01  1970 AIS.49185", "nrw-rw-rw-   2 root      root        1056768 Jan 01  1970 camcorder.5304096", "nrw-rw-rw-   2 root      root        1056768 Jan 01  1970 camcorder.5308192")));
+            eq("[]", AroundClue.logs(text("ls: No such file or directory (/dev/shmem/slogger2)", "nrw-rw-rw-   2 root      root        1056768 Jan 01  1970 vt_avm.380992")));
+        });
+
+        g.test("车机网口的计数：拦下了多少算得出来", () -> {
+            String dev = "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n  wlan0: 9 9 0 0 0 0 0 0 9 9 0 0 0 0 0 0\neth0.5:%d %d 0 7 0 0 0 0 9 9 0 0 0 0 0 0\n";
+            String snmp = "Ip: Forwarding DefaultTTL InReceives InHdrErrors InAddrErrors ForwDatagrams InUnknownProtos InDiscards InDelivers OutRequests OutDiscards OutNoRoutes ReasmTimeout ReasmReqds ReasmOKs ReasmFails FragOKs FragFails FragCreates\nIp: 1 64 %d 0 0 20 0 0 %d 50 0 0 0 30 10 0 0 0 0\nIcmp: InMsgs\nIcmp: 3\nUdp: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors InCsumErrors\nUdp: 5 6 7 8 9 0 0\n";
+            Map<String, Long> a = AroundClue.net(String.format(dev, 1000, 10), String.format(snmp, 500, 400), "eth0.5"), b = AroundClue.net(String.format(dev, 91000, 110), String.format(snmp, 1500, 500), "eth0.5");
+            eq("1000 10 7 500 9", a.get("bytes") + " " + a.get("packets") + " " + a.get("drop") + " " + a.get("Ip:InReceives") + " " + a.get("Udp:RcvbufErrors"));
+            eq(90000L, AroundClue.more(a, b, "bytes"));
+            eq(900L, AroundClue.stopped(a, b));
+            // 读不到就是不知道，不能当成没有
+            eq(-1L, AroundClue.stopped(a, AroundClue.net("", "", "eth0.5")));
+            eq(0, AroundClue.net("", "", "eth0.5").size());
+        });
+
+        g.test("一句话说出卡在哪", () -> {
+            eq("别的应用正在录环视，先关掉那个应用", AroundClue.verdict(true, true, "", 0, 0, 0, 8000, false));
+            eq("录像程序自己退出了，没说为什么", AroundClue.verdict(false, false, "", 0, 0, 0, 8000, false));
+            eq("录像程序自己退出了：open failed", AroundClue.verdict(false, false, "open failed", 0, 0, 0, 8000, false));
+            eq("数据来了，但是拼不出画面", AroundClue.verdict(false, true, "", 900, 800, 0, 8000, true));
+            eq("数据来了，但不是认得的画面格式", AroundClue.verdict(false, true, "", 900, 0, 0, 8000, true));
+            eq("画面到了车机的网口，被系统的防火墙挡住了", AroundClue.verdict(false, true, "", 0, 0, 900, 8000, true));
+            eq("录像程序录到了画面，但没有发过来", AroundClue.verdict(false, true, "", 0, 0, 30, 8000, true));
+            eq("录像程序在跑，画面没有从仪表系统发出来", AroundClue.verdict(false, true, "", 0, 0, 30, 8000, false));
+            eq("录像程序在跑，但没有画面过来", AroundClue.verdict(false, true, "", 0, 0, -1, 8000, false));
         });
     }
 

@@ -19,6 +19,7 @@ final class AroundTests {
     static void add() {
         T.SUITES.put("环视拼包", g -> AroundCore.packets((n, b) -> g.test(n, b::run)));
         T.SUITES.put("环视开停", g -> AroundCore.plan((n, b) -> g.test(n, b::run)));
+        T.SUITES.put("环视原因", g -> AroundCore.clue((n, b) -> g.test(n, b::run)));
         T.SUITES.put("环视拉直", g -> { AroundCore.lens((n, b) -> g.test(n, b::run)); straight(g); });
         T.SUITES.put("环视命令", AroundTests::commands);
     }
@@ -26,17 +27,24 @@ final class AroundTests {
     // ------------------------------------------------------------ 命令
 
     private static void commands(T.Group g) {
-        String cfg = "/tmp/ck_cam[4-7]\\.cfg", set = "echo [A-Za-z]+=(?:[\\w.]+|/dev/null|/tmp/ck_cam[4-7]\\.out)", to = " >>?" + cfg;
+        String cfg = "/tmp/ck_cam[4-7]\\.cfg", set = "echo [A-Za-z]+=(?:[\\w.]+|/tmp/ck_cam[4-7]\\.h264)", to = " >>?" + cfg;
         Pattern write = Pattern.compile(set + to + "(?:;" + set + " >>" + cfg + ")*"),
-                start = Pattern.compile("trap '' 1;camcorder -n VCAP_ENCODE -s 1 -c " + cfg + " >(?:/dev/null|/tmp/ck_cam[4-7]\\.log) 2>&1 &"),
-                clean = Pattern.compile("rm -f " + cfg + " /tmp/ck_cam[4-7]\\.out /tmp/ck_cam[4-7]\\.log");
+                start = Pattern.compile("camcorder -n VCAP_ENCODE -s 1 -c " + cfg + " > (?:/dev/null|/tmp/ck_cam[4-7]\\.log) 2>&1 &"),
+                clean = Pattern.compile("rm -f " + cfg + " /tmp/ck_cam[4-7]\\.h264 /tmp/ck_cam[4-7]\\.log /tmp/ck_cam[4-7]\\.out");
+
+        g.test("设置和同款车上跑通过的一字不差，只有文件名是自己的", () -> {
+            eq("QcarcamInput=4\nOutputFrameWidth=1280\nOutputFrameHeight=960\nFrameWidth=1280\nFrameHeight=960\nFPS=30\nBitrate=2000000\nNumFrames=100000000\nInputFormat=3\nOutFile=/tmp/ck_cam4.h264\n"
+                    + "EnableNetworkSink=1\nEnableRTP=1\nRemoteIP=193.18.1.201\nDestPort=46001\nPayLoadType=RTP_H264\nIFrameRequestPeriod=15", CamCmd.expect(4, "193.18.1.201", 46001, CamCmd.ALWAYS));
+            eq("camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam4.cfg > /tmp/ck_cam4.log 2>&1 &", CamCmd.start(4, true).toString());
+            eq("camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam7.cfg > /dev/null 2>&1 &", CamCmd.start(7, false).toString());
+        });
 
         g.test("只造得出这几种句子，每句终端都放得下", () -> {
-            for (int cam = 4; cam <= 7; cam++) for (int out = 0; out < 2; out++) {
-                List<CamCmd> l = CamCmd.write(cam, "193.18.1.201", 46100 + cam, 54000, out);
+            for (int cam = 4; cam <= 7; cam++) for (int frames : new int[]{CamCmd.ALWAYS, CamCmd.LONG, CamCmd.SHORT}) {
+                List<CamCmd> l = CamCmd.write(cam, "193.18.1.201", 46001 + cam, frames);
                 for (CamCmd c : l) yes(write.matcher(c.toString()).matches() && c.toString().length() < 215, "写设置：" + c);
                 yes(l.get(0).toString().indexOf(" >/tmp") > 0 && l.stream().skip(1).noneMatch(c -> c.toString().contains(" >/tmp")), "只有第一句能从头写");
-                yes(start.matcher(CamCmd.start(cam, out == 1).toString()).matches(), "开始：" + CamCmd.start(cam, false));
+                yes(start.matcher(CamCmd.start(cam, frames == CamCmd.LONG).toString()).matches(), "开始：" + CamCmd.start(cam, false));
                 yes(clean.matcher(CamCmd.clean(cam).toString()).matches(), "删：" + CamCmd.clean(cam));
                 eq("/tmp/ck_cam" + cam + ".cfg", CamCmd.config(cam));
             }
@@ -48,11 +56,11 @@ final class AroundTests {
             for (int cam : new int[]{3, 8, 0, -1, 44}) {
                 fails(IllegalArgumentException.class, () -> CamCmd.start(cam, false));
                 fails(IllegalArgumentException.class, () -> CamCmd.clean(cam));
-                fails(IllegalArgumentException.class, () -> CamCmd.write(cam, "1.2.3.4", 46104, 100, 0));
+                fails(IllegalArgumentException.class, () -> CamCmd.write(cam, "1.2.3.4", 46001, 100));
             }
-            for (String ip : new String[]{"", "1.2.3", "1.2.3.4;reboot", "1.2.3.256", "a.b.c.d", "1.2.3.4 ", "$(x)", "1.2.3.4\nx", "::1"}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, ip, 46104, 100, 0));
-            for (int port : new int[]{0, 23, 1023, 65536, -5}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, "1.2.3.4", port, 100, 0));
-            for (int n : new int[]{0, 29, 54001, 100000000}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, "1.2.3.4", 46104, n, 0));
+            for (String ip : new String[]{"", "1.2.3", "1.2.3.4;reboot", "1.2.3.256", "a.b.c.d", "1.2.3.4 ", "$(x)", "1.2.3.4\nx", "::1"}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, ip, 46001, 100));
+            for (int port : new int[]{0, 23, 1023, 65536, -5}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, "1.2.3.4", port, 100));
+            for (int n : new int[]{0, 29, 54001, 99999999, 100000001}) fails(IllegalArgumentException.class, () -> CamCmd.write(4, "1.2.3.4", 46001, n));
         });
 
         g.test("只停得了自己开的：原厂的、别的应用的、名字像的都不行", () -> {
@@ -65,18 +73,22 @@ final class AroundTests {
                     " 5304096 camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam5.cfg.bak ", " 5304096 grep camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam5.cfg", " 1 5304096 camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam5.cfg",
                     " 0 camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam5.cfg", " 1 camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam5.cfg", "-1 camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam5.cfg", ours + "; reboot", ""})
                 eq(null, CamCmd.kill(s, true));
+            // 别人也在录的认得出来，只用来告诉用户
+            eq(false, CamCmd.other(ours));
+            for (String s : new String[]{" 5304096 camcorder -n VCAP_ENCODE -s 1 -c /tmp/fe_1.cfg ", "  380992 camcorder ", " 5304096 /bin/camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam8.cfg"}) eq(true, CamCmd.other(s));
+            for (String s : new String[]{"  380992 vt_avm ", "   49185 ais_server -L0 ", " 5304096 grep camcorder ", "     pid Arguments", ""}) eq(false, CamCmd.other(s));
         });
 
         g.test("只读名单没有因为环视放宽", () -> {
             for (String s : new String[]{"camcorder", "camcorder -n VCAP_ENCODE -s 1 -c /tmp/ck_cam4.cfg", "kill 5304096", "kill -9 5304096", "rm -f /tmp/ck_cam4.cfg", "echo a >/tmp/ck_cam4.cfg", "trap '' 1", "command -v camcorder",
-                    "cat /tmp/ck_cam4.cfg;reboot", "cat /tmp/ck_cam4.cfg >/tmp/x"}) yes(Qnx.refuse(s) != null, "不该放行：" + s);
-            for (String s : new String[]{"cat /tmp/ck_cam4.cfg", "cat /tmp/ck_cam4.log", "pidin ar"}) eq(null, Qnx.refuse(s));
+                    "cat /tmp/ck_cam4.cfg;reboot", "cat /tmp/ck_cam4.cfg >/tmp/x", "ls -l /tmp/*", "ls -l /tmp/ck_cam*;reboot", "ls -l /tmp/ck_cam* /etc", "ls -lR /tmp/ck_cam*", "cat /tmp/ck_cam*", "ls -l /tmp/ck_cam?"}) yes(Qnx.refuse(s) != null, "不该放行：" + s);
+            for (String s : new String[]{"cat /tmp/ck_cam4.cfg", "cat /tmp/ck_cam4.log", "pidin ar", CamCmd.LIST}) eq(null, Qnx.refuse(s));
             // 能收 CamCmd 的只有这一个口子
             long doors = java.util.Arrays.stream(Qnx.class.getMethods()).filter(m -> java.util.Arrays.asList(m.getParameterTypes()).contains(CamCmd.class)).count();
             eq(1L, doors);
         });
 
-        g.test("登录、写设置、开始、退出登录：它接着录；看日志的另占一个名额，互不耽误", () -> {
+        g.test("登录、写设置、开始：登录着就一直录；看日志的另占一个名额，互不耽误", () -> {
             try (FakeQnx f = new FakeQnx(0, false); java.net.DatagramSocket in = new java.net.DatagramSocket(0, java.net.InetAddress.getLoopbackAddress())) {
                 f.cam.warm = 50;
                 in.setSoTimeout(3000);
@@ -84,18 +96,35 @@ final class AroundTests {
                 eq(2, f.logins());
                 eq("127.0.0.1", q.local());
                 eq(0, q.run(CamCmd.find(), 3000, ON).code);
-                for (CamCmd c : CamCmd.write(6, q.local(), in.getLocalPort(), 300, 0)) eq(0, q.run(c, 3000, ON).code);
+                for (CamCmd c : CamCmd.write(6, q.local(), in.getLocalPort(), 300)) eq(0, q.run(c, 3000, ON).code);
                 List<String> l = new ArrayList<>();
                 q.run("cat " + CamCmd.config(6), 3000, 4096, l::add, ON);
-                eq(CamCmd.expect(6, "127.0.0.1", in.getLocalPort(), 300, 0), String.join("\n", l));
-                eq(0, q.run(CamCmd.start(6, false), 3000, ON).code);
-                q.close();
-                await("退出登录", 2000, () -> f.logins() == 1);
+                eq(CamCmd.expect(6, "127.0.0.1", in.getLocalPort(), 300), String.join("\n", l));
+                eq(0, q.run(CamCmd.start(6, true), 3000, ON).code);
                 java.net.DatagramPacket p = new java.net.DatagramPacket(new byte[2000], 2000);
                 for (int i = 0; i < 100; i++) in.receive(p);
                 eq(1, f.recording());
-                yes(f.recorder(6).immune, "没有先忽略挂断信号");
+                l.clear();
+                q.run(CamCmd.LIST, 3000, 4096, l::add, ON);
+                eq(3, l.size());
+                yes(f.file(CamCmd.log(6)).contains("VCAP_ENCODE"), "没留下它说的话");
+                // 假的按最坏的来：退出登录它就跟着停
+                q.close();
+                await("跟着停", 2000, () -> f.logins() == 1 && f.recording() == 0);
                 log.close();
+            }
+        });
+
+        g.test("0.6.0 的两种设置：画面文件不叫 .h264，录像程序不认，马上退出", () -> {
+            try (FakeQnx f = new FakeQnx(0, false)) {
+                Qnx q = Qnx.open("127.0.0.1", f.port(), "cam", ON);
+                for (String old : new String[]{"/dev/null", "/tmp/ck_cam5.out"}) {
+                    f.file("/tmp/ck_cam5.cfg", CamCmd.expect(5, "127.0.0.1", 46002, 9000).replace("/tmp/ck_cam5.h264", old) + "\n");
+                    eq(0, q.run(CamCmd.start(5, true), 3000, ON).code);
+                    eq(0, f.recording());
+                    yes(f.file(CamCmd.log(5)).contains("unknown codec"), "没说原因：" + f.file(CamCmd.log(5)));
+                }
+                q.close();
             }
         });
     }

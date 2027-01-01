@@ -10,7 +10,7 @@
 
 环视的画面是假 QNX 里的录像程序用 UDP 发的。模拟器里的应用在一层路由后面，adb emu redir 转进去的包到不了它那里，
 所以由应用先从收画面的端口往外发一个包，假 QNX 照着来路送回去（sim 里的 Gate）。不用 adb 帮忙，也不用另开转发程序。
-假 QNX 要占着本机的 UDP 46104 到 46107，别同时跑单元测试。
+假 QNX 要占着本机的 UDP 46001 到 46004，别同时跑单元测试。
 
 截图和录下来的一小段放在 out/smoke/ 里。
 """
@@ -393,12 +393,13 @@ def around(q):
         into[cam] = (came, sum(d[4:] not in want for k, _, d in got if k in 'KP'), ''.join(k for k, _, _ in got), got)
 
     one, all_ = {}, {}
-    watch('q7', 4, one)
+    watch('q7', 6, one)
     came, odd, kinds, got = one['q7']
     say(re.match('N*LCKP', kinds) and not odd and len(came) > 60, '手机看一路：原样转来，一张不差', f'{len(came)} 张，不对的 {odd}，{kinds[:40]}')
-    note(f'第一个看的：{came[0] if came else "-"} 毫秒后有第一张，一秒 {len(came) / 4:.0f} 张。录像程序自己启动占 700 毫秒')
+    note(f'第一个看的：{came[0] if came else "-"} 毫秒后有第一张，之后一秒 {(len(came) - 1) * 1000 / max(1, came[-1] - came[0]) if came else 0:.0f} 张。录像程序自己启动占 700 毫秒')
     (OUT / '环视-前.h264').write_bytes(b''.join(d for k, _, d in got if k in 'CKP'))
-    ts = [threading.Thread(target=watch, args=(cam, 8, all_)) for cam in SEATS]
+    # 两路之间隔 2.2 秒开，第四路来得最晚
+    ts = [threading.Thread(target=watch, args=(cam, 13, all_)) for cam in SEATS]
     [t.start() for t in ts]
     [t.join() for t in ts]
     say(len(all_) == 4 and all(len(v[0]) > 100 and not v[1] for v in all_.values()), '四路一起看：都在动，都不花', str({k: (len(v[0]), v[1]) for k, v in all_.items()}))
@@ -477,12 +478,12 @@ def around(q):
     t0 = time.time()
     say(wait(lambda: not any(x[3] for x in pixels('cluster', a)), 6, .1), '画面停了，那一块就变透明，不留停住的画面')
     note(f'停了 {time.time() - t0:.1f} 秒后变透明')
-    say(wait(lambda: state()['a'][0] not in ('', '正在打开'), 10), '也告诉网页为什么', str(state()))
+    say(wait(lambda: state()['a'][0] not in ('', '正在打开'), 15), '也告诉网页为什么', str(state()))
     note('网页上写的：' + '，'.join(x for x in out.run('L') if x))
     say('正在打开' not in out.run('L'), '停了不会写成“正在打开”', str(out.run('L')))
     say(any(x[3] for x in pixels('cluster', b)), '另一块不受影响')
     q.say('camMute', 0)
-    say(wait(lambda: any(x[3] for x in pixels('cluster', a)), 15), '好了自己回来', str(state()))
+    say(wait(lambda: any(x[3] for x in pixels('cluster', a)), 25), '好了自己回来', str(state()))
     out.run("Bridge.cam('')")
     say(wait(lambda: not any(x[3] for x in pixels('cluster')), 5), '不要了就收掉')
     out.run('cam([0, 1, 2, 3, 4].map(slot => ({slot, seat: "left", w: 0, h: 0})))')
@@ -501,6 +502,34 @@ def around(q):
     c.do('camSet', set={'turn': False})
     c.do('stop', out='cluster')
     q.gear('P')
+
+    # ---------------------------------------------------------------- 没有画面时说清卡在哪；要先敲门的防火墙
+    idle = lambda: wait(lambda: not any(x['on'] for x in run().values()), 45, .5)
+    says = lambda got: [d.decode('utf-8', 'replace') for k, _, d in got if k == 'N']
+    say(idle(), '没人看了，四路自己停掉', str(run()))
+    q.say('camQuit', 1)
+    bad = {}
+    watch('q5', 9, bad)
+    say(any('自己退出了' in x and 'input is busy' in x for x in says(bad['q5'][3])), '录像程序自己退出：手机上写着它说的那句话', str(says(bad['q5'][3])))
+    q.say('camQuit', 0)
+    say(idle(), '不看了就停掉', str(run()))
+    q.say('camWall', 2)
+    bad = {}
+    watch('q5', 14, bad)
+    why = [x for x in says(bad['q5'][3]) if '正在' not in x]
+    say(why and not bad['q5'][0], '防火墙一直挡着：没有画面，写了原因', str(why))
+    note('手机上写的：' + '；'.join(why))
+    for x in logs(c):
+        if '这边的网口' in x or '还没有包过来' in x:
+            note(x)
+    say(idle(), '不看了就停掉', str(run()))
+    q.say('camWall', 1)
+    bad = {}
+    watch('q5', 14, bad)
+    say(len(bad['q5'][0]) > 60 and not bad['q5'][1], '防火墙要先敲门：敲过就有画面', str((len(bad['q5'][0]), says(bad['q5'][3]))))
+    note(f'敲门的那一次：{bad["q5"][0][0] if bad["q5"][0] else "-"} 毫秒后有第一张')
+    q.say('camWall', 0)
+
     sh(f'run-as {CAR} --user {sh("am get-current-user") or 0} kill -9 $(pidof {CAR})')
     time.sleep(2)
     sh(f'am start -W -n {CAR}/.MainActivity')
@@ -554,9 +583,9 @@ def page(q):
             if x[2] not in seen:
                 seen.append(x[2])
         return '画面断了' in seen
-    say(wait(cut, 9, .1) and '正在打开' not in seen, '画面停了，网页写上原因', str(seen))
+    say(wait(cut, 15, .1) and '正在打开' not in seen, '画面停了，网页写上原因', str(seen))
     q.say('camMute', 0)
-    say(wait(lambda: lit(out, 1), 20, .2), '好了自己回来', str(items(out)))
+    say(wait(lambda: lit(out, 1), 30, .2), '好了自己回来', str(items(out)))
     c.do('web', set={'cluster': 'theme', 'hud': 'clean'})
     users = lambda: {x['id']: x['run']['users'] for x in told(c)['list']}
     say(wait(lambda: not any(users().values()), 8), '两块屏都换成没有摄像头的，就没人在看了', str(users()))

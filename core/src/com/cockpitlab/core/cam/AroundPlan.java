@@ -7,8 +7,8 @@ package com.cockpitlab.core.cam;
  */
 final class AroundPlan {
     static final int N = 4, ALL = (1 << N) - 1;
-    /** 没人看了再留多久；叫它开始以后多久还没画面算没成；画面断了多久算停了；同时要开几路时，两路之间最多隔多久 */
-    static final long LINGER = 20000, FIRST = 7000, SILENT = 4000, GAP = 2200;
+    /** 没人看了再留多久；叫它开始以后多久还没画面算没成；画面断了多久算停了；两路之间隔多久。后三个照同款车上跑通过的来 */
+    static final long LINGER = 20000, FIRST = 8000, SILENT = 5000, GAP = 2200;
     /** 隔多久再试，每次翻倍；顺利播了这么久，前面没成的几次就不算了 */
     private static final long AGAIN = 4000, LONGEST = 60000, STEADY = 10000;
     /** 没人看、只是先热着的，试这么多次不成就不试了 */
@@ -103,8 +103,11 @@ final class AroundPlan {
         o.again = t + wait(++o.tries);
     }
 
-    /** 知道毛病在哪、改好了：没成过的不算，马上再试 */
-    synchronized void fixed(long t) { for (One o : all) if (!o.on) { o.tries = 0; o.again = t; } }
+    /** 去看过了，它的程序已经没了：不用等够时间 */
+    synchronized void gone(int i, String why, long t) { if (all[i].on) miss(all[i], why, t); }
+
+    /** 不等录满，马上换新的接着录 */
+    synchronized void renew(int i, long t) { if (all[i].on) { all[i].on = false; all[i].again = t; } }
 
     /** 这几路确实停了，那边的文件也删了 */
     synchronized void stopped(int which) {
@@ -148,9 +151,9 @@ final class AroundPlan {
         o.again = t + (o.tries == 1 && o.alive ? 0 : wait(o.tries));
     }
 
-    /** 最近才有人要看的先开，只是热着的排后面。上一路还没出画面时先等等，一起开会互相抢 */
+    /** 最近才有人要看的先开，只是热着的排后面。上一路刚开，先等等，一起开会互相抢 */
     private int first(long t) {
-        if (last >= 0 && all[last].on && !all[last].alive && t - all[last].begun < GAP) return -1;
+        if (last >= 0 && t - all[last].begun < GAP) return -1;
         int best = -1;
         for (int i = 0; i < N; i++) {
             One o = all[i];
@@ -163,8 +166,8 @@ final class AroundPlan {
     private static long rank(One o) { return o.users > 0 ? o.joined + 1 : 0; }
 
     /** 有一路马上要开，正等着上一路 */
-    synchronized boolean soon() {
-        if (last < 0 || !all[last].on || all[last].alive) return false;
+    private boolean soon() {
+        if (last < 0) return false;
         for (One o : all) if (!o.on && o.wanted() && o.again <= all[last].begun + GAP) return true;
         return false;
     }
@@ -179,16 +182,20 @@ final class AroundPlan {
 
     synchronized boolean on(int i) { return all[i].on; }
     synchronized boolean alive(int i) { return all[i].on && all[i].alive; }
+    /** 最近这一次来过画面，后来断了也算 */
+    synchronized boolean came(int i) { return all[i].alive; }
     synchronized boolean wanted(int i) { return all[i].wanted(); }
-    synchronized long begun(int i) { return all[i].begun; }
+    /** 多久没有动静了：从开始，或者最近一张算起 */
+    synchronized long quiet(int i, long t) { return t - all[i].seen; }
     synchronized int users(int i) { return all[i].users; }
     synchronized String why(int i) { return all[i].why; }
     synchronized int tries(int i) { return all[i].tries; }
 
-    /** 除了 i，还有别的哪一路正好好地播着 */
-    synchronized boolean others(int i, long t) {
-        for (One o : all) if (o != all[i] && o.on && o.alive && t - o.seen < 1000) return true;
-        return false;
+    /** t 以前没有哪一路要开，可以做点不着急的事 */
+    synchronized boolean free(long t) {
+        long from = last < 0 ? 0 : all[last].begun + GAP;
+        for (One o : all) if (!o.on && o.wanted() && Math.max(from, o.again) < t) return false;
+        return true;
     }
 
     /** 那边可能还有我们开的程序 */

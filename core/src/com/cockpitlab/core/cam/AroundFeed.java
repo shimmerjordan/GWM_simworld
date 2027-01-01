@@ -38,6 +38,10 @@ final class AroundFeed implements Rtp.Out {
     private volatile DatagramSocket s;
     private volatile Thread ear;
     private volatile Rtp rtp;
+    /** 这一次收在哪个端口；一共来了几个包，不认得的也算；第一个不认得的什么样 */
+    private volatile int port;
+    private volatile long came;
+    private volatile String odd;
     private long last;
     /** 一共收了多少张、多少字节；上一秒的速度 */
     private long frames, bytes, wasFrames, wasBytes, wasAt;
@@ -50,8 +54,11 @@ final class AroundFeed implements Rtp.Out {
 
     // ------------------------------------------------------------ 收
 
-    /** 开始在本机 at 这个地址上收，port 被占着就往后挪。返回用的是哪个端口 */
-    int listen(InetAddress at, int port) throws IOException {
+    /**
+     * 开始收，port 被占着就往后挪。返回用的是哪个端口。
+     * 和同款车上跑通过的一样，本机哪个地址上来的都收；home 是仪表系统的地址，不是那一段来的（热点、无线网）只数一数，不当画面。
+     */
+    int listen(final InetAddress home, int port) throws IOException {
         shut();
         // 上次收包的那个线程走完，端口才真的空出来
         if (ear != null) try { ear.join(500); } catch (InterruptedException e) { throw new IOException("已停止"); }
@@ -60,16 +67,15 @@ final class AroundFeed implements Rtp.Out {
             try {
                 x.setReceiveBufferSize(ROOM);
                 x.setSoTimeout(1000);
-                // 只收车里那条线上来的，热点和无线网上的进不来
-                x.bind(new InetSocketAddress(at, port + k));
+                x.bind(new InetSocketAddress(port + k));
             } catch (IOException e) {
                 x.close();
                 if (e instanceof BindException && k < 50) continue;
                 throw new IOException("收画面的端口开不了：" + e.getMessage());
             }
             final Rtp r = new Rtp(this);
-            synchronized (this) { rtp = r; s = x; }
-            Thread t = ear = new Thread(new Runnable() { @Override public void run() { hear(x, r); } }, "around-" + (i + 1));
+            synchronized (this) { rtp = r; s = x; this.port = port + k; came = 0; odd = null; }
+            Thread t = ear = new Thread(new Runnable() { @Override public void run() { hear(x, r, home.getAddress()); } }, "around-" + (i + 1));
             t.setDaemon(true);
             t.setPriority(8);
             t.start();
@@ -77,13 +83,13 @@ final class AroundFeed implements Rtp.Out {
         }
     }
 
-    /** 从收画面的端口往外发一个包。只有模拟器用得上，见 Around.start */
+    /** 从收画面的端口往外发一个字节，见 Around.tap */
     void knock(InetAddress to, int port) throws IOException {
         DatagramSocket x = s;
         if (x != null) x.send(new DatagramPacket(new byte[1], 1, to, port));
     }
 
-    private void hear(DatagramSocket x, Rtp r) {
+    private void hear(DatagramSocket x, Rtp r, byte[] home) {
         DatagramPacket p = new DatagramPacket(new byte[1 << 16], 1 << 16);
         boolean from = false;
         while (!x.isClosed()) {
@@ -98,11 +104,20 @@ final class AroundFeed implements Rtp.Out {
                 try { Thread.sleep(50); } catch (InterruptedException y) { return; }
                 continue;
             }
-            byte[] b = p.getData();
-            r.feed(b, p.getLength(), System.nanoTime() / 1000);
-            // 认准第一个发来的，别处来的系统就替我们挡掉了，收一个包也不用再新开内存。认的时候排着队的包会被扔掉，所以挑一张刚收完、下一张还没来的空当
-            if (!from && b[1] < 0) try { x.connect(p.getSocketAddress()); from = true; } catch (IOException | RuntimeException e) { /* 认不了就都收 */ }
+            byte[] b = p.getData(), who = p.getAddress().getAddress();
+            int n = p.getLength();
+            came++;
+            boolean near = who.length == home.length && who[0] == home[0] && who[1] == home[1];
+            if (odd == null && !(near && Rtp.like(b, n))) odd = p.getAddress().getHostAddress() + ":" + p.getPort() + " 发来 " + n + " 字节，开头 " + hex(b, Math.min(16, n));
+            // 认准第一个发来画面的，别处来的系统就替我们挡掉了，收一个包也不用再新开内存。认的时候排着队的包会被扔掉，所以挑一张刚收完、下一张还没来的空当
+            if (near && r.feed(b, n, System.nanoTime() / 1000) && !from && b[1] < 0) try { x.connect(p.getSocketAddress()); from = true; } catch (IOException | RuntimeException e) { /* 认不了就都收 */ }
         }
+    }
+
+    private static String hex(byte[] b, int n) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < n; i++) s.append(i == 0 ? "" : " ").append(Character.forDigit(b[i] >> 4 & 15, 16)).append(Character.forDigit(b[i] & 15, 16));
+        return s.toString();
     }
 
     /** 不收了。手上的画面也扔掉 */
@@ -115,8 +130,16 @@ final class AroundFeed implements Rtp.Out {
         fps = kbps = 0;
     }
 
-    /** 这一次一共收到几个包 */
+    int port() { return port; }
+
+    /** 这一次一共来了几个包，不认得的也算 */
+    long came() { return came; }
+
+    /** 其中认得的有几个 */
     long packets() { Rtp r = rtp; return r == null ? 0 : r.packets; }
+
+    /** 第一个不认得的包：谁发来的，多大，开头是什么。没有就是 null */
+    String odd() { return odd; }
 
     // ------------------------------------------------------------ 分
 
@@ -169,6 +192,6 @@ final class AroundFeed implements Rtp.Out {
 
     Map<String, Object> state() {
         Rtp r = rtp;
-        return Json.map("fps", fps, "kbps", kbps, "first", first < 0 ? null : first, "lost", r == null ? 0 : r.lost, "dropped", r == null ? 0 : r.dropped);
+        return Json.map("fps", fps, "kbps", kbps, "first", first < 0 ? null : first, "lost", r == null ? 0 : r.lost, "dropped", r == null ? 0 : r.dropped, "port", port, "came", came);
     }
 }

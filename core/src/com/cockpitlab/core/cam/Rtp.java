@@ -43,25 +43,28 @@ final class Rtp {
 
     Rtp(Out out) { this.out = out; }
 
-    /** b 里从头开始的 n 个字节是一个包。us 是本机现在的微秒 */
-    void feed(byte[] b, int n, long us) {
-        if (n < 13 || (b[0] & 0xC0) != 0x80) return;
+    /** 看着像不像一个 RTP 包 */
+    static boolean like(byte[] b, int n) { return n >= 13 && (b[0] & 0xC0) == 0x80; }
+
+    /** b 里从头开始的 n 个字节是一个包。us 是本机现在的微秒。返回收下了没有：不是 RTP 的、上一个录像程序发的不收 */
+    boolean feed(byte[] b, int n, long us) {
+        if (!like(b, n)) return false;
         int id = (b[8] & 255) << 24 | (b[9] & 255) << 16 | (b[10] & 255) << 8 | b[11] & 255, seq = (b[2] & 255) << 8 | b[3] & 255;
         if (on && id != ssrc) {
             // 上一个录像程序还没停干净时，两边会混着来
-            if (us - heard < JUMP) return;
+            if (us - heard < JUMP) return false;
             on = false;
         }
         if (!on) { on = true; ssrc = id; next = seq; timed = false; cut(); forget(); }
         heard = us;
         packets++;
         int d = (short) (seq - next);
-        if (d < 0) return;
-        if (d == 0) { take(b, n, us); next = next + 1 & 0xffff; drain(us); return; }
+        if (d < 0) return true;
+        if (d == 0) { take(b, n, us); next = next + 1 & 0xffff; drain(us); return true; }
         if (d < AHEAD) {
             if (waiting == 0) since = us;
             keep(seq, b, n);
-            if (us - since < PATIENT) return;
+            if (us - since < PATIENT) return true;
         } else forget();
         // 等不来了：从手上最早的那个接着往下
         int to = seq;
@@ -70,6 +73,7 @@ final class Rtp {
         next = to;
         cut();
         if (waiting == 0) { take(b, n, us); next = next + 1 & 0xffff; } else drain(us);
+        return true;
     }
 
     private void keep(int seq, byte[] b, int n) {
