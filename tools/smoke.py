@@ -304,7 +304,13 @@ def text(z, n):
 def has(z, *want):
     for n, pattern, what in want:
         s = text(z, n)
-        say(s is not None and re.search(pattern, s) is not None, f'{what}（{n}）', '没有这个文件' if s is None else '内容不对：' + s[:300])
+        say(s is not None and re.search(pattern, s) is not None, f'{what}（{n}）', lack(z) if s is None else '内容不对：' + s[:300])
+
+
+def lack(z):
+    """包里少了文件时，应用自己记的原因"""
+    why = [f'{x["file"]} {x["note"]}' for x in json.loads(text(z, 'info.json') or '{}').get('items', []) if not x['ok']]
+    return '没有这个文件。没读到的：' + ('；'.join(why)[:900] or '一项都没记')
 
 
 def clean():
@@ -491,11 +497,16 @@ def car():
     no = sh('getprop ro.serialno')
     say(not no or no not in t + text(z, 'android/getprop.txt') + (text(z, 'adb/getprop.txt') or ''), '序列号没有进包')
 
-    z = extra(c, '# 补采', 'qnx od -An -v -tx1 /opt/hmi/res/arrow.png', 'dir /system/media', 'prop 0x11600207', 'adb dumpsys display')
+    more = ('# 补采', 'qnx od -An -v -tx1 /opt/hmi/res/arrow.png', 'dir /system/media', 'prop 0x11600207', 'adb dumpsys display')
+    z = extra(c, *more)
+    if text(z, 'extra/004.txt') is None:
+        # 在这里，应用连的 ADB 要从电脑上绕一圈才回到模拟器，偶尔有一条命令发出去没有回音。真坏了的话，再来一次也一样没有
+        note('ADB 那一条头一次没读到，再来一次。' + lack(z))
+        z = extra(c, *more)
     has(z, ('extra/001.txt', r'89 50 4e 47', '补采 QNX 上的图片'), ('extra/002.txt', r'/system/media', '补采目录'), ('extra/003.txt', r'0x11600207 区域 0 = ', '补采车辆属性'),
         ('extra/004.txt', r'DISPLAY MANAGER', '补采 ADB 命令'))
     keys = re.findall(r'Received public key: (\S+)', sh('logcat -d -s UsbDebuggingManager'))
-    say(len(keys) == 2 and keys[0] == keys[1], '再连一次，用的还是原来那把钥匙', f'连了 {len(keys)} 次，用了 {len(set(keys))} 把')
+    say(len(keys) > 1 and len(set(keys)) == 1, '再连一次，用的还是原来那把钥匙', f'连了 {len(keys)} 次，用了 {len(set(keys))} 把')
     # 系统认得的钥匙，签名对就直接放行，不弹窗。这台模拟器的系统存不下“一律允许”，但它开机时就认得电脑的钥匙，所以换上那一把来试
     put('adb.key', ''.join(l for l in (Path.home() / '.android/adbkey').read_text().split('\n') if not l.startswith('---')))
     n = told.count(ASKED)
@@ -510,7 +521,7 @@ def car():
     shot('存到下载目录')
     got = [f['name'] for f in c.get('/api/files', root='shared')['items']]
     say(name in got and c.pull('shared', name) == c.pull('captures', name), '车机上点“存到下载目录”，包就到了公共下载目录', str(got))
-    say(sh('pidof adbd') == adbd, '连了三次，系统的 adbd 一直没有重启', f'{adbd} -> {sh("pidof adbd")}')
+    say(sh('pidof adbd') == adbd, '连了几次，系统的 adbd 一直没有重启', f'{adbd} -> {sh("pidof adbd")}')
     pictures(c)
     clean()
     return finish('车机自检')

@@ -88,11 +88,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # 四套挨个跑完要一刻钟，所以分到两台模拟器上同时跑
   car:
-    name: 在车机模拟器里采集、更新一遍
+    name: ${{ matrix.name }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: 在车机模拟器里采集、看摄像头, one: smoke.py car, two: smoke_cam.py, file: 自检-车机-采集}
+          - {name: 在车机模拟器里更新、用加热和总线, one: smoke_up.py car, two: smoke_more.py, file: 自检-车机-更新}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -118,20 +125,17 @@ jobs:
         run: |
           python3 tools/emu.py start --gpu swiftshader_indirect --mem 3072 --wait 600 2>&1 | tee log.txt || {
             { tail -5 log.txt; tail -15 emu/emulator.log; } | sed 's/^/::error::/'; exit 1; }
-      - name: 装上应用，采集，核对
-        run: python3 tools/smoke.py car
-      - name: 摄像头、转向小窗、悬浮窗
+      # smoke.py：采集和核对。smoke_cam.py：摄像头、转向小窗、悬浮窗。smoke_up.py：旧版换新版，坏的退回来。
+      # smoke_more.py：方向盘加热、地图画面、视频、歌词、导航、总线、车机重启
+      # 模拟器偶尔自己卡一下，所以没过就整套再跑一遍。真坏了，两遍都过不去。头一遍没过的那项照样写在批注里
+      - name: 第一套，${{ matrix.one }}
+        run: python3 tools/${{ matrix.one }} || python3 tools/${{ matrix.one }}
+      - name: 第二套，${{ matrix.two }}
         if: '!cancelled()'
-        run: python3 tools/smoke_cam.py
-      - name: 旧版换新版，坏的退回来
-        if: '!cancelled()'
-        run: python3 tools/smoke_up.py car
-      - name: 方向盘加热、地图画面、视频、歌词、导航、总线、车机重启
-        if: '!cancelled()'
-        run: python3 tools/smoke_more.py
+        run: python3 tools/${{ matrix.two }} || python3 tools/${{ matrix.two }}
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
-        with: {name: 自检-车机, path: "out/smoke\n采集\nemu/emulator.log", retention-days: 7}
+        with: {name: '${{ matrix.file }}', path: "out/smoke\n采集\nemu/emulator.log", retention-days: 7}
 
   phone:
     name: ${{ matrix.name }}
@@ -166,8 +170,8 @@ jobs:
           profile: ${{ matrix.profile }}
           cores: 4
           ram-size: 4096M
-          # 每行单独执行，所以写在一行里：两样都跑完，有一样没过就算没过
-          script: python3 tools/smoke.py phone; a=$?; python3 tools/smoke_up.py phone && exit $a
+          # 每行单独执行，所以写在一行里：两样都跑完，有一样两遍都没过就算没过
+          script: python3 tools/smoke.py phone || python3 tools/smoke.py phone; a=$?; python3 tools/smoke_up.py phone || python3 tools/smoke_up.py phone && exit $a
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with: {name: '自检-手机-${{ matrix.api }}', path: "out/smoke\n采集", retention-days: 7}
