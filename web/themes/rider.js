@@ -1,7 +1,7 @@
-/* 夜骑：雨夜的霓虹街。车越快雨越斜、光带越长；开车灯，摩托的灯也亮；踩油门，霓虹更亮 */
+/* 夜骑：雨夜的霓虹街。背景动起来时，车越快雨越斜、光带越长；开车灯，摩托的灯也亮；踩油门，霓虹更亮 */
 'use strict';
 Theme('rider', Object.assign(skinned('arc'), {
-  name: '夜骑', tip: '雨夜霓虹，车越快雨越斜', color: '#25d8ff',
+  name: '夜骑', tip: '雨夜的霓虹街', color: '#25d8ff',
   wall: {
     pic: 'wall.webp', map: 'map.webp', glow: 'glow.webp', pan: .018, over: .028, focus: .5, eye: [.525, .575],
     set() { return [this.eye[0], this.eye[1], 0, 0]; },

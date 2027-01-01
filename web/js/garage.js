@@ -6,7 +6,7 @@ const call = o => fetch('/call', {method: 'POST', body: JSON.stringify(o)}).then
 let car = null, raw = null, key = '', sel = new Set(), back = [], only = '', busy = 0, shift = [0, 0, 0], lend = null, mark = null, opt = {flip: false, length: 0}, tpl = {name: '', credit: '', link: '', tail: '', paint: '#e9ebee'}, note = '';
 new EventSource('/sim/here');      // 让仿真器知道还有人在用，不要自己退出
 const cv = $('#c'), view = Car3D(cv, {}), test = {}, need = ['doorFL', 'doorFR', 'doorRL', 'doorRR', 'tail', 'hood', 'wheel'];
-Object.assign(view.look, {sky: '#5b7188', hor: '#d3dee8', gnd: '#20262c', keyDir: [-.45, .8, .4], box: 1.4, g: [0, 0, 1, 0], c0: '#1a1f24', c1: '#f3f6f9', c2: '#33383e', fade: [6, 24, .8, 1], reflect: 0});
+Object.assign(view.look, {sky: '#5b7188', hor: '#d3dee8', gnd: '#20262c', keyDir: [-.45, .8, .4], box: 1.4});
 
 /* ---------------------------------------------------------------- 打开 */
 async function open(ab, name) {

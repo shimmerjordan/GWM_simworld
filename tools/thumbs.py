@@ -15,7 +15,7 @@ CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 MEDIA, AT = 'web/art/photo/scene.webp', {'coast': 41, 'kart': 26, 'block': 26, 'suit': 44}
 # 原厂画面垫在底下，地图和摄像头的位置画个样子：真的画面在车上是系统贴上去的，这里没有
 UNDER = r'''(() => { const hud = /s=hud/.test(location.search), W = hud ? 480 : 1920, H = hud ? 240 : 720, st = window.stage, D = st.D || Live.D, put = z => { const c = document.createElement('canvas'); c.width = W; c.height = H; c.style.cssText = 'position:absolute;left:0;top:0;z-index:' + z; document.body.appendChild(c); return c.getContext('2d'); };
-  const b = st.board, s = Factory.from(D), g = put(-1); if (hud) { Factory.road(g, W, H, null, 0); Factory.hudOver(put(50), s); } else if (b.items.length || st.th && st.th.partial) Factory.clusterUnder(g, s);
+  Factory.use(st.set); const b = st.board, s = Factory.from(D), g = put(-1); if (hud) { Factory.road(g, W, H, null, 0); Factory.hudOver(put(50), s); } else if (b.items.length || st.th && st.th.partial) Factory.clusterUnder(g, s);
   for (const {q} of b.items) if (q.k === 'map' || q.k === 'cam') { const g = put(q.k === 'cam' ? 49 : -1); g.save(); P2.rr(g, q.x, q.y, q.w, q.h, 6); g.clip(); g.translate(q.x, q.y); if (q.k === 'map') {
       const m = Math.max(q.w, q.h) / 100; g.fillStyle = '#e9edf0'; g.fillRect(0, 0, q.w, q.h); g.fillStyle = '#cfe6cf'; g.fillRect(q.w * .62, 0, q.w * .4, q.h * .34); g.fillStyle = '#bfdcf0'; g.fillRect(0, q.h * .72, q.w * .3, q.h * .3); g.lineCap = 'round';
       const l = (p, w, c) => { g.beginPath(); p.forEach((k, i) => g[i ? 'lineTo' : 'moveTo'](k[0] * q.w, k[1] * q.h)); g.strokeStyle = c; g.lineWidth = w * m; g.stroke(); }; for (const p of [[[-.1, .3], [1.1, .22]], [[.24, -.1], [.3, 1.1]], [[.8, -.1], [.74, 1.1]], [[-.1, .66], [1.1, .58]], [[-.1, .92], [1.1, .86]]]) { l(p, 5, '#c9d0d6'); l(p, 3.6, '#fff'); }
@@ -65,7 +65,8 @@ def wanted():
     themes = [p.stem for p in sorted((ROOT / 'web/themes').glob('*.js'))]
     for t in themes: yield t, 1920, 720, f's=cluster&theme={t}'
     for which, i in re.findall(r"add\('(cluster|hud)', '(\w+)'", (ROOT / 'web/js/templates.js').read_text(encoding='utf-8')):
-        yield (('hud-' if which == 'hud' else 'set-') + i, *((480, 240) if which == 'hud' else (1920, 720)), f's={which}&{which}={i}&theme=offroad&map=1&media=a.webp')
+        for name in ('hud-' + i, f'hud-{i}-mid') if which == 'hud' else ('set-' + i,):
+            yield (name, *((480, 240) if which == 'hud' else (1920, 720)), f's={which}&{which}={i}&theme=offroad&map=1&media=a.webp')
 
 
 def main():
@@ -83,6 +84,9 @@ def main():
             if only and name not in only: continue
             t.call('Emulation.setDeviceMetricsOverride', width=w, height=h, deviceScaleFactor=1, mobile=False); t.call('Page.navigate', url=f'http://127.0.0.1:{srv.server_address[1]}/web/out.html?{q}&demo=drive&at={AT.get(name, 26)}&shot=1'); t0 = time.time()
             while time.time() - t0 < 20 and not t.js('!!(window.stage&&stage.boot>=1&&document.fonts.status!=="loading")'): time.sleep(.1)
+            t.js('document.fonts.load("700 50px " + F.orb) && 0')  # 原厂的字只画一次，字体要先到
+            # 原厂 HUD 只留车速和限速时的大排法
+            if name.endswith('-mid'): t.js('stage.config(Object.assign({}, stage.set, {hudMid: true}))')
             time.sleep(2.2 if w > 480 else .6); t.js(UNDER); time.sleep(.2)
             im = Image.open(io.BytesIO(base64.b64decode(t.call('Page.captureScreenshot', format='png')['data']))).convert('RGB').resize((480, 180) if w > 480 else (384, 192), Image.LANCZOS); f = OUT / f'{name}.webp'; im.save(f, quality=84, method=6)
             print(f'{name} {f.stat().st_size // 1024} KB', t.js("(window.stage&&(stage.glError||stage.wallError))||document.getElementById('e').textContent") or '', flush=True)

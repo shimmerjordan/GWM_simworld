@@ -7,9 +7,8 @@
   const WIN = [[700, 122], [1214, 122], [1312, 214], [1312, 470], [1232, 572], [682, 572], [602, 470], [602, 214]];
   Theme('offroad', {
     name: '越野', tip: '铸铝表圈、戈壁黄昏，带坡度和三把锁', color: '#ff9a2e', frame: 'frame.webp', scene: {x: 507, y: 60, w: 900, h: 560}, window: {x: 602, y: 122, w: 712, h: 450},
-    car: {box: [602, 122, 712, 450], look: {sky: '#7b88a8', hor: '#e9cfae', gnd: '#6b4a34', key: '#ffe0bd', keyDir: [-.75, .45, .35], box: .8, g: [5, 0, 1, 0], c0: '#b06d3c', c1: '#6b3d20', c2: '#d79a62', fade: [5, 34, .55, .96], shadow: 1, other: '#8b8378'},
-      cam: {drive: {pitch: .15, dist: 15, at: [0, 1.0, -3], fov: .53, hor: .46}, park: {hor: .45}}},
-    props: {gap: 6, far: 90, dense: .7, fog: '#e8b487', haze: .8, list: [{u: 0, v: 0, w: 256, h: 256, m: 1.5, x: [4.4, 16], flip: 1}, {u: 256, v: 0, w: 256, h: 256, m: .9, x: [3.6, 14], flip: 1}, {u: 512, v: 0, w: 256, h: 256, m: 2.6, x: [7, 22], flip: 1}, {u: 768, v: 0, w: 256, h: 256, m: .7, x: [3.4, 12], flip: 1}]},
+    need: ['tilt', 'gps'],
+    car: {box: [602, 122, 712, 450], look: {sky: '#7b88a8', hor: '#e9cfae', gnd: '#6b4a34', key: '#ffe0bd', keyDir: [-.75, .45, .35], box: .8}, cam: {yaw: .42, pitch: .15, away: 3.4, fov: .43, hor: .45}},
     base(g, D) {
       P2.segs(g, L[0], L[1], 172, 181, A0, pw(0), 14, .8, () => '#1d4b39'); P2.segs(g, L[0], L[1], 172, 181, pw(0), A1, 34, .8, (i, k) => k > .8 ? '#5a231b' : '#4b3417'); P2.segs(g, R[0], R[1], 172, 181, A0, A1, 50, .8, (i, k) => k > .6 ? '#5a231b' : '#4b3417');
       P2.ticks(g, L[0], L[1], 158, 169, A0, A1, 35, 1.4, 'rgba(255,255,255,.35)', 5); P2.ticks(g, L[0], L[1], 153, 169, A0, A1, 7, 3, TX); P2.ticks(g, R[0], R[1], 158, 169, A0, A1, 40, 1.4, 'rgba(255,255,255,.35)', 4); P2.ticks(g, R[0], R[1], 153, 169, A0, A1, 10, 3, TX);
@@ -32,11 +31,10 @@
       if (D.warn.length) { P2.icon(g, 'warn', 700, 619, 22, RD); P2.t(g, D.warn.slice(0, 3).join('   '), 957, 620, 22, '#ffd9d2', {max: 470}); }
       else { P2.t(g, D.clock, 726, 620, 23, TX); P2.t(g, D.air, 806, 620, 19, DM, {max: 86}); P2.t(g, '总续航 ' + P2.n(D.range) + ' km', 957, 620, 22, TX); P2.t(g, D.acc.on ? '巡航 ' + P2.n(D.acc.set) : '海拔 ' + P2.n(D.alt) + ' m', 1150, 620, 20, D.acc.on ? GR : DM); }
     },
-    fast(g, D, S) {
-      const p = D.pw.p, a = pw(p), z = pw(0), v = D.spdF; if (D.pw.on) { if (p < 0) P2.segs(g, L[0], L[1], 172, 181, A0, z, 14, .8, (i, k) => A0 + (z - A0) * k >= a ? GR : 0); else P2.segs(g, L[0], L[1], 172, 181, z, A1, 34, .8, (i, k) => z + (A1 - z) * k <= a ? k > .8 ? RD : OR : 0); }
-      P2.segs(g, R[0], R[1], 172, 181, A0, A1, 50, .8, (i, k) => k * 200 <= v ? k > .6 ? RD : OR : 0); needle(g, 'ofL', L, D.pw.on ? a : z, p < 0 ? GR : OR); needle(g, 'ofR', R, spd(v), D.over ? RD : OR); P2.big(g, 'ofS', D.kmh, 1531, 340, 78, D.over ? '#ff6a52' : '#ffffff', {max: 150}); if (D.pw.on) P2.t(g, D.pw.text, 383, 442, 19, p < 0 ? GR : DM);
-      if (S.mapped) return;
-      if (S.view !== 'drive') P2.tilt(g, D, {x: 957, y: 340, r: 205, dx: 252, col: '#ffffff', hot: OR}); if (!S.nav()) P2.compass(g, D, 957, 158, 340, '#ffffff', OR, {size: 17});
-    }
+    fast: [
+      {box: [193, 166, 380, 380], key: D => D.pw.text + '|' + (D.pw.on ? P2.step(pw(D.pw.p), .25) : ''), draw(g, D) { const p = D.pw.p, a = pw(p), z = pw(0); if (D.pw.on) { if (p < 0) P2.segs(g, L[0], L[1], 172, 181, A0, z, 14, .8, (i, k) => A0 + (z - A0) * k >= a ? GR : 0); else P2.segs(g, L[0], L[1], 172, 181, z, A1, 34, .8, (i, k) => z + (A1 - z) * k <= a ? k > .8 ? RD : OR : 0); P2.t(g, D.pw.text, 383, 442, 19, p < 0 ? GR : DM); } needle(g, 'ofL', L, D.pw.on ? a : z, p < 0 ? GR : OR); }},
+      {box: [1341, 166, 380, 380], key: D => [D.kmh, D.over, P2.step(spd(D.spdF), .25)].join(), draw(g, D) { const v = D.spdF; P2.segs(g, R[0], R[1], 172, 181, A0, A1, 50, .8, (i, k) => k * 200 <= v ? k > .6 ? RD : OR : 0); needle(g, 'ofR', R, spd(v), D.over ? RD : OR); P2.big(g, 'ofS', D.kmh, 1531, 340, 78, D.over ? '#ff6a52' : '#ffffff', {max: 150}); }},
+      P2.belt(957, 158, 340, '#ffffff', OR, {size: 17}, (D, S) => !S.mapped && !S.nav())
+    ].concat(P2.tilts({x: 957, y: 340, r: 205, dx: 252, col: '#ffffff', hot: OR}, (D, S) => !S.mapped && S.view !== 'drive'))
   });
 })();

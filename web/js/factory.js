@@ -27,9 +27,15 @@ const Factory = (function () {
     if (n.pos > 0) { g.strokeStyle = G; g.lineWidth = 4; g.lineCap = 'round'; for (const d of [-1, 1]) { g.beginPath(); g.arc(1744 + d * 5, 268, 8, d < 0 ? Math.PI / 2 : -Math.PI / 2, d < 0 ? -Math.PI / 2 : Math.PI / 2); g.stroke(); for (const y of [-7, 0, 7]) { g.beginPath(); g.moveTo(1744 + d * 17, 268 + y * .7); g.lineTo(1744 + d * 22, 268 + y); g.stroke(); } } }
     if (s.eng !== 2) P2.t(g, 'EV', 216, 568, 26, G, {f: F.cond}); g.fillStyle = DIM; for (const y of [507, 520, 533]) g.fillRect(1682, y, 38, 4); if (n.espOff > 0) P2.t(g, 'ESP 关', 1230, 81, 19, A, o);
   }
-  /* 开关：hudSw 总开关，hudDrv 辅助驾驶显示。总开关关了，车上连灯都可能灭掉，这里只把原厂的字拿走 */
+  /* 开关：hudSw 总开关，hudDrv 辅助驾驶显示，hudNavi 导航显示。总开关关了，车上连灯都可能灭掉，这里只把原厂的字拿走。
+     后两个都关掉，就只剩车速和限速，挪到中间。s.at 是这组字的中心，s.lay 是编辑时原厂的字要反过来挪。
+     平时的位置照 2026-12-29 的实拍，居中的照 2027-01-01 的：数字多高，数字和 km/h 的底、限速牌的圆心离中心多远，牌子多大。没有限速时牌子也在，写着横杠。
+     原厂的字很宽（Eurostile Extended），每个数字占一样宽。手头没有，用 Orbitron 横向拉宽；它的 0 带斜杠，用字母 O 代替 */
   function hudOver(g, s) {
-    if (!s || !s.on || !(s.in.hudSw > 0)) return; const n = s.in, C = '#eaf6ff'; P2.t(g, s.shown, 170, 106, 43, C, {f: F.cond, w: 600}); P2.t(g, 'km/h', 171, 131, 15, C, {f: F.cond, w: 500}); if (s.limit > 0) P2.limit(g, s.limit, 171, 164, 20, {bg: '#000', fg: '#fff'});
+    if (!s || !s.on || !(s.in.hudSw > 0)) return; const n = s.in, C = '#eaf6ff', mid = !(n.hudDrv > 0 || n.hudNavi > 0), at = mid ? s.at || [BOX.hudBoxX[0], BOX.hudBoxY[0]] : [170, 135], [h, a, b, c, r] = mid ? [36, -12.5, 5.5, 33, 19] : [32, -14, 2, 29, 20], x = at[0], y = at[1], t = '' + s.shown; if (s.lay) { g.translate(240, 120); g.scale(1 / s.lay[2], 1 / s.lay[2]); g.translate(-240 - s.lay[0], -120 - s.lay[1]); }
+    const wide = (q, dx, dy, size, k) => { g.save(); g.translate(x + dx, y + dy); g.scale(k, 1); P2.t(g, q, 0, 0, size, C, {f: F.orb, base: 'alphabetic'}); g.restore(); };
+    for (let i = 0; i < t.length; i++) wide(t[i] === '0' ? 'O' : t[i], (i - (t.length - 1) / 2) * h * 1.32, a, h / .72, 1.19); wide('km/h', 0, b, h * .49, 1.06);
+    g.beginPath(); g.arc(x + 2, y + c, r - 1.2, 0, TAU); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 2.4; g.strokeStyle = '#e0343a'; g.stroke(); P2.t(g, s.limit > 0 ? s.limit : '- -', x + 2, y + c + 1, s.limit > 99 ? 16 : 20, '#2a333c', o);
     if (n.hudDrv > 0) { g.strokeStyle = '#4db8ff'; g.lineWidth = 3; for (const d of [-1, 1]) { g.beginPath(); g.moveTo(309 + d * 26, 95); g.lineTo(309 + d * 48, 134); g.stroke(); } g.strokeStyle = C; g.lineWidth = 2.4; P2.rr(g, 299, 112, 21, 18, 4); g.stroke(); g.beginPath(); g.moveTo(301, 113); g.lineTo(304, 107); g.lineTo(315, 107); g.lineTo(318, 113); g.stroke(); if (n.acc > 0) { g.beginPath(); g.arc(300, 36, 4, 0, TAU); g.fillStyle = '#46d07c'; g.fill(); } }
   }
   /* 挡风玻璃外面的路，给 HUD 垫底：黑色的地方就是透明的 */
@@ -44,10 +50,19 @@ const Factory = (function () {
     for (let i = -N; i <= N; i++) { g.strokeStyle = i % 2 ? '#33424e' : '#46596a'; g.lineWidth = i % 2 ? 12 : 26; g.beginPath(); g.moveTo(i * B, -N * B); g.lineTo(i * B, N * B); g.moveTo(-N * B, i * B); g.lineTo(N * B, i * B); g.stroke(); } g.fillStyle = '#27343e'; for (let i = -N; i < N; i++) for (let j = -N; j < N; j++) { g.fillRect(i * B + 34, j * B + 34, 90, 80); g.fillRect(i * B + 146, j * B + 60, 70, 130); } g.restore();
     g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.strokeStyle = '#3d9bff'; g.lineWidth = 16 * k; g.lineCap = 'round'; g.beginPath(); g.moveTo(x + w / 2, y + h * .68); g.lineTo(x + w / 2, y + h * .3); g.lineTo(x + w * .74, y + h * .3); g.stroke(); g.translate(x + w / 2, y + h * .68); g.scale(k, k); P2.poly(g, [[0, -24], [17, 18], [0, 9], [-17, 18]]); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#1769c4'; g.lineWidth = 4; g.stroke(); g.restore();
   }
-  /* 中控页的预览没有虚拟车，从实时数据里凑出上面几个函数要的数 */
-  const LEV = {P: 0, D: 5, N: 6, R: 7, M: 8}, from = D => ({on: true, shown: D.spd || 0, kw: D.pwr || 0, odo: D.odo || 0, run: D.run, x: 0, y: D.run, heading: D.heading || 0, limit: D.limit || 0, eng: D.engOn ? 2 : 0, others: D.cars.map(c => [c.x, c.z]),
-    in: {lever: LEV[D.gear] || 0, soc: D.soc || 0, fuel: D.fuel || 0, belt: D.unbelt ? 1 : 0, hyb: Math.max(0, HYB.indexOf(D.hyb)), four: D.four === '4L' ? 4 : D.four === '4H' ? 3 : 2, mode: 0, pos: D.pos ? 1 : 0, espOff: D.espOff ? 1 : 0, hudSw: 1, hudDrv: 1, acc: 0}});
+  /* 中控页的预览没有虚拟车，从实时数据里凑出上面几个函数要的数。原厂 HUD 现在显示什么要看设置，用 use() 先说好；lay 是正在编辑，我们的画面不挪 */
+  let now = {}, lay = null; const use = (set, edit) => { now = set || {}; lay = edit ? [now.hudX || 0, now.hudY || 0, now.hudZoom || 1] : null; };
+  /* ink：画的时候字体到了没有。预览是数变了才重画，字体晚到的那一次也要算变了 */
+  const LEV = {P: 0, D: 5, N: 6, R: 7, M: 8}, from = D => ({on: true, ink: [F.orb, F.cond].map(f => document.fonts.check('700 20px ' + f)).join(), at: box(now), lay, shown: D.spd || 0, kw: D.pwr || 0, odo: D.odo || 0, run: D.run, x: 0, y: D.run, heading: D.heading || 0, limit: D.limit || 0, eng: D.engOn ? 2 : 0, others: D.cars.map(c => [c.x, c.z]),
+    in: {lever: LEV[D.gear] || 0, soc: D.soc || 0, fuel: D.fuel || 0, belt: D.unbelt ? 1 : 0, hyb: Math.max(0, HYB.indexOf(D.hyb)), four: D.four === '4L' ? 4 : D.four === '4H' ? 3 : 2, mode: 0, pos: D.pos ? 1 : 0, espOff: D.espOff ? 1 : 0, hudSw: 1, hudDrv: now.hudMid ? 0 : 1, hudNavi: now.hudMid ? 0 : 1, acc: 0}});
   /* 原厂在哪里写字：编辑时标出来。仪表上这些会盖住我们的画面，HUD 上也是 */
-  const KEEP = {cluster: [[400, 56, 262, 70, '灯'], [932, 56, 220, 40, '挡位'], [1318, 98, 60, 60, '限速'], [1716, 240, 54, 58, '示宽灯'], [188, 548, 60, 38, 'EV'], [1670, 494, 62, 54, '菜单']], hud: [[118, 87, 104, 52, '车速'], [150, 141, 43, 46, '限速'], [222, 93, 137, 43, '车道和前车'], [294, 31, 12, 11, '巡航']]};
-  return {EDGE, KEEP, clusterUnder, clusterOver, hudOver, road, map, from};
+  const KEEP = {cluster: [[400, 56, 262, 70, '灯'], [932, 56, 220, 40, '挡位'], [1318, 98, 60, 60, '限速'], [1716, 240, 54, 58, '示宽灯'], [188, 548, 60, 38, 'EV'], [1670, 494, 62, 54, '菜单']], hud: [[118, 87, 113, 52, '车速'], [150, 141, 43, 46, '限速'], [222, 93, 137, 43, '车道和前车'], [294, 31, 12, 11, '巡航']]};
+  /* HUD 上只剩车速和限速时，它们占的框，中心和宽高：[默认, 最小, 最大]，屏上的坐标。和 OemHud.java 一样 */
+  const BOX = {hudBoxX: [240, 190, 290], hudBoxY: [140, 70, 175], hudBoxW: [140, 80, 180], hudBoxH: [110, 60, 150]}, box = s => Object.keys(BOX).map(k => Math.max(BOX[k][1], Math.min(BOX[k][2], s[k] == null ? BOX[k][0] : s[k])));
+  /* 照现在的设置，原厂在哪里写字：[x, y, 宽, 高, 名字]，按排法里的坐标。HUD 可以整个挪动缩放，原厂的字不跟着动，所以反过来算 */
+  function zones(which, set) {
+    if (which !== 'hud') return KEEP[which]; const s = set || {}, b = box(s), z = s.hudZoom || 1;
+    return (s.hudMid ? [[b[0] - b[2] / 2, b[1] - b[3] / 2, b[2], b[3], '车速和限速']] : KEEP.hud).map(r => [(r[0] - (s.hudX || 0) - 240) / z + 240, (r[1] - (s.hudY || 0) - 120) / z + 120, r[2] / z, r[3] / z, r[4]]);
+  }
+  return {EDGE, BOX, zones, use, clusterUnder, clusterOver, hudOver, road, map, from};
 })();

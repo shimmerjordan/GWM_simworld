@@ -447,7 +447,8 @@ public final class VirtualCar {
         if (fresh("hud", hud)) {
             String s = ", NaviDisplaySwitch:" + (int) in("hudNavi") + ", PhoneDisplaySwitch:0, RotationLevel:9, HeightLevel:7, BrightnessLevel:8, DisplayTheme:1, Framework:" + (in("hudDrv") + in("hudNavi") == 0 ? 1 : 0) + ", ActualDisplayMode:1, OffRoadInfoSwitch:0, ExhibitionModSts:0";
             log.log(HUD, "HUD", "Broadcast settings to HMI. DisplaySwitch:" + (int) in("hudSw") + ", DriverDisplaySwitch:" + (int) in("hudDrv") + s);
-            log.log(HUD, "HUD", "Broadcast settings to IVI. DriverDisplaySwitch:" + (int) in("hudDrv") + s);
+            // 实车发给 IVI 的这一行，Framework 总是 0
+            log.log(HUD, "HUD", "Broadcast settings to IVI. DriverDisplaySwitch:" + (int) in("hudDrv") + s.replace("Framework:1", "Framework:0"));
             pro(6553607, (int) in("hudSw"));
         }
         boolean[] b = bsd();

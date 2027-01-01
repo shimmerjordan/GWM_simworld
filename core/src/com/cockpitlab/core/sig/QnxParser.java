@@ -454,6 +454,8 @@ public final class QnxParser {
             out.live("hudSw", val(s, " DisplaySwitch:", k));
             out.live("hudDrv", val(s, "DriverDisplaySwitch:", k));
             out.live("hudNavi", val(s, "NaviDisplaySwitch:", k));
+            // 1 是只在中间显示车速和限速。发给 IVI 的那一行总写 0，不能用
+            out.live("hudFw", val(s, "Framework:", k));
             return true;
         }
         k = s.indexOf("DriveMode, before:", p);

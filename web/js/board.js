@@ -59,10 +59,10 @@ function Board(host, S) {
     if (p.b) { const c = Math.min(w, h) * .16, m = L.hud ? 1 : 1.5; g.lineWidth = m; g.strokeStyle = P2.rgba(L.ac, .45); g.strokeRect(m / 2, m / 2, w - m, h - m); g.lineWidth = m * 2.4; g.strokeStyle = L.ac; g.beginPath(); for (const [x, y, a, b] of [[m, m, 1, 1], [w - m, m, -1, 1], [w - m, h - m, -1, -1], [m, h - m, 1, -1]]) { g.moveTo(x, y + b * c); g.lineTo(x, y); g.lineTo(x + a * c, y); } g.stroke(); }
     if (o.say) { const f = L.hud ? Math.min(13, h * .2) : Math.min(24, h * .1, w * .06); P2.icon(g, {map: 'road', media: 'note', cam: 'door', car3d: 'wheel'}[q.k], w / 2, h / 2 - f * 1.1, f * 1.7, L.dm); P2.t(g, o.say, w / 2, h / 2 + f * .9, f, L.dm, {max: w * .92}); }
   }
-  me.frame = function (D, t) {
-    const nat = me.under(), k = nat.map(n => [n.i, n.x, n.y, n.w, n.h, n.a, n.f, n.fs].join()).join(';'); if (k !== cutKey) { cutKey = k; all.forEach(o => { o.key = null; }); }
-    /* 一秒全查一遍；平时只看会动的 */
-    for (const o of all) { if (o.bad) continue; let n; try { n = o.kind === 'live' ? (o.say || '') + (o.fake ? o.stamp || '' : '') : o.d.key ? o.d.key(D, o.q.p || {}, me.stage || S) : ''; } catch (e) { fail(o, e); continue; } if (n === o.key) continue; o.key = n; if (o.kind === 'live' && !o.say && !o.fake && !(o.q.p && o.q.p.b)) { if (!o.blank) { o.blank = 1; o.cv.getContext('2d').clearRect(0, 0, o.q.w, o.q.h); if (o.view.push) o.view.push(); } continue; } o.blank = 0; paint(o, D, nat); slow++; }
+  /* 返回这一次画了几个 */
+  me.frame = function (D) {
+    const n0 = slow; const nat = me.under(), k = nat.map(n => [n.i, n.x, n.y, n.w, n.h, n.a, n.f, n.fs].join()).join(';'); if (k !== cutKey) { cutKey = k; all.forEach(o => { o.key = null; }); }
+    for (const o of all) { if (o.bad) continue; let n; try { n = o.kind === 'live' ? (o.say || '') + (o.fake ? o.stamp || '' : '') : o.d.key ? o.d.key(D, o.q.p || {}, me.stage || S) : ''; } catch (e) { fail(o, e); continue; } if (n === o.key) continue; o.key = n; if (o.kind === 'live' && !o.say && !o.fake && !(o.q.p && o.q.p.b)) { if (!o.blank) { o.blank = 1; o.cv.getContext('2d').clearRect(0, 0, o.q.w, o.q.h); if (o.view.push) o.view.push(); } continue; } o.blank = 0; paint(o, D, nat); slow++; } return slow - n0;
   };
   me.flush = () => { all.forEach(o => { o.key = null; }); };
   me.show = on => { layer.style.display = on ? '' : 'none'; };

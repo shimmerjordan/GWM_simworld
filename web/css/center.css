@@ -25,7 +25,7 @@
 .card .cut{flex:none;width:.58rem;height:.58rem;margin-right:-.16rem;border:0;background:none;color:var(--t3);padding:.18rem;cursor:pointer}.card .cut svg{display:block;width:.22rem;height:.22rem}
 .card .none{position:absolute;left:0;top:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;color:var(--t2);font-size:.24rem}
 .cap{margin:.26rem .04rem .02rem;font-size:.26rem;color:var(--t2);font-weight:500}
-.seg.top{margin-bottom:.06rem}.line{padding:.08rem 0}.line>label{display:block;color:var(--t2);font-size:.24rem;padding:.04rem 0 .1rem}
+.seg.top{margin-bottom:.06rem}.fit .seg button{flex:1 1 auto}.line{padding:.08rem 0}.line>label{display:block;color:var(--t2);font-size:.24rem;padding:.04rem 0 .1rem}
 .sld{display:flex;align-items:center}.sld>label{flex:none;width:1.1rem;color:var(--t2);font-size:.25rem}.sld>output{flex:none;width:.96rem;text-align:right;font-size:.25rem}
 .note{color:var(--t2);font-size:.24rem;padding:.08rem 0}.no{color:var(--no)!important}.empty{margin:.6rem 0;text-align:center;color:var(--t2)}
 .dots{display:flex;flex-wrap:wrap;margin:.04rem -.07rem .08rem}.dots i{width:.68rem;height:.68rem;border-radius:50%;margin:.07rem;box-shadow:inset 0 0 0 .02rem rgba(255,255,255,.18);cursor:pointer}.dots i.on{box-shadow:0 0 0 .04rem var(--s2),0 0 0 .08rem var(--ac)}

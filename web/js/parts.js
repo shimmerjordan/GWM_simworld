@@ -1,5 +1,6 @@
 /* 自绘画面用的组件。每个组件一个 draw(g, w, h, D, L, p, S)，左上角是 (0,0)，多大都要排得下。
    key() 返回的字串变了才重画，所以会动的数要先取整。L 是样式（颜色、字体），p 是这个组件自己的选项。
+   need 是取起来费事的数里用到哪几个：rpm pedal throttle torque steer tilt gps，车机只取现在用得到的。pw 是画了动力表。
    {name 名字, cat 分类, size {c: 仪表上的默认大小, h: HUD 上的}, styles [[编号, 名字]], opts 额外的选项, live 由别处画的（地图、图片视频、摄像头、三维车）} */
 'use strict';
 const STYLES = {
@@ -72,13 +73,13 @@ const Parts = (function () {
       const s = sty(this, p), o = {text: D.kmh, unit: 'km/h', k: D.spdF / 200, col: D.over ? L.bad : L.tx, marks: [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], sub: 4, hot: .6}; how[s](g, w, h, L, o, S);
       if (p.limit && D.limit) { const r = Math.min(w, h) * .115; P2.limit(g, D.limit, w - r * 1.1, r * 1.1, r, L.hud ? {bg: '#000', fg: '#fff'} : null); }
     }});
-  def('power', {name: '动力', cat: '驾驶', size: {c: [360, 300], h: [150, 28]}, styles: [['bar', '横条'], ['arc', '弧条'], ['dial', '指针表'], ['num', '数字']],
+  def('power', {pw: 1, name: '动力', cat: '驾驶', size: {c: [360, 300], h: [150, 28]}, styles: [['bar', '横条'], ['arc', '弧条'], ['dial', '指针表'], ['num', '数字']],
     key: (D, p, S) => [D.pw.id, D.pw.name, D.pw.text, Math.round(D.pw.p * 2), (S.sweep || 0).toFixed(2)].join(),
     draw(g, w, h, D, L, p, S) { const M = D.pw, rpm = M.id === 'rpm', z = rpm ? 0 : K2.pos(0), k = M.on ? rpm ? M.k : K2.pos(M.p) : z; how[sty(this, p)](g, w, h, L, {text: M.text, unit: M.u, name: M.name, k, z, marks: rpm ? M.marks.slice(2) : M.marks, sub: 5, hot: rpm ? .8 : .86, wide: rpm ? '8888' : '888', col: !rpm && M.p < -.5 ? L.ok : L.tx}, S); }});
-  def('rpm', {name: '转速', cat: '驾驶', size: {c: [360, 110], h: [110, 34]}, styles: [['bar', '横条'], ['num', '数字'], ['arc', '弧条'], ['dial', '指针表']],
+  def('rpm', {need: ['rpm'], name: '转速', cat: '驾驶', size: {c: [360, 110], h: [110, 34]}, styles: [['bar', '横条'], ['num', '数字'], ['arc', '弧条'], ['dial', '指针表']],
     key: (D, p, S) => [D.rpmReal, D.rpmEst == null ? '' : Math.round(D.rpmEst / 20), (S.sweep || 0).toFixed(2)].join(),
     draw(g, w, h, D, L, p, S) { how[sty(this, p)](g, w, h, L, {text: K2.rpm(D), unit: 'rpm', name: D.rpmReal ? '转速' : '估算转速', k: (D.rpmEst || 0) / 6500, marks: [0, 1, 2, 3, 4, 5, 6], sub: 5, hot: .85, wide: '8888'}, S); }});
-  def('pedal', {name: '油门', cat: '驾驶', size: {c: [360, 110], h: [110, 34]}, styles: [['bar', '横条'], ['num', '数字'], ['arc', '弧条'], ['dial', '指针表']],
+  def('pedal', {need: ['pedal'], name: '油门', cat: '驾驶', size: {c: [360, 110], h: [110, 34]}, styles: [['bar', '横条'], ['num', '数字'], ['arc', '弧条'], ['dial', '指针表']],
     key: (D, p, S) => [D.pedal == null ? '' : Math.round(D.pedalF), (S.sweep || 0).toFixed(2)].join(),
     draw(g, w, h, D, L, p, S) { how[sty(this, p)](g, w, h, L, {text: D.pedal == null ? '--' : num(D.pedalF), unit: '%', name: '油门', k: D.pedalF / 100, marks: [0, 20, 40, 60, 80, 100], sub: 4, hot: .9, wide: '100'}, S); }});
   def('gear', {name: '挡位', cat: '驾驶', size: {c: [220, 170], h: [76, 60]}, styles: [['mode', '挡位和模式'], ['big', '只要挡位'], ['row', '一排']],
@@ -96,20 +97,9 @@ const Parts = (function () {
       if (!D.limit) return; const c = D.nav.cam != null && D.nav.cam < 2000 && h > 40, r = Math.min(w * .48, (c ? h * .78 : h) * .48); P2.limit(g, D.limit, w / 2, r * 1.04, r, L.hud ? {bg: D.over ? '#c01818' : '#000', fg: '#fff'} : D.over ? {bg: '#ffd9d4', fg: '#c01212'} : null);
       if (c) Z(g, L, '拍照 ' + P2.dist(D.nav.cam), w / 2, h * .91, Math.min(h * .15, w * .17), L.tx, {max: w});
     }});
-  def('radar', {name: '周围车辆', cat: '驾驶', size: {c: [420, 320], h: [150, 100]},
-    key: D => D.cars.map(c => c.x.toFixed(1) + ',' + c.z.toFixed(1) + ',' + c.a.toFixed(1)).join(';') + '|' + D.lane.curve.toFixed(4) + D.lane.l + D.lane.r + D.acc.on + D.acc.set + D.bsdL + D.bsdR + (D.run % 9).toFixed(1),
-    draw(g, w, h, D, L) {
-      const y0 = h * .14, cx = w / 2, sc = z => 6.5 / (z + 6.5), px = (x, z) => cx + (x + D.lane.curve * z * z) * w * .155 * sc(z), py = z => y0 + (h * .93 - y0) * sc(z), seg = (x, dash, col, wd) => { for (let z = dash ? -(D.run % 9) : 0; z < 70; z += dash ? 9 : 5) { const a = Math.max(0, z), b = Math.min(70, z + (dash ? 4 : 5)); if (b <= 0) continue; g.beginPath(); g.moveTo(px(x, a), py(a)); g.lineTo(px(x, b), py(b)); g.lineWidth = Math.max(1, w * wd * sc((a + b) / 2)); g.strokeStyle = col; g.stroke(); } };
-      seg(-5.4, 0, P2.rgba(L.tx, .3), .006); seg(5.4, 0, P2.rgba(L.tx, .3), .006); seg(-1.8, 1, D.lane.l ? L.ac : L.dm, .012); seg(1.8, 1, D.lane.r ? L.ac : L.dm, .012);
-      for (const [on, x] of [[D.bsdL, -3.6], [D.bsdR, 3.6]]) if (on) { g.beginPath(); g.moveTo(px(x - 1.6, 0), py(0)); g.lineTo(px(x + 1.6, 0), py(0)); g.lineTo(px(x + 1.6, 9), py(9)); g.lineTo(px(x - 1.6, 9), py(9)); g.closePath(); g.fillStyle = P2.rgba(L.bad, .45); g.fill(); }
-      const box = (x, z, c, a, t) => { const k = sc(z), q = w * .155 * k * (t ? 2.5 : 1.9), hh = q * (t ? 1.15 : .74), X = px(x, z), Y = py(z); g.globalAlpha = a; P2.rr(g, X - q / 2, Y - hh, q, hh, q * .16); g.fillStyle = L.hud ? '#000' : '#1b232c'; g.fill(); g.lineWidth = Math.max(1, q * .05); g.strokeStyle = c; g.stroke(); P2.rr(g, X - q * .36, Y - hh * .9, q * .72, hh * .36, q * .08); g.fillStyle = P2.rgba(c, .4); g.fill(); g.fillStyle = L.bad; g.fillRect(X - q * .42, Y - hh * .4, q * .14, hh * .12); g.fillRect(X + q * .28, Y - hh * .4, q * .14, hh * .12); g.globalAlpha = 1; };
-      D.cars.slice().sort((a, b) => b.z - a.z).forEach(c => { if (c.z > 1 && c.z < 68) box(c.x, c.z, c.front ? L.a2 : L.tx, c.a, c.kind === 1); }); box(0, 0, L.ac, 1);
-      const f = D.cars.filter(c => c.front && c.hit)[0]; T(g, L, f ? Math.round(f.z) + ' m' : '', cx, h * .06, h * .1, L.a2); if (D.acc.on) T(g, L, 'ACC ' + num(D.acc.set), w, h * .06, h * .085, L.ok, {a: 'r', max: w * .4});
-    }});
-
   /* ---------------------------------------------------------------- 导航 */
   const idle = (g, w, h, L, t) => Z(g, L, t, w / 2, h / 2, Math.min(h * .3, w * .12, L.hud ? 15 : 24), L.dm, {max: w * .94});
-  def('nav', {name: '转向提示', cat: '导航', has: (D, p, S) => S.nav(), size: {c: [430, 130], h: [86, 128]}, styles: [['card', '卡片'], ['line', '一行'], ['big', '大箭头']], opts: {hush: '没导航时不显示', then: '带再下一个转向'},
+  def('nav', {need: ['gps'], name: '转向提示', cat: '导航', has: (D, p, S) => S.nav(), size: {c: [430, 130], h: [86, 128]}, styles: [['card', '卡片'], ['line', '一行'], ['big', '大箭头']], opts: {hush: '没导航时不显示', then: '带再下一个转向'},
     key: (D, p, S) => { const n = S.nav(); return n ? [n.icon, P2.dist(n.dist), n.road, P2.dist(n.left), P2.time(n.time), n.round, p.then && n.then && n.then.i, n.exit && n.exit.n, Math.round(Math.min(1, n.dist / 400) * 60)].join() : 'x' + D.limit + P2.dir(D.heading); },
     draw(g, w, h, D, L, p, S) {
       const n = S.nav(), s = sty(this, p), road = n && (n.exit && n.exit.n ? n.exit.n + ' ' : '') + (n.road || '') || ''; if (!n) { if (!p.hush) idle(g, w, h, L, D.heading == null ? '没有导航' : '往' + P2.dir(D.heading)); return; }
@@ -208,7 +198,7 @@ const Parts = (function () {
   /* 车的侧影和背影，用来看坡度、侧倾 */
   const SIDE = [[-48, 10], [-48, -2], [-45, -8], [-24, -11], [-15, -25], [36, -26], [42, -9], [43, 10]], BACK = [[-22, 10], [-23, -4], [-19, -25], [19, -25], [23, -4], [22, 10]];
   function lean(g, pts, wheels, x, y, s, a, L, col, spare) { P2.turn(g, x, y, a, () => { g.scale(s / 100, s / 100); P2.poly(g, pts); g.lineJoin = 'round'; g.fillStyle = P2.rgba(col, .14); g.fill(); g.lineWidth = 2.6; g.strokeStyle = col; g.stroke(); for (const q of wheels) { if (spare) { P2.rr(g, q - 5, 4, 10, 18, 3); g.fillStyle = col; g.fill(); } else { g.beginPath(); g.arc(q, 11, 10, 0, TAU); g.fillStyle = L.hud ? '#000' : '#141a20'; g.fill(); g.stroke(); } } if (spare) { g.beginPath(); g.arc(0, -4, 10, 0, TAU); g.stroke(); } }); }
-  def('offroad', {name: '坡度侧倾', cat: '车', size: {c: [460, 200], h: [160, 70]}, styles: [['car', '车身影子'], ['num', '数字和三把锁'], ['ball', '水平仪']], opts: {locks: '带三把锁'},
+  def('offroad', {need: ['tilt'], name: '坡度侧倾', cat: '车', size: {c: [460, 200], h: [160, 70]}, styles: [['car', '车身影子'], ['num', '数字和三把锁'], ['ball', '水平仪']], opts: {locks: '带三把锁'},
     key: D => [D.pitch == null, Math.round(D.pitchF * 2), Math.round(D.rollF * 2), D.lockF, D.lockC, D.lockR, D.four].join(),
     draw(g, w, h, D, L, p) {
       const s = sty(this, p), ok = D.pitch != null, tx = v => ok ? (Math.round(v) > 0 ? '+' : '') + Math.round(v) + '°' : '--', warn = v => Math.abs(v) > 25 ? L.bad : Math.abs(v) > 15 ? L.a2 : L.ac, lk = (y, r) => [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((q, i) => { const x = w / 2 + (i - 1) * r * 2.7; g.beginPath(); g.arc(x, y, r, 0, TAU); if (q[1]) { g.fillStyle = L.ac; g.fill(); } g.lineWidth = 1.6; g.strokeStyle = q[1] ? L.ac : L.dm; g.stroke(); Z(g, L, q[0], x, y + 1, r * 1.25, q[1] ? '#141008' : L.dm, {line: null}); });
@@ -218,14 +208,14 @@ const Parts = (function () {
       else { const a = Math.min(w * .44, H * 1.45); [['坡度', D.pitchF, .26, SIDE, [-29, 27], 0], ['侧倾', D.rollF, .75, BACK, [-17, 17], 1]].forEach(q => { const x = w * q[2], y = H * .4; g.fillStyle = L.off; g.fillRect(x - a * .5, y + a * .21, a, 1.5); lean(g, q[3], q[4], x, y, a, q[5] ? q[1] : -q[1], L, ok ? warn(q[1]) : L.dm, q[5]); Z(g, L, q[0] + ' ', x, H * .88, Math.min(H * .15, w * .05), L.dm, {a: 'r'}); T(g, L, tx(q[1]), x, H * .88, Math.min(H * .22, w * .075), L.tx, {a: 'l'}); }); }
       if (lock) lk(h * .87, Math.min(h * .1, w * .06));
     }});
-  def('compass', {name: '方向', cat: '车', size: {c: [420, 80], h: [150, 34]}, styles: [['tape', '刻度带'], ['rose', '罗盘'], ['text', '文字']], key: D => [Math.round(D.heading), Math.round(D.alt)].join(),
+  def('compass', {need: ['gps'], name: '方向', cat: '车', size: {c: [420, 80], h: [150, 34]}, styles: [['tape', '刻度带'], ['rose', '罗盘'], ['text', '文字']], key: D => [Math.round(D.heading), Math.round(D.alt)].join(),
     draw(g, w, h, D, L, p) {
       const s = sty(this, p), v = D.heading; if (v == null) { idle(g, w, h, L, '没有方向数据'); return; }
       if (s === 'text') { T(g, L, P2.dir(v) + ' ' + Math.round(v) + '°', w / 2, h * (h > 60 ? .36 : .5), fit(g, L, '东北 888°', w * .96, h * (h > 60 ? .5 : .84)), L.tx); if (h > 60) T(g, L, '海拔 ' + num(D.alt) + ' m', w / 2, h * .8, Math.min(h * .24, w * .1), L.dm, {max: w}); return; }
       if (s === 'rose') { const r = Math.min(w, h) * .47, x = w / 2, y = h / 2; g.beginPath(); g.arc(x, y, r, 0, TAU); g.strokeStyle = L.dm; g.lineWidth = 1.6; g.stroke(); P2.ticks(g, x, y, r * .86, r * .95, -v, 360 - v, 36, 1.4, L.dm); ['北', '东', '南', '西'].forEach((t, i) => { const q = P2.xy(x, y, r * .68, i * 90 - v); Z(g, L, t, q[0], q[1], r * .27, i ? L.tx : L.a2); }); P2.poly(g, [[x, y - r * 1.02], [x - r * .09, y - r * .8], [x + r * .09, y - r * .8]]); g.fillStyle = L.ac; g.fill(); T(g, L, Math.round(v) + '°', x, y + 1, r * .36, L.tx); return; }
       const k = w / 120, a = sm(L, Math.min(h * .4, w * .06), 12); for (let q = Math.floor((v - 64) / 5) * 5; q <= v + 64; q += 5) { const x = w / 2 + (q - v) * k, m = q % 45 === 0; g.globalAlpha = Math.max(0, 1 - Math.pow(Math.abs(x - w / 2) / (w / 2), 2)); g.fillStyle = L.tx; g.fillRect(x - .8, h * (m ? .5 : .6), 1.6, h * (m ? .22 : .12)); if (m) Z(g, L, P2.dir((q + 360) % 360), x, h * .25, a, q % 90 ? L.dm : L.tx); } g.globalAlpha = 1; P2.poly(g, [[w / 2, h * .76], [w / 2 - h * .11, h * .97], [w / 2 + h * .11, h * .97]]); g.fillStyle = L.ac; g.fill();
     }});
-  def('gball', {name: 'G 值', cat: '车', size: {c: [200, 200], h: [70, 70]}, key: D => [D.g[0].toFixed(2), D.g[1].toFixed(2)].join(),
+  def('gball', {need: ['steer'], name: 'G 值', cat: '车', size: {c: [200, 200], h: [70, 70]}, key: D => [D.g[0].toFixed(2), D.g[1].toFixed(2)].join(),
     draw(g, w, h, D, L) { const r = Math.min(w, h) * .47, x = w / 2, y = h / 2; g.lineWidth = 1.5; for (const k of [1, .62, .28]) { g.beginPath(); g.arc(x, y, r * k, 0, TAU); g.strokeStyle = k === 1 ? L.dm : L.off; g.stroke(); } g.fillStyle = L.off; g.fillRect(x - r, y - .7, r * 2, 1.4); g.fillRect(x - .7, y - r, 1.4, r * 2); const a = D.g[1] / .6, b = D.g[0] / .6, m = Math.max(1, Math.sqrt(a * a + b * b)), X = x - a / m * r * .86, Y = y + b / m * r * .86; g.beginPath(); g.moveTo(x, y); g.lineTo(X, Y); g.strokeStyle = P2.rgba(L.ac, .5); g.lineWidth = r * .05; g.stroke(); g.beginPath(); g.arc(X, Y, r * .13, 0, TAU); g.fillStyle = L.ac; g.fill(); T(g, L, Math.sqrt(D.g[0] * D.g[0] + D.g[1] * D.g[1]).toFixed(2) + ' G', x, y + r * (L.hud ? .74 : .8), sm(L, r * .24, 11), L.tx, L.hud ? {line: ['#000', 3]} : null); }});
   def('heat', {name: '空调和加热', cat: '车', size: {c: [330, 70], h: [92, 24]}, key: D => [D.steerHeat, D.acOn, D.acFan, D.acAuto, D.acRearOn, D.acRearFan].join(),
     draw(g, w, h, D, L, p) {
@@ -249,8 +239,9 @@ const Parts = (function () {
   const FIELD = {range: ['总续航', 'km', D => num(D.range)], dte: ['油续航', 'km', D => num(D.dte)], ev: ['电续航', 'km', D => num(D.ev)], fuel: ['油量', '%', D => num(D.fuel)], soc: ['电量', '%', D => num(D.soc)], odo: ['总里程', 'km', D => num(D.odo)], trip: ['本次行程', 'km', D => P2.n(D.trip, 1)], tripT: ['本次用时', '', D => P2.time(D.tripT)], tfuel: ['本次油耗', 'L/100km', D => P2.n(D.tripFuel, 1)], tv: ['本次均速', 'km/h', D => num(D.tripV)],
     clock: ['时间', '', D => D.clock], out: ['车外', '°C', D => num(D.out)], cabin: ['车内', '°C', D => num(D.cabin)], water: ['水温', '°C', D => num(D.water)], alt: ['海拔', 'm', D => num(D.alt)], dir: ['方向', '', D => P2.dir(D.heading)], air: ['气温', '', D => D.air], mode: ['驾驶模式', '', D => D.mode || '--'], four: ['四驱', '', D => D.four || '--'], hyb: ['混动', '', D => D.hyb || '--'],
     kw: ['电功率', 'kW', D => num(D.pwrF)], rpm: ['转速', 'rpm', D => K2.rpm(D)], pedal: ['油门', '%', D => num(D.pedal)], thr: ['节气门', '%', D => num(D.throttle)], nm: ['发动机扭矩', '%', D => num(D.torque)], volt: ['电压', 'V', D => num(D.volt)], amp: ['电流', 'A', D => num(D.amp)], kwh: ['剩余电', 'kWh', D => P2.n(D.kwh, 1)], favg: ['长期油耗', 'L/100km', D => P2.n(D.fuelAvg, 1)], fnow: ['眼下油耗', 'L/100km', D => D.fuelNow == null || D.fuelIdle ? '--' : P2.n(D.fuelNow, 1)], savg: ['长期均速', 'km/h', D => num(D.speedAvg)], eta: ['到达', '', D => D.nav.eta || '--'], left: ['剩余路程', '', D => P2.dist(D.nav.left)], steer: ['方向盘', '°', D => num(D.steer)], pitch: ['坡度', '°', D => D.pitch == null ? '--' : num(D.pitchF)], roll: ['侧倾', '°', D => D.roll == null ? '--' : num(D.rollF)], acc: ['巡航', 'km/h', D => D.acc.on ? num(D.acc.set) : '关'], eng: ['发动机', '', D => D.engOn == null ? '--' : D.engOn ? '在转' : '停'], regen: ['回收', '挡', D => num(D.regen)]};
+  const COST = {rpm: 'rpm', pedal: 'pedal', thr: 'throttle', nm: 'torque', steer: 'steer', pitch: 'tilt', roll: 'tilt', alt: 'gps', dir: 'gps'};
   const fields = p => { const l = (Array.isArray(p.d) ? p.d : []).filter(k => FIELD[k]); return l.length ? l : ['range', 'trip', 'out', 'clock']; };
-  def('data', {name: '数据', cat: '信息', size: {c: [420, 150], h: [84, 120]}, styles: [['grid', '名字和数'], ['line', '一行']], fields: 1, key: (D, p) => fields(p).map(k => FIELD[k][2](D)).join('|'),
+  def('data', {need: p => fields(p).map(k => COST[k]).filter(Boolean), name: '数据', cat: '信息', size: {c: [420, 150], h: [84, 120]}, styles: [['grid', '名字和数'], ['line', '一行']], fields: 1, key: (D, p) => fields(p).map(k => FIELD[k][2](D)).join('|'),
     draw(g, w, h, D, L, p) {
       const l = fields(p), n = l.length; if (sty(this, p) === 'line') { const t = l.map(k => FIELD[k][2](D) + (FIELD[k][1] ? ' ' + FIELD[k][1] : '')).join('    '); Z(g, L, t, w / 2, h / 2 + 1, Math.min(h * .7, zfit(g, L, t, w, h * .7)), L.tx, {max: w}); return; }
       let c = 1, best = 0; for (let i = 1; i <= n; i++) { const r = Math.ceil(n / i), k = Math.min(w / i / 2.3, h / r); if (k > best) { best = k; c = i; } } const r = Math.ceil(n / c), cw = w / c, ch = h / r; l.forEach((k, i) => { const q = FIELD[k], x = cw * (i % c + .5), y = ch * Math.floor(i / c), v = q[2](D), b = sm(L, Math.min(ch * .24, cw * .16)), a = L.hud ? Math.min(ch - b - 1, cw * .3, 22) : Math.min(ch * .5, cw * .3); Z(g, L, q[0], x, L.hud ? y + b * .55 : y + ch * .24, b, L.dm, {max: cw * .94}); const u = q[1] && v !== '--' ? P2.w(g, q[1], a * .5, {f: L.f}) + a * .14 : 0, m = cw * .94 - u, vw = Math.min(m, P2.w(g, v, a, {f: L.f, w: L.w, italic: L.it})), x0 = x - (vw + u) / 2; const y1 = L.hud ? y + b + a * .55 : y + ch * .65; T(g, L, v, x0, y1, a, L.tx, {a: 'l', max: m}); if (u) T(g, L, q[1], x0 + vw + a * .14, y1 + ch * .05, a * .5, L.dm, {a: 'l'}); if (i % c && cw > 50) { g.fillStyle = L.off; g.fillRect(cw * (i % c), y + ch * .18, 1.2, ch * .64); } });

@@ -28,6 +28,7 @@ import com.cockpitlab.core.sig.Tilt;
 import com.cockpitlab.core.theme.Layout;
 import com.cockpitlab.core.theme.Looks;
 import com.cockpitlab.core.theme.MediaBox;
+import com.cockpitlab.core.theme.OemHud;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.core.theme.ThemeStore;
 import com.cockpitlab.core.ui.CenterUi;
@@ -302,6 +303,7 @@ public final class Cockpit {
     private void second() {
         qnxFeed.tick();
         amap.tick(pf.up());
+        if (oemHud.turned(Json.obj(prefs.raw("web")), live.get("hudFw"), pf.up())) live.settings(web());
         if (backAt > 0 && pf.up() - backAt > BACK_WAIT) { backAt = 0; comeBack(); }
         for (String name : guard.tick()) {
             stopOut(name, "试投时间到，没有确认，已自动收回");
@@ -834,14 +836,17 @@ public final class Cockpit {
 
     // ------------------------------------------------------------ 网页画面的设置
 
-    /** theme 仪表主题；cluster 仪表自绘用哪个模板，空的就是只用主题，own 是自己改过的 clusterLayout；hud、hudLayout 同样 */
+    /** theme 仪表主题；cluster 仪表自绘用哪个模板，空的就是只用主题，own 是自己改过的 clusterLayout；hud、hudLayout 同样；hudOem、hudMid、hudBox 开头的见 OemHud */
     private static final Map<String, Object> WEB = Json.map("theme", "offroad", "cluster", "", "hud", "clean", "clusterNav", "turn", "car", "tank400",
             "mapPart", "mid", "meter", "auto", "paint", "", "photo", "", "hudX", 0, "hudY", 0, "hudZoom", 1, "hudDim", 1,
-            "mediaSec", 8, "mediaFit", "cover", "mediaVer", "", "sharp", true,
-            "motion", true, "wallDim", 0, "photoSkin", "dial", "photoSrc", "one", "photoFx", "dust",
+            "hudOem", "auto", "hudMid", false, "hudBoxX", 240, "hudBoxY", 140, "hudBoxW", 140, "hudBoxH", 110,
+            "mediaSec", 8, "mediaFit", "cover", "mediaVer", "",
+            "motion", false, "wallDim", 0, "photoSkin", "dial", "photoSrc", "one", "photoFx", "dust",
             "wrap", "", "wrapSkin", "", "wrapHow", "full", "wrapSize", 1, "wrapX", 0, "wrapY", 0, "wrapFlip", false);
 
     private long mediaSeq;
+    /** 原厂 HUD 现在显示什么，归它判断 */
+    private final OemHud oemHud = new OemHud();
 
     /** 0.5 及以前的设置换成现在的写法。换过一次就没有旧的键了 */
     private void upgradeWeb() {
@@ -914,6 +919,7 @@ public final class Cockpit {
         m.put("mapOk", mapOk);
         m.put("mapMessage", mapMessage);
         m.put("mediaList", media.compact());
+        oemHud.fill(m, live.get("hudFw"), pf.up());
         return m;
     }
 
@@ -962,6 +968,7 @@ public final class Cockpit {
     public Map<String, Object> web(Map<String, Object> change) {
         Map<String, Object> now = new LinkedHashMap<String, Object>(Json.obj(prefs.raw("web")));
         for (Map.Entry<String, Object> e : change.entrySet()) {
+            if (oemHud.take(now, e.getKey(), e.getValue(), pf.up())) continue;
             Object def = WEB.get(e.getKey()), v = e.getValue();
             boolean layout = "clusterLayout".equals(e.getKey()) || "hudLayout".equals(e.getKey());
             if (def == null && !layout) continue;
@@ -1061,7 +1068,8 @@ public final class Cockpit {
         if (jpeg && !what.equals(Theme.CENTER) && !oldDraw()) {
             // 没在投的时候，给手机看所选主题的样图
             boolean hud = what.equals(Theme.HUD);
-            byte[] b = pf.asset("web/art/thumb/" + (hud ? "hud-" : "") + web().get(hud ? "hud" : "theme") + ".webp");
+            Map<String, Object> m = web();
+            byte[] b = pf.asset("web/art/thumb/" + (hud ? "hud-" + m.get("hud") + (Boolean.TRUE.equals(m.get("hudMid")) ? "-mid" : "") : m.get("theme")) + ".webp");
             if (b != null) return b;
         }
         final int[] size = what.equals(Theme.CENTER) ? ui.lastSize() : shape(what);

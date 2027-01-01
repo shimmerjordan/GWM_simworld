@@ -4,11 +4,14 @@ import com.cockpitlab.core.Cockpit;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.PageApi;
 import com.cockpitlab.core.sig.Amap;
+import com.cockpitlab.core.sig.Live;
 import com.cockpitlab.core.sig.Lyrics;
+import com.cockpitlab.core.sig.QnxParser;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.Song;
 import com.cockpitlab.core.theme.Layout;
 import com.cockpitlab.core.theme.Looks;
+import com.cockpitlab.core.theme.OemHud;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.File;
@@ -134,9 +137,10 @@ final class BoardTests {
                     String id = Json.str(Json.obj(o), "id", ""), name = Json.str(Json.obj(o), "name", "");
                     if (id.isEmpty() || id.equals("own")) continue;
                     yes(t.contains("add('" + which + "', '" + id + "', '" + name + "'"), "templates.js 里没有 " + which + " 的 " + id + " " + name);
+                    if (which.equals("hud")) yes(new File("web/art/thumb/hud-" + id + "-mid.webp").length() > 1000, "没有大排法的样图 " + id);
                 }
                 eq(18, t.split("\n  add\\('").length - 1);
-                java.util.regex.Matcher k = java.util.regex.Pattern.compile("\\b(?:it|top)\\('(\\w+)'").matcher(t);
+                java.util.regex.Matcher k = java.util.regex.Pattern.compile("\\b(?:(?:it|top|put)\\(|turn\\([^']*)'(\\w+)'").matcher(t);
                 int n = 0;
                 for (; k.find(); n++) yes(p.contains("def('" + k.group(1) + "'"), "没有组件 " + k.group(1));
                 yes(n > 60, "只认出 " + n + " 个组件");
@@ -154,6 +158,114 @@ final class BoardTests {
                         else yes(y >= 112 || q.group(1).equals("media") || q.group(1).equals("plate"), "仪表模板 " + who + " 在顶上一条");
                         if (!hud && bare) yes(x >= 612 && r <= 1302 && y >= 128 && b <= 580, "仪表模板 " + who + " 压到原厂的表");
                     }
+                }
+            });
+            // 大排法的位置是算出来的，压没压到在 test/hud.test.js 里查
+            g.test("原厂 HUD 显示什么：日志里只看发给 HMI 的那一行，重启以后还记得", () -> {
+                String at = "Dec 29 19:46:59.101                     HUD.684108                  HUD      0  Broadcast settings to ", hmi = at + "HMI. DisplaySwitch:1, DriverDisplaySwitch:0", ivi = at + "IVI. DriverDisplaySwitch:0",
+                        rest = ", NaviDisplaySwitch:0, PhoneDisplaySwitch:0, RotationLevel:9, HeightLevel:9, BrightnessLevel:8, DisplayTheme:1, Framework:%d, ActualDisplayMode:1, OffRoadInfoSwitch:0, ExhibitionModSts:0";
+                QnxParser p = new QnxParser();
+                LiveTests.Got o = new LiveTests.Got();
+                p.feed(ivi + String.format(rest, 0), 1000, false, o);
+                eq(null, o.v.get("hudFw"));
+                p.feed(hmi + String.format(rest, 1), 1001, false, o);
+                p.feed(ivi + String.format(rest, 0), 1002, false, o);
+                eq(1, o.v.get("hudFw"));
+                p.feed(hmi + String.format(rest, 0), 1003, false, o);
+                eq(0, o.v.get("hudFw"));
+                File f = new File(tmp(), "last.json");
+                Live a = new Live("a"), b = new Live("b");
+                a.put("hudFw", 1, 100);
+                a.save(f);
+                b.load(f);
+                eq(1, b.get("hudFw"));
+            });
+            g.test("原厂 HUD 显示什么：自己选的优先，自动就照日志，没读到过当成全部显示", () -> {
+                OemHud h = new OemHud();
+                for (Object[] r : new Object[][]{{"auto", null, false}, {"auto", 0.0, false}, {"auto", 1.0, true}, {"all", null, false}, {"all", 1.0, false}, {"mid", null, true}, {"mid", 0.0, true}}) {
+                    Map<String, Object> m = Json.map("hudOem", r[0]);
+                    h.fill(m, r[1], 0);
+                    eq(r[2], m.get("hudMid"));
+                }
+                // 手机上没有日志，用连着车时抄下来的那个
+                Map<String, Object> m = Json.map("hudMid", true);
+                h.fill(m, null, 0);
+                eq(true, m.get("hudMid"));
+                h.fill(m, 0.0, 0);
+                eq(false, m.get("hudMid"));
+                // 变了才叫一次
+                Map<String, Object> set = Json.map("hudOem", "auto");
+                String s = "";
+                for (Object x : new Object[]{null, 0.0, 1.0, 1.0, null, 0.0}) s += h.turned(set, x, 0) ? "变" : "-";
+                eq("--变-变-", s);
+            });
+            g.test("原厂的字占的框：只收范围里的数，默认值和范围两边写的一样；框在 HUD 上最多画两分钟，不存", () -> {
+                Sim s = UiTests.sim();
+                Map<String, Object> set = Json.map(), def = s.app().web();
+                s.quit();
+                OemHud h = new OemHud();
+                java.util.regex.Matcher k = java.util.regex.Pattern.compile("(hudBox\\w): \\[(\\d+), (\\d+), (\\d+)\\]").matcher(read("web/js/factory.js"));
+                int n = 0;
+                for (; k.find(); n++) {
+                    String id = k.group(1);
+                    eq(Integer.parseInt(k.group(2)), def.get(id));
+                    for (int i : new int[]{3, 4}) {
+                        int end = Integer.parseInt(k.group(i));
+                        h.take(set, id, end, 0);
+                        eq(end, set.get(id));
+                        h.take(set, id, i == 3 ? -999 : 9999, 0);
+                        eq(end, set.get(id));
+                    }
+                    h.take(set, id, "大", 0);
+                    eq(Integer.parseInt(k.group(4)), set.get(id));
+                    h.take(set, id, null, 0);
+                    yes(!set.containsKey(id), "还留着 " + id);
+                }
+                eq(4, n);
+                h.take(set, "hudOem", "mid", 0);
+                h.take(set, "hudOem", "别的", 0);
+                eq("mid", set.get("hudOem"));
+                yes(!h.take(set, "theme", "cat", 0) && !set.containsKey("theme"), "别的设置也收了");
+                h.take(set, "hudAim", true, 1000);
+                eq("{hudOem=mid}", set.toString());
+                for (long up : new long[]{1000, 120999, 121000}) {
+                    Map<String, Object> m = Json.map();
+                    h.fill(m, null, up);
+                    eq(up < 121000, m.get("hudAim"));
+                }
+                h.take(set, "hudAim", true, 200000);
+                h.take(set, "hudAim", false, 200001);
+                h.fill(set, null, 200002);
+                eq(false, set.get("hudAim"));
+            });
+            g.test("在车上把辅助驾驶和导航的显示关掉，应用自己换成大排法；打开一个就换回来；重启还认得", () -> {
+                try (FakeQnx q = new FakeQnx(0, false)) {
+                    Sim s = new Sim(tmp(), UiTests.SCREENS);
+                    s.qnx(q);
+                    s.onStart = c -> c.qnxLink(true);
+                    s.start();
+                    VirtualCar v = new VirtualCar(q);
+                    // 网页收到的那份设置
+                    java.util.concurrent.Callable<Object> sent = () -> { v.step(0.02); return Json.obj(Json.parseObj(s.app().live.diff(0, 0, 0)).get("set")).get("hudMid"); };
+                    // 等它看完旧日志、开始跟着读再改：夹在中间写的那一行谁也收不到
+                    T.await("读到全部显示", 20000, () -> { sent.call(); return s.app().live.get("hudFw") != null && q.ran.stream().anyMatch(x -> x.endsWith(" -W")); });
+                    eq(false, sent.call());
+                    v.set("hudDrv", 0);
+                    v.set("hudNavi", 0);
+                    T.await("换成大排法", 8000, () -> Boolean.TRUE.equals(sent.call()));
+                    v.set("hudNavi", 1);
+                    T.await("换回来", 8000, () -> Boolean.FALSE.equals(sent.call()));
+                    LiveTests.ask(new PageApi(s.app()), "web", "set", Json.map("hudOem", "mid", "hudAim", true, "hudBoxX", 250.4));
+                    eq("true true 250", s.app().web().get("hudMid") + " " + s.app().web().get("hudAim") + " " + s.app().web().get("hudBoxX"));
+                    LiveTests.ask(new PageApi(s.app()), "web", "set", Json.map("hudOem", "auto"));
+                    eq(false, s.app().web().get("hudMid"));
+                    v.set("hudNavi", 0);
+                    T.await("又换成大排法", 8000, () -> Boolean.TRUE.equals(sent.call()));
+                    s.quit();
+                    s.onStart = c -> c.qnxLink(false);
+                    s.start();
+                    eq("true false 250", s.app().web().get("hudMid") + " " + s.app().web().get("hudAim") + " " + s.app().web().get("hudBoxX"));
+                    s.quit();
                 }
             });
         });

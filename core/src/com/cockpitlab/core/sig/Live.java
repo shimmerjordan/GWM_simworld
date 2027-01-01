@@ -19,9 +19,9 @@ import java.util.Set;
  * 值过没过期由页面按时刻判断，这里不替它决定。
  */
 public final class Live {
-    /** 断电以后还要能显示的：停车时油量、里程不该变成“--” */
+    /** 断电以后还要能显示的：停车时油量、里程不该变成“--”。hudFw 只在改设置时报一次，也要记住 */
     private static final Set<String> KEEP = new HashSet<String>(Arrays.asList("fuel", "soc", "odo", "ev", "range", "kwh", "tripKm", "tripMin", "tripFuel", "tripV",
-            "tp0", "tp1", "tp2", "tp3", "tt0", "tt1", "tt2", "tt3"));
+            "tp0", "tp1", "tp2", "tp3", "tt0", "tt1", "tt2", "tt3", "hudFw"));
     /** 同一个值反复来，多久才算一次新的。车速例外：页面靠它算加速度，每次都要 */
     private static final long SAME_MS = 250;
     /** 停了这么久再开，算一段新行程 */

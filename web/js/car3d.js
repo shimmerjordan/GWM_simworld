@@ -1,4 +1,5 @@
-/* 三维车：读模型、摆姿态、开关灯和门、画地面。所有主题共用，主题只改风格参数。 */
+/* 三维车：读模型、摆姿态、开关灯和门。所有主题共用，主题只改风格参数。
+   只有看得见的东西变了才画：draw() 先把要画的样子写成一串字，和上次一样就不画。 */
 'use strict';
 const LOOKS = {
   /* 材质：颜色、金属、清漆、粗糙、两面都画 */
@@ -11,75 +12,67 @@ const LOOKS = {
 const EMIT = {drl: ['#eaf6ff', 2.6], low: ['#fff4e0', 3.4], high: ['#f2f8ff', 3.6], turnL: ['#ff8a10', 2.8], turnR: ['#ff8a10', 2.8], tail: ['#ff1410', 1.5], brake: ['#ff1812', 3.2], back: ['#ffffff', 2.6]};
 /* 显存被系统收走，画布里的东西全没了：重新打开这一页最省事。十分钟里最多三次，免得一直闪 */
 function glAgain() { const l = (window.name.match(/^gl (.*)$/) || ['', ''])[1].split(' ').filter(t => t && Date.now() - t < 6e5); if (l.length > 2) return; window.name = 'gl ' + l.concat(Date.now()).join(' '); location.reload(); }
+/* 反光查的那张小图：天空、地平线、地面三种颜色，头顶两条灯带，一点太阳。圆心是正上方，往外是四周和脚下。太阳单独放在不透明度里。
+   颜色存的是除以 2 再开方，取出来平方乘 2 */
+function studio(L) {
+  const N = 128, px = new Uint8Array(N * N * 4), sky = lin(L.sky), hor = lin(L.hor), gnd = lin(L.gnd), key = lin(L.key).map(x => x * L.exposure * L.box), sun = V3.unit(L.keyDir), st = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+  const strip = (x, z, cx, cz, hx, hz) => st(.06, -.06, Math.max(Math.abs(x - cx) - hx, Math.abs(z - cz) - hz));
+  for (let j = 0, o = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    /* 球面投影倒着算：图上一点对着哪个方向 */
+    const u = ((i + .5) / N - .5) / .36, v = ((j + .5) / N - .5) / .36, q = u * u + v * v, y = (1 - q) / (1 + q), x = u * (1 + y), z = v * (1 + y), a = st(0, .85, y), b = st(.03, -.11, y);
+    let l = 0; if (y > .03) { const p = x / y, r = z / y; l = strip(p, r, -1.25, 0, .2, 3.6) + strip(p, r, 1.25, 0, .2, 3.6) + .55 * strip(p, r, 0, -2.1, .8, .22) + .55 * strip(p, r, 0, 2.1, .8, .22); }
+    for (let k = 0; k < 3; k++) { let c = hor[k] + (sky[k] - hor[k]) * a; c += (gnd[k] - c) * b; px[o++] = 255 * Math.sqrt(Math.min(1, (c + key[k] * l) / 2)); } px[o++] = 255 * Math.pow(Math.max(0, x * sun[0] + y * sun[1] + z * sun[2]), 90);
+  }
+  return {N, px};
+}
 function Car3D(canvas, opt) {
   opt = opt || {};
   const G = Gl(canvas, opt.gl); if (!G) return null;
-  const gl = G.gl, P = {};
+  const gl = G.gl;
   const me = {
-    G, ready: false, tris: 0, calls: 0,
+    G, ready: false, tris: 0, calls: 0, drawn: 0,
     open: {doorFL: 0, doorFR: 0, doorRL: 0, doorRR: 0, tail: 0, hood: 0},
     lamp: {drl: 0, low: 0, high: 0, turnL: 0, turnR: 0, tail: 0, brake: 0, back: 0},
-    lock: {F: 0, C: 0, R: 0}, drive: {F: 0, R: 0, engine: 0, motor: 0}, wheelTint: {}, partGlow: {},
-    steer: 0, spin: 0, run: 0, pitch: 0, roll: 0, heave: 0, tiltX: 0, tiltZ: 0, steep: 0, lift: 0, xray: 0, curve: 0, laneL: 1, laneR: 1, laneW: 3.6, others: [],
+    lock: {F: 0, C: 0, R: 0}, drive: {engine: 0, motor: 0}, wheelTint: {}, holes: [],
+    steer: 0, spin: 0, pitch: 0, roll: 0, tiltX: 0, tiltZ: 0, lift: 0, xray: 0,
     cam: {yaw: .6, pitch: .16, dist: 7.6, at: [0, .85, 0], fov: .5, sx: 0, sy: 0},
-    look: {style: 'real', sky: '#8fa6bd', hor: '#d9e2ea', gnd: '#4a4d50', key: '#ffffff', keyDir: [-.45, .75, .35], box: 1.5, exposure: 1, ground: 1, g: [0, 0, 1, 0], c0: '#22262b', c1: '#ffffff', c2: '#33383e', fade: [6, 16, 1, 1], shadow: 1, reflect: 0, line: '#58e0ff', fill: 1, stripe: null, paint: null, mats: {}, outline: 0, glow: 1, beam: '#fff1da', bg: null},
+    look: {style: 'real', sky: '#8fa6bd', hor: '#d9e2ea', gnd: '#4a4d50', key: '#ffffff', keyDir: [-.45, .75, .35], box: 1.5, exposure: 1, shadow: 1, line: '#58e0ff', fill: 1, paint: null, mats: {}, outline: 0},
     view: null
   };
-  function compile() {
-    const w = dress ? ['WRAP'] : [], car = (n, d) => G.prog(n + w, GLSL.carV, GLSL.env + GLSL.carF, d.concat(w)), holo = G.deriv ? ['HOLO', 'EDGE'] : ['HOLO'];
-    P.real = car('real', []); P.realT = car('realT', ['SKIN', 'INNER']); P.toon = car('toon', ['TOON']); P.toonT = car('toonT', ['SKIN', 'TOON']); P.holo = car('holo', holo); P.holoT = car('holoT', ['SKIN'].concat(holo)); P.glass = G.prog('glass', GLSL.carV, GLSL.env + GLSL.carF, ['GLASS']);
-    P.gnd = G.prog('gnd', GLSL.gndV, GLSL.gndF); P.glow = G.prog('glow', GLSL.glowV, GLSL.glowF); P.prop = G.prog('prop', GLSL.propV, GLSL.propF);
+  let meshes = [], sets = {body: [], glass: [], chassis: []}, meta = null, data = null, skin = null, env = null, envKey = '', pad = null, dress = null, mask = 0, was = '', force = 0;
+  /* 下一次一定画：车模、贴图、车衣换了 */
+  me.dirty = () => { force++; };
+
+  /* ---- 着色程序，用到哪种才编译哪种 */
+  function prog(kind, m) {
+    const d = [kind]; if (kind !== 'FLAT') { if (m.uv) d.push('SKIN'); if (dress && m.coat) d.push('WRAP'); if (m.inner && kind !== 'HOLO') d.push('INNER'); if (me.xray > .01 && kind === 'REAL' && m.part !== 'chassis') d.push('XRAY'); } return G.prog(d.join('+'), GLSL.carV, GLSL.carF, d);
   }
-  let meshes = [], jam = [], jamAt = {}, meta = null, data = null, skin = null, attrMask = -1, dress = null;
-  let buckets = {op0: [], op1: [], op0NoIn: [], op1NoIn: [], gl0: [], gl1: [], ch0: [], ch1: []};
-  function setMask(want) {
-    if (want === attrMask) return;
-    for (let l = 0; l < 4; l++) {
-      const bit = 1 << l, on = (want & bit) !== 0;
-      if (attrMask < 0 || on !== ((attrMask & bit) !== 0)) {
-        if (on) gl.enableVertexAttribArray(l); else gl.disableVertexAttribArray(l);
-      }
-    }
-    attrMask = want;
+  function texture(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
+  function smooth(mip, edge) {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); if (edge) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); }
+    if (mip) { gl.generateMipmap(gl.TEXTURE_2D); const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an && mip > 1) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1)); }
   }
-  function buildBuckets() {
-    const b = {op0: [], op1: [], op0NoIn: [], op1NoIn: [], gl0: [], gl1: [], ch0: [], ch1: []};
-    const two = m => (m.col ? m.col[4] : (LOOKS[m.mat === 'skin' ? 'paint' : m.mat] || LOOKS.paint)[4]) || (m.uv && meta && meta.inner && m.part !== 'wheel' ? 1 : 0);
-    for (const m of meshes) {
-      m.two = two(m);
-      m.lit = m.mat === 'tail' || m.mat === 'brake' ? 1 : 0;
-      m.wheel = m.part === 'wheel';
-      m.wheelGlow = m.mat === 'rubber' || m.mat === 'rim' || m.mat === 'skin';
-      m.stripeOk = m.mat === 'paint' && (m.part === 'body' || m.part === 'hood' || m.part === 'tail');
-      if (m.part === 'other') continue;
-      if (m.part === 'chassis') (m.uv ? b.ch1 : b.ch0).push(m);
-      else if (m.mat === 'glass') (m.uv ? b.gl1 : b.gl0).push(m);
-      else {
-        (m.uv ? b.op1 : b.op0).push(m);
-        if (m.mat !== 'inside' && m.mat !== 'seat') (m.uv ? b.op1NoIn : b.op0NoIn).push(m);
-      }
-    }
-    for (const k in b) b[k].sort((x, y) => x.two - y.two);
-    buckets = b;
+  function light(L) {
+    const k = [L.sky, L.hor, L.gnd, L.key, L.keyDir, L.box, L.exposure].join(); if (k === envKey) return; envKey = k; const s = studio(L); if (!env) env = gl.createTexture(); texture(2, env); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, s.N, s.N, 0, gl.RGBA, gl.UNSIGNED_BYTE, s.px); smooth(1, true); gl.activeTexture(gl.TEXTURE0);
   }
+
+  /* ---- 模型 */
   /* 拆开模型文件，把点和序号交给显卡 */
   function unpack(ab) {
     const dv = new DataView(ab), n = dv.getUint32(4, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(ab, 8, n))), list = []; let v = 8 + n, i = v; h.mesh.forEach(m => { i += m.v * (m.uv ? 16 : 12); });
-    h.mesh.forEach(m => { const st = m.uv ? 16 : 12; list.push({part: m.part, mat: m.mat, col: m.col || null, uv: !!m.uv, st, n: m.i, vb: G.buf(gl.ARRAY_BUFFER, new Uint8Array(ab, v, m.v * st)), ib: G.buf(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(ab, i, m.i * 2))}); v += m.v * st; i += m.i * 2 + (m.i % 2 ? 2 : 0); });
+    h.mesh.forEach(m => {
+      const st = m.uv ? 16 : 12, k = m.mat === 'skin' ? 'paint' : m.mat, wheel = m.part === 'wheel', inner = !!m.uv && !!h.inner && !wheel && m.mat !== 'glass';
+      list.push({part: m.part, mat: m.mat, col: m.col || null, uv: !!m.uv, st, n: m.i, wheel, inner, coat: !wheel && k === 'paint', two: inner || (m.col ? m.col[4] : (LOOKS[k] || LOOKS.paint)[4]) ? 1 : 0, lit: !h.baked && (m.mat === 'tail' || m.mat === 'brake') ? 1 : 0, tint: wheel && (m.mat === 'rubber' || m.mat === 'rim' || m.mat === 'skin'), vb: G.buf(gl.ARRAY_BUFFER, new Uint8Array(ab, v, m.v * st)), ib: G.buf(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(ab, i, m.i * 2))});
+      v += m.v * st; i += m.i * 2 + (m.i % 2 ? 2 : 0);
+    });
     return {h, list, end: i};
   }
-  const drop = l => { for (const m of l) { gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); } };
-  /* 周围的车，单独一个文件，所有车型共用 */
-  me.traffic = ab => { const r = unpack(ab); drop(jam); jam = r.list; jamAt = r.h.scale || {}; };
   me.load = function (ab, tpl) {
-    data = ab; const r = unpack(ab), i = r.end; meta = me.meta = r.h; me.tpl = Object.assign({}, meta.template, tpl); drop(meshes); meshes = r.list; buildBuckets(); me.tris = meshes.reduce((q, m) => q + m.n / 3, 0);
-    const done = () => { me.ready = true; if (me.onready) me.onready(); }; if (skin) gl.deleteTexture(skin); skin = null;
-    if (!(meta.tex || []).length) return done();
-    const t = meta.tex[0], im = new Image(), u = URL.createObjectURL(new Blob([new Uint8Array(ab, i, t.size)], {type: 'image/webp'}));
-    im.onload = () => {
-      skin = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, skin); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); sharp(); URL.revokeObjectURL(u); done();
-    };
+    data = ab; const r = unpack(ab); meta = me.meta = r.h; me.tpl = Object.assign({}, meta.template, tpl); for (const m of meshes) { gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); } meshes = r.list; me.tris = meshes.reduce((q, m) => q + m.n / 3, 0); sets = {body: [], glass: [], chassis: []};
+    for (const m of meshes) (m.part === 'chassis' ? sets.chassis : m.mat === 'glass' ? sets.glass : sets.body).push(m); for (const k in sets) sets[k].sort((a, b) => a.two - b.two || a.uv - b.uv);
+    const done = () => { me.ready = true; me.dirty(); if (me.onready) me.onready(); }; if (skin) gl.deleteTexture(skin); skin = null; if (!(meta.tex || []).length) return done();
+    const im = new Image(), u = URL.createObjectURL(new Blob([new Uint8Array(ab, r.end, meta.tex[0].size)], {type: 'image/webp'}));
+    im.onload = () => { skin = gl.createTexture(); texture(0, skin); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im); smooth(2); URL.revokeObjectURL(u); done(); };
     im.src = u;
   };
   /* 车漆占的范围，单位米：左右各多宽、上下、前后。车衣照它铺 */
@@ -90,198 +83,93 @@ function Car3D(canvas, opt) {
   };
   /* 车衣：一张拼好的展开图，见 wrap.js。传 null 就揭掉 */
   me.wrap = function (sheet, e) {
-    if (!sheet && !dress) return; if (dress) gl.deleteTexture(dress.tex); dress = null;
-    if (sheet) {
-      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); sharp();
-      dress = {tex, a: [e.x, .5 / e.x, 1 / (e.y1 - e.y0), e.y1], b: [e.z0, 1 / (e.z1 - e.z0), 0, 0]};
-    }
-    compile();
+    if (!sheet && !dress) return; if (dress) gl.deleteTexture(dress.tex); dress = null; me.dirty(); if (!sheet) return;
+    const tex = gl.createTexture(); texture(1, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); smooth(2, true); gl.activeTexture(gl.TEXTURE0);
+    dress = {tex, a: [e.x, .5 / e.x, 1 / (e.y1 - e.y0), e.y1], b: [e.z0, 1 / (e.z1 - e.z0), 0, 0]};
   };
-  function sharp() { const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4)); }
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); me.ready = false; me.lost = true; setTimeout(() => { if (me.lost && data) glAgain(); }, 4000); });
   canvas.addEventListener('webglcontextrestored', () => { me.lost = false; if (data) glAgain(); });
-  compile();
 
-  const I = M4.id();
-  function parts(base) {
-    const D = Math.PI / 180, o = me.open, s = .34 * 0;
-    const body = M4.all(base, M4.move(0, me.heave, 0), M4.move(0, .5, 0), M4.rz(me.roll), M4.rx(me.pitch), M4.move(0, -.5, 0));
-    const at = (k, r) => M4.all(body, M4.move(meta.pivot[k][0], meta.pivot[k][1], meta.pivot[k][2]), r);
-    const A = Object.assign({doorFL: -64, doorFR: 64, doorRL: -66, doorRR: 66, hood: 48, tail: 88}, me.tpl.open || {}), R = k => k === 'hood' || (me.tpl.lift && k === 'tail') ? M4.rx(A[k] * D * o[k]) : M4.ry(A[k] * D * o[k]);
-    const m = {body, chassis: body, steer: meta.pivot.steer ? at('steer', M4.all(M4.rx(-.42), M4.rz(me.steer * 9), M4.rx(.42))) : body}; for (const k in A) m[k] = meta.pivot[k] ? at(k, R(k)) : body;
-    const ax = z => Array.isArray(meta.axle) ? meta.axle[z < 0 ? 0 : 1] : z * meta.axle, w = (x, z, st) => M4.all(base, M4.move(x * meta.track, meta.radius, ax(z)), M4.ry(st), x < 0 ? M4.ry(Math.PI) : I, M4.rx(x < 0 ? me.spin : -me.spin));
-    m.wheels = [w(-1, -1, -me.steer), w(1, -1, -me.steer), w(-1, 1, 0), w(1, 1, 0)];
-    return m;
-  }
-  function attr(p, m) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, m.vb); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
-    let want = 0; const a = p.a;
-    if (a.aP >= 0) { want |= 1 << a.aP; gl.vertexAttribPointer(a.aP, 3, gl.SHORT, true, m.st, 0); }
-    if (a.aA >= 0) { want |= 1 << a.aA; gl.vertexAttribPointer(a.aA, 1, gl.UNSIGNED_SHORT, true, m.st, 6); }
-    if (a.aN >= 0) { want |= 1 << a.aN; gl.vertexAttribPointer(a.aN, 3, gl.BYTE, true, m.st, 8); }
-    if (a.aT >= 0) { want |= 1 << a.aT; gl.vertexAttribPointer(a.aT, 2, gl.UNSIGNED_SHORT, true, m.st, 12); }
-    setMask(want);
-  }
-  function common(p, L, V, eye, t) {
-    gl.useProgram(p.p); const u = p.u;
-    gl.uniformMatrix4fv(u.uVP, false, V); gl.uniform3fv(u.uEye, eye);
-    if (u.uSky) { gl.uniform3fv(u.uSky, lin(L.sky)); gl.uniform3fv(u.uHor, lin(L.hor)); gl.uniform3fv(u.uGnd, lin(L.gnd)); gl.uniform3fv(u.uKeyC, lin(L.key).map(x => x * L.exposure)); }
-    if (u.uKey) gl.uniform3fv(u.uKey, V3.unit(L.keyDir)); if (u.uBox) gl.uniform4f(u.uBox, L.box, 0, 0, 0); if (u.uTime) gl.uniform1f(u.uTime, t % 1000); if (u.uXc) gl.uniform3fv(u.uXc, lin(L.line));
-    if (u.uGrow) gl.uniform2f(u.uGrow, 0, 0);
-    if (u.uWrap) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, dress.tex); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(u.uWrap, 1); gl.uniform4fv(u.uWa, dress.a); gl.uniform4fv(u.uWb, dress.b); gl.uniform1f(u.uWon, 0); }
-    if (u.uStripe) { const s = L.stripe; gl.uniform4f(u.uStripe, s ? s.x || 0 : 0, s ? s.w : 0, s ? s.gap : 0, 0); if (s && u.uStripeC) gl.uniform3fv(u.uStripeC, lin(s.color)); }
-  }
-  function mat(L, k) { const b = LOOKS[k], o = L.mats[k]; return o ? [o[0] || b[0], o[1] == null ? b[1] : o[1], o[2] == null ? b[2] : o[2], o[3] == null ? b[3] : o[3], b[4]] : b; }
-  const ZERO3 = [0, 0, 0], EBUF = [0, 0, 0];
-  function emit(k, part) {
-    const l = me.lamp, e = EMIT[k]; let v = 0;
-    if (e) { v = l[k]; if (k === 'tail') v = Math.max(l.tail * .55, l.brake * 1.5); }
-    if (v > 0) { const c = lin(e[0]), s = e[1] * v; EBUF[0] = c[0] * s; EBUF[1] = c[1] * s; EBUF[2] = c[2] * s; return EBUF; }
-    if (k === 'lockF' || k === 'lockC' || k === 'lockR') { const q = me.lock[k[4]]; if (q > 0) { EBUF[0] = 2.2 * q; EBUF[1] = .55 * q; EBUF[2] = .04 * q; return EBUF; } }
-    if (k === 'engine' && me.drive.engine > 0) { EBUF[0] = .7 * me.drive.engine; EBUF[1] = .22 * me.drive.engine; EBUF[2] = .02; return EBUF; }
-    if (k === 'motor' && me.drive.motor > 0) { EBUF[0] = .02; EBUF[1] = .35 * me.drive.motor; EBUF[2] = .8 * me.drive.motor; return EBUF; }
-    const g = me.partGlow[part]; if (g) return g;
-    return ZERO3;
-  }
-  function meshesOf(p, L, ms, plain, textured, X, alpha) {
-    if (plain.length) pass(p, L, ms, plain, X, alpha);
-    if (!skin || !textured.length) return;
-    const q = p === P.real ? P.realT : p === P.toon ? P.toonT : p === P.holo ? P.holoT : null; if (!q) return;
-    common(q, L, me.view.vp, me.view.eye, me.now); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, skin); gl.uniform1i(q.u.uTex, 0); gl.uniform3fv(q.u.uPaint, lin(L.paint || me.tpl.paint || '#eef0f2')); pass(q, L, ms, textured, X, alpha); gl.useProgram(p.p);
-  }
-  function pass(p, L, ms, list, X, alpha) {
-    const u = p.u, aVal = alpha == null ? 1 : alpha, xVal = X || 0, st = L.stripe; let last = -1;
-    if (u.uAlpha) gl.uniform1f(u.uAlpha, aVal);
-    if (u.uX) gl.uniform1f(u.uX, xVal);
-    for (let idx = 0; idx < list.length; idx++) {
-      const m = list[idx], q = m.col || mat(L, m.mat === 'skin' ? 'paint' : m.mat), e = emit(m.mat, m.part);
-      if (u.uLit) gl.uniform1f(u.uLit, m.lit);
-      attr(p, m);
-      if (u.uBase) gl.uniform3fv(u.uBase, lin(m.mat === 'paint' && L.paint ? L.paint : q[0]));
-      if (u.uMat) gl.uniform4f(u.uMat, q[1], q[2], q[3], q[4]);
-      if (u.uEmit) gl.uniform3fv(u.uEmit, e);
-      if (u.uWon) { const v = meta.pivot[m.part]; gl.uniform1f(u.uWon, !m.wheel && (m.mat === 'paint' || m.mat === 'skin') ? 1 : 0); gl.uniform3f(u.uPv, v ? v[0] : 0, v ? v[1] : 0, v ? v[2] : 0); }
-      if (u.uStripe && st) gl.uniform4f(u.uStripe, st.x || 0, st.w, st.gap, m.stripeOk && (m.part !== 'tail' || st.tail) ? 1 : 0);
-      const two = q[4] || m.two; if (two !== last) { last = two; if (last) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE); }
-      if (m.wheel) {
-        for (let i = 0; i < 4; i++) {
-          if (u.uEmit) { const w = me.wheelTint[i]; gl.uniform3fv(u.uEmit, w && m.wheelGlow ? w : e); }
-          gl.uniformMatrix4fv(u.uM, false, ms.wheels[i]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++;
-        }
-      } else {
-        gl.uniformMatrix4fv(u.uM, false, ms[m.part]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++;
-      }
-    }
-  }
-  /* 车身姿态。车身在轮子上面歪，坡连地面一起歪。go：跑着，路照样铺到远处；停下来看车时地面只留车边一圈，坡再陡也不挡住背景，车再抬一点，低的那头不出画面 */
+  /* ---- 姿态。车身在轮子上面歪，坡连轮子一起歪；go 是跑着，坡度减半再滤掉颠簸。歪得多时抬一点，低的那头不出画面 */
   me.pose = function (D, go) {
-    const k = Math.PI / 180, p = (go ? D.hill.p : D.pitchF) * k, r = (go ? D.hill.r : D.rollF) * k; me.pitch = D.sway.p * k; me.roll = -D.sway.r * k; me.tiltX = p; me.tiltZ = -r;
-    me.steep = go ? 0 : Math.sqrt(p * p + r * r); me.lift = go ? 0 : Math.abs(Math.sin(p)) * 1.4 + Math.abs(Math.sin(r)) * .8;
+    const k = Math.PI / 180, p = (go ? D.hill.p : D.pitchF) * k, r = (go ? D.hill.r : D.rollF) * k; me.pitch = D.sway.p * k; me.roll = -D.sway.r * k; me.tiltX = p; me.tiltZ = -r; me.lift = go ? 0 : Math.abs(Math.sin(p)) * 1.4 + Math.abs(Math.sin(r)) * .8;
   };
-  me.camera = function (flat) {
-    /* 坡朝镜头这边高起来时，镜头跟着抬，不然会钻到地面下面。flat：当坡不存在 */
-    const c = me.cam, asp = canvas.width / canvas.height, up = Math.asin(Math.cos(me.tiltX) * Math.sin(me.tiltZ) * Math.sin(c.yaw) - Math.sin(me.tiltX) * Math.cos(c.yaw)), pt = c.pitch + (flat ? 0 : Math.max(0, up)), cp = Math.cos(pt);
-    const eye = [c.at[0] + c.dist * cp * Math.sin(c.yaw), c.at[1] + c.dist * Math.sin(pt), c.at[2] + c.dist * cp * Math.cos(c.yaw)];
-    const sy = c.hor == null ? c.sy : 1 - 2 * c.hor - Math.tan(c.pitch) / Math.tan(c.fov / 2), p = M4.persp(c.fov, asp, .3, 160); p[8] = -c.sx; p[9] = -sy;
+  /* 一点点的变化不算：差不到一格就还用上次的数，车停着时传感器抖也不重画 */
+  const kept = {}, hold = (k, v, step) => { const o = kept[k]; if (o != null && Math.abs(v - o) < step * .75) return o; return kept[k] = Math.round(v / step) * step; }, DEG = Math.PI / 180;
+  function now() {
+    const q = {open: {}, lamp: {}, pitch: hold('p', me.pitch, DEG / 4), roll: hold('r', me.roll, DEG / 4), tiltX: hold('x', me.tiltX, DEG / 4), tiltZ: hold('z', me.tiltZ, DEG / 4), lift: hold('l', me.lift, .01), steer: hold('s', me.steer, DEG), spin: hold('n', me.spin, DEG), engine: me.xray > .01 ? hold('e', me.drive.engine, .1) : 0, motor: me.xray > .01 ? hold('m', me.drive.motor, .1) : 0, yaw: hold('y', me.cam.yaw, DEG / 10), cam: {}};
+    for (const k in me.open) q.open[k] = hold('o' + k, me.open[k], .01); for (const k in me.lamp) q.lamp[k] = hold('i' + k, me.lamp[k], .125); for (const k of ['pitch', 'dist', 'fov', 'hor', 'sx', 'sy']) q.cam[k] = me.cam[k] == null ? null : +me.cam[k].toFixed(3); q.cam.at = me.cam.at.map(v => +v.toFixed(2)); return q;
+  }
+  const I = M4.id();
+  function parts(base, q) {
+    const body = M4.all(base, M4.move(0, .5, 0), M4.rz(q.roll), M4.rx(q.pitch), M4.move(0, -.5, 0)), at = (k, r) => M4.all(body, M4.move(meta.pivot[k][0], meta.pivot[k][1], meta.pivot[k][2]), r);
+    const A = Object.assign({doorFL: -64, doorFR: 64, doorRL: -66, doorRR: 66, hood: 48, tail: 88}, me.tpl.open || {}), R = k => k === 'hood' || (me.tpl.lift && k === 'tail') ? M4.rx(A[k] * DEG * q.open[k]) : M4.ry(A[k] * DEG * q.open[k]);
+    const m = {body, chassis: body, steer: meta.pivot.steer ? at('steer', M4.all(M4.rx(-.42), M4.rz(q.steer * 9), M4.rx(.42))) : body}; for (const k in A) m[k] = meta.pivot[k] ? at(k, R(k)) : body;
+    const ax = z => Array.isArray(meta.axle) ? meta.axle[z < 0 ? 0 : 1] : z * meta.axle, w = (x, z, st) => M4.all(base, M4.move(x * meta.track, meta.radius, ax(z)), M4.ry(st), x < 0 ? M4.ry(Math.PI) : I, M4.rx(x < 0 ? q.spin : -q.spin));
+    m.wheels = [w(-1, -1, -q.steer), w(1, -1, -q.steer), w(-1, 1, 0), w(1, 1, 0)]; return m;
+  }
+  function camera(q) {
+    const c = q.cam, cp = Math.cos(c.pitch), eye = [c.at[0] + c.dist * cp * Math.sin(q.yaw), c.at[1] + c.dist * Math.sin(c.pitch), c.at[2] + c.dist * cp * Math.cos(q.yaw)], sy = c.hor == null ? c.sy : 1 - 2 * c.hor - Math.tan(c.pitch) / Math.tan(c.fov / 2), p = M4.persp(c.fov, canvas.width / canvas.height, .3, 160); p[8] = -c.sx; p[9] = -sy;
     return {eye, vp: M4.mul(p, M4.look(eye, c.at))};
-  };
+  }
   me.project = function (q) {
     if (!me.view) return null; const p = M4.at(me.view.vp, M4.at(me.view.tilt, q)); if (p[3] <= 0) return null;
     return [(p[0] / p[3] * .5 + .5) * (canvas.clientWidth || canvas.width), (.5 - p[1] / p[3] * .5) * (canvas.clientHeight || canvas.height), p[3]];
   };
-  me.draw = function (t) {
-    if (!me.ready || me.lost) return;
-    const L = me.look, cam = me.view = me.camera(), eye = cam.eye, vp = cam.vp; me.calls = 0; me.now = t;
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    const bg = L.bg ? lin(L.bg).map(x => Math.pow(x, 1 / 2.2)) : null; gl.clearColor(bg ? bg[0] : 0, bg ? bg[1] : 0, bg ? bg[2] : 0, bg ? 1 : 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(true);
-    const tilt = cam.tilt = M4.all(M4.move(0, me.lift, 0), M4.rx(me.tiltX), M4.rz(me.tiltZ)), ms = parts(tilt), main = L.style === 'toon' ? P.toon : L.style === 'holo' ? P.holo : P.real;
-    /* 倒影 */
-    if (L.reflect > 0 && L.style === 'real') {
-      const rm = parts(M4.mul(tilt, M4.scale(1, -1, 1))); gl.cullFace(gl.FRONT); common(P.real, L, vp, eye, t); meshesOf(P.real, L, rm, buckets.op0NoIn, buckets.op1NoIn, 0, L.reflect); gl.cullFace(gl.BACK); gl.enable(gl.CULL_FACE); gl.clear(gl.DEPTH_BUFFER_BIT);
+
+  /* ---- 画 */
+  const ZERO = [0, 0, 0], HOT = [1.2, .08, .04]; let last = null, L = null, V = null, Q = null;
+  const arrays = want => { for (let l = 0; l < 4; l++) { const b = 1 << l; if ((want & b) !== (mask & b)) if (want & b) gl.enableVertexAttribArray(l); else gl.disableVertexAttribArray(l); } mask = want; };
+  function attr(p, m) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.vb); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib); let want = 0; const a = p.a;
+    for (const [k, n, t, at] of [['aP', 3, gl.SHORT, 0], ['aA', 1, gl.UNSIGNED_SHORT, 6], ['aN', 3, gl.BYTE, 8], ['aT', 2, gl.UNSIGNED_SHORT, 12]]) if (a[k] >= 0) { want |= 1 << a[k]; gl.vertexAttribPointer(a[k], n, t, true, m.st, at); } arrays(want);
+  }
+  /* 一个程序里不随部件变的东西，换程序时给一次 */
+  function use(p) {
+    if (p === last) return p.u; last = p; gl.useProgram(p.p); const u = p.u, f3 = (n, v) => { if (u[n]) gl.uniform3fv(u[n], v); };
+    gl.uniformMatrix4fv(u.uVP, false, V.vp); f3('uEye', V.eye); f3('uKey', V3.unit(L.keyDir)); f3('uSky', lin(L.sky)); f3('uHor', lin(L.hor)); f3('uGnd', lin(L.gnd)); f3('uKeyC', lin(L.key).map(x => x * L.exposure)); f3('uXc', lin(L.line)); if (u.uGrow) gl.uniform2f(u.uGrow, 0, 0); if (u.uTex) gl.uniform1i(u.uTex, 0); if (u.uEnv) gl.uniform1i(u.uEnv, 2); if (u.uDeep) gl.uniform1f(u.uDeep, meta.baked ? 0 : .6);
+    if (u.uWrap) { gl.uniform1i(u.uWrap, 1); gl.uniform4fv(u.uWa, dress.a); gl.uniform4fv(u.uWb, dress.b); } return u;
+  }
+  function emit(m, i) {
+    const k = m.mat, e = EMIT[k], l = Q.lamp; if (m.tint && me.wheelTint[i]) return HOT; if (e) { const v = k === 'tail' ? Math.max(l.tail * .55, l.brake * 1.5) : l[k]; return v > 0 ? lin(e[0]).map(x => x * e[1] * v) : ZERO; } if (m.part !== 'chassis') return ZERO;
+    if (k === 'lockF' || k === 'lockC' || k === 'lockR') { const v = me.lock[k[4]]; return v ? [2.2 * v, .55 * v, .04 * v] : ZERO; } return k === 'engine' ? [.7 * Q.engine, .22 * Q.engine, .02 * Q.engine] : k === 'motor' ? [.02, .35 * Q.motor, .8 * Q.motor] : ZERO;
+  }
+  function look(k) { const b = LOOKS[k] || LOOKS.paint, o = L.mats[k]; return o ? b.map((v, i) => o[i] == null ? v : o[i]) : b; }
+  /* kind 见 gl.js。x 是透视、线框的深浅，grow 是描边往外挪多少 */
+  function pass(kind, list, ms, alpha, x, grow) {
+    for (const m of list) {
+      if (m.uv && !skin) continue; const u = use(prog(kind, m)), q = m.col || look(m.mat === 'skin' ? 'paint' : m.mat); attr(last, m);
+      if (u.uBase) gl.uniform3fv(u.uBase, grow ? grow.col : srgb(m.mat === 'skin' || m.mat === 'paint' ? L.paint || (m.mat === 'skin' || meta.baked) && me.tpl.paint || q[0] : q[0])); if (grow) gl.uniform2f(u.uGrow, grow.x, grow.y); if (u.uMat) gl.uniform4f(u.uMat, q[1], q[2], q[2] > .8 && !q[1] ? 0 : q[3] * 5, 0); if (u.uTwo) gl.uniform1f(u.uTwo, m.two); if (u.uLit) gl.uniform1f(u.uLit, m.lit); if (u.uAlpha) gl.uniform1f(u.uAlpha, alpha); if (u.uX) gl.uniform1f(u.uX, x || 0); if (u.uPv) gl.uniform3fv(u.uPv, meta.pivot[m.part] || ZERO);
+      if (m.two || grow) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
+      for (let i = 0; i < (m.wheel ? 4 : 1); i++) { if (u.uEmit) gl.uniform3fv(u.uEmit, emit(m, i)); gl.uniformMatrix4fv(u.uM, false, m.wheel ? ms.wheels[i] : ms[m.part] || ms.body); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++; }
     }
-    if (L.ground) ground(L, M4.mul(vp, tilt), t);
-    /* 停着看坡时，远处的景物是背景的一部分，不跟着坡走，不然会飘在天上 */
-    if (props) { const f = me.steep > 0 ? me.camera(true) : cam; scenery(L, f.vp, f.eye, me.steep > 0 ? I : tilt); }
-    if (me.others.length) others(L, vp, eye, t, main, tilt);
-    if (me.xray > .01 || L.style === 'holo' && L.fill < 1) {
-      common(P.real, L, vp, eye, t); if (me.xray > .01) meshesOf(P.real, L, ms, buckets.ch0, buckets.ch1, 0);
-      gl.depthMask(false); const p = L.style === 'holo' ? P.holo : P.real; common(p, L, vp, eye, t);
-      if (L.style === 'holo') { gl.depthMask(true); gl.colorMask(false, false, false, false); meshesOf(p, L, ms, buckets.op0, buckets.op1, L.fill); gl.colorMask(true, true, true, true); gl.depthFunc(gl.LEQUAL); }
-      meshesOf(p, L, ms, buckets.op0NoIn, buckets.op1NoIn, L.style === 'holo' ? L.fill : me.xray, 1);
-      gl.depthFunc(gl.LESS); gl.depthMask(true);
+  }
+  /* 车底下的影子：一张渐变小图 */
+  function shade(tilt) {
+    if (!pad) { const W = 64, H = 128, px = new Uint8Array(W * H), st = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); }; for (let j = 0, o = 0; j < H; j++) for (let i = 0; i < W; i++) { const x = Math.abs((i + .5) / W * 2 - 1) * 1.6 - .55, y = Math.abs((j + .5) / H * 2 - 1) * 3.1 - 2.01, b = Math.hypot(Math.max(x, 0), Math.max(y, 0)) + Math.min(Math.max(x, y), 0) - .35; px[o++] = 255 * (st(.62, -.30, b) * .8 + st(.1, -.1, b) * .12); } pad = gl.createTexture(); texture(0, pad); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.ALPHA, W, H, 0, gl.ALPHA, gl.UNSIGNED_BYTE, px); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); smooth(0, true); }
+    const p = G.prog('pad', GLSL.padV, GLSL.padF), u = p.u; last = null; gl.useProgram(p.p); texture(0, pad); gl.uniform1i(u.uTex, 0); gl.uniformMatrix4fv(u.uVP, false, M4.mul(V.vp, tilt)); gl.uniform2f(u.uSz, 1.6, 3.1); gl.uniform1f(u.uA, L.shadow * .85); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); arrays(1 << p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.depthMask(true); me.calls++;
+  }
+  /* 给网页底下的原生画面让位：holes 里每块是 [左, 上, 右, 下]，0 到 1，擦成透明 */
+  function dig() {
+    const w = canvas.width, h = canvas.height; gl.enable(gl.SCISSOR_TEST); for (const r of me.holes) { const x = Math.max(0, Math.round(r[0] * w)), y = Math.max(0, Math.round((1 - r[3]) * h)), a = Math.min(w, Math.round(r[2] * w)) - x, b = Math.min(h, Math.round((1 - r[1]) * h)) - y; if (a > 0 && b > 0) { gl.scissor(x, y, a, b); gl.clear(gl.COLOR_BUFFER_BIT); } } gl.disable(gl.SCISSOR_TEST);
+  }
+  /* 画一次，没变就不画。返回画了没有 */
+  me.draw = function () {
+    if (!me.ready || me.lost) return false; L = me.look; Q = now(); const k = JSON.stringify([Q, L, me.lock, +me.xray.toFixed(2), [0, 1, 2, 3].map(i => me.wheelTint[i] ? 1 : 0), me.holes, canvas.width, canvas.height, force]); if (k === was && !me.after) return false; was = k;
+    V = me.view = camera(Q); const tilt = V.tilt = M4.all(M4.move(0, Q.lift, 0), M4.rx(Q.tiltX), M4.rz(Q.tiltZ)), ms = parts(tilt, Q), B = sets.body, kind = L.style === 'toon' ? 'TOON' : L.style === 'holo' ? 'HOLO' : 'REAL', out = me.xray > .01; me.calls = 0; me.drawn++; last = null; light(L);
+    gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0, 0, 0, 0); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.cullFace(gl.BACK); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.BLEND); if (L.shadow > 0) shade(tilt); if (skin) texture(0, skin); if (dress) texture(1, dress.tex); texture(2, env);
+    if (out) { pass('REAL', sets.chassis, ms, 1); gl.enable(gl.BLEND); gl.depthMask(false); pass(kind, B.filter(m => m.mat !== 'inside' && m.mat !== 'seat'), ms, 1, me.xray); gl.depthMask(true); }
+    else if (kind === 'HOLO') {
+      /* 车身是半透明的：先只占深度，再画最靠前的那一层 */
+      gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); pass('FLAT', B, ms, 1); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); gl.enable(gl.BLEND); gl.depthFunc(gl.LEQUAL); pass(kind, B, ms, 1, L.fill); gl.depthMask(false); pass(kind, sets.glass, ms, 1, L.fill * .5); gl.depthMask(true); gl.depthFunc(gl.LESS);
     } else {
-      /* 卡通描边：先记下车占的像素，再把放大一圈的车画在这些像素之外，只留外轮廓 */
-      const ol = L.style === 'toon' && L.outline > 0; if (ol) { gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); }
-      common(main, L, vp, eye, t); meshesOf(main, L, ms, buckets.op0, buckets.op1, L.style === 'holo' ? L.fill : 0);
-      const g = L.style === 'real' ? P.glass : main; common(g, L, vp, eye, t); gl.depthMask(false); meshesOf(g, L, ms, buckets.gl0, buckets.gl1, L.style === 'holo' ? L.fill * .5 : 0, L.style === 'real' ? .80 : L.style === 'toon' ? .92 : 1); gl.depthMask(true);
-      if (ol) { gl.stencilFunc(gl.NOTEQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP); common(main, L, vp, eye, t); for (const o of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { gl.uniform2f(main.u.uGrow, o[0] * L.outline * 2 / canvas.width, o[1] * L.outline * 2 / canvas.height); outlineMeshes(main, L, ms); } gl.disable(gl.STENCIL_TEST); }
+      /* 卡通描边：先记下车占的像素，再把挪开一点的车画在这些像素之外，只留外轮廓 */
+      const ol = kind === 'TOON' && L.outline > 0; if (ol) { gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); } pass(kind, B, ms, 1);
+      gl.enable(gl.BLEND); gl.depthMask(false); pass(kind === 'REAL' ? 'GLASS' : kind, sets.glass, ms, kind === 'REAL' ? .8 : .92); gl.depthMask(true); gl.disable(gl.BLEND);
+      if (ol) { gl.stencilFunc(gl.NOTEQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP); const col = srgb(L.outlineColor || '#2b2140'); for (const o of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) pass('FLAT', B, ms, 1, 0, {col, x: o[0] * L.outline * 2 / canvas.width, y: o[1] * L.outline * 2 / canvas.height}); gl.disable(gl.STENCIL_TEST); }
     }
-    if (L.glow > 0) glows(L, vp, eye, ms.body);
-    gl.disable(gl.CULL_FACE); if (me.after) me.after(vp, ms);
+    gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); if (me.holes.length) dig(); if (me.after) me.after(V.vp, ms); return true;
   };
-  function outlineMeshes(p, L, ms) {
-    const u = p.u; gl.disable(gl.CULL_FACE); gl.uniform3fv(u.uBase, ZERO3); gl.uniform3fv(u.uEmit, lin(L.outlineColor || '#2b2140')); gl.uniform4f(u.uMat, 0, 0, 1, 0); gl.uniform1f(u.uAlpha, 1); gl.uniform1f(u.uX, 0); if (u.uHor) gl.uniform3fv(u.uHor, ZERO3);
-    for (const grp of [buckets.op0NoIn, buckets.op1NoIn]) for (const m of grp) { attr(p, m); if (m.wheel) for (let i = 0; i < 4; i++) { gl.uniformMatrix4fv(u.uM, false, ms.wheels[i]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++; } else { gl.uniformMatrix4fv(u.uM, false, ms[m.part]); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++; } } gl.enable(gl.CULL_FACE);
-  }
-  function others(L, vp, eye, t, p, tilt) {
-    const u = p.u; common(p, L, vp, eye, t);
-    for (const c of me.others) {
-      const part = c.truck ? 'truck' : 'other', k = (c.s || 1) * (jamAt[part] || 1), M = M4.all(tilt, M4.move(c.x, 0, c.z), M4.ry(c.yaw || 0), M4.scale(k, k, k));
-      for (const m of jam) {
-        if (m.part !== part) continue; const q = mat(L, m.mat); attr(p, m);
-        gl.uniform3fv(u.uBase, lin(m.mat === 'paint' ? c.color || L.other || '#8a9199' : q[0])); if (u.uMat) gl.uniform4f(u.uMat, q[1], q[2] * .5, Math.max(q[3], .3), 0);
-        const e = m.mat === 'tail' || m.mat === 'brake' ? lin('#ff1410').map(x => x * (m.mat === 'brake' ? (c.brake ? 2.6 : .3) : .8)) : [0, 0, 0]; gl.uniform3fv(u.uEmit, e); gl.uniform1f(u.uAlpha, c.a == null ? 1 : c.a); gl.uniform1f(u.uX, L.style === 'holo' ? L.fill : 0);
-        gl.uniformMatrix4fv(u.uM, false, M); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0); me.calls++;
-      }
-    }
-  }
-  /* 景物。cfg = {list: [{u, v, w, h（图里的像素）, m（实际高，米）, x: [最近, 最远], side}], gap, far, size: [图宽, 图高], fog, fade} */
-  let props = null;
-  /* 给网页底下的原生画面让位：这几块擦成透明。每块是 [左, 上, 右, 下]，0 到 1 */
-  me.dig = function (l) { const w = canvas.width, h = canvas.height; gl.enable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0); for (const r of l) { const x = Math.max(0, Math.round(r[0] * w)), y = Math.max(0, Math.round((1 - r[3]) * h)), a = Math.min(w, Math.round(r[2] * w)) - x, b = Math.min(h, Math.round((1 - r[1]) * h)) - y; if (a > 0 && b > 0) { gl.scissor(x, y, a, b); gl.clear(gl.COLOR_BUFFER_BIT); } } gl.disable(gl.SCISSOR_TEST); };
-  me.props = function (cfg, img) {
-    if (props) gl.deleteTexture(props.tex); props = null; if (!cfg) return;
-    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); props = {cfg, tex, W: img.width, H: img.height};
-  };
-  const rnd = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
-  function scenery(L, vp, eye, tilt) {
-    const p = P.prop, u = p.u, c = props.cfg, gap = c.gap || 7, far = c.far || 90, n0 = Math.floor((me.run - 8) / gap), f = V3.unit(V3.sub(me.cam.at, eye)), rt = V3.unit(V3.cross(f, [0, 1, 0]));
-    gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); setMask(1 << p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
-    gl.uniformMatrix4fv(u.uVP, false, vp); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, props.tex); gl.uniform1i(u.uTex, 0); gl.disable(gl.CULL_FACE); gl.depthMask(false); const fog = lin(c.fog || L.hor).map(x => Math.pow(x, 1 / 2.2));
-    for (let i = n0 + Math.ceil(far / gap); i > n0; i--) for (const sd of [-1, 1]) {
-      const id = i * 2 + (sd > 0 ? 1 : 0), it = c.list[Math.floor(rnd(id) * c.list.length)]; if (rnd(id + .37) > (c.dense || .8) || it.side && it.side !== sd) continue;
-      const z = i * gap + rnd(id + .5) * gap * .6 - me.run, x = sd * (it.x[0] + (it.x[1] - it.x[0]) * rnd(id + .71)) + me.curve * z * z, a = Math.min(1, Math.max(0, (far - z) / (far * .35))) * Math.min(1, Math.max(0, (z + 7) / 4)); if (a <= 0) continue;
-      if (me.clear) { const dx = x - eye[0], dz = -z - eye[2], dd = dx * f[0] + dz * f[2]; if (dd < me.cam.dist + 6 && Math.abs(dx * rt[0] + dz * rt[2]) < dd * .7 + 5) continue; }
-      const sc = it.m * (.85 + .3 * rnd(id + .13)), fl = it.flip && rnd(id + .9) > .5 ? -1 : 1, fo = Math.min(.92, Math.max(0, z - 10) / far * (c.haze == null ? 1 : c.haze));
-      const at = M4.at(tilt, [x, -.02, -z]); gl.uniform4f(u.uAt, at[0], at[1], at[2], sc * it.w / it.h * fl); gl.uniform4f(u.uRt, rt[0], rt[1], rt[2], sc); gl.uniform4f(u.uUv, it.u / props.W, (it.v + it.h) / props.H, it.w / props.W, -it.h / props.H); gl.uniform4f(u.uFog, fog[0], fog[1], fog[2], fo); gl.uniform1f(u.uTexA, a); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); me.calls++;
-    }
-    gl.depthMask(true); gl.enable(gl.CULL_FACE);
-  }
-  const CARS = new Float32Array(24);
-  function ground(L, vp, t) {
-    const p = P.gnd, u = p.u, l = me.lamp; gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); setMask(1 << p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
-    gl.uniformMatrix4fv(u.uVP, false, vp); const F = L.fade.slice(); if (me.steep > .02) { F[1] = Math.max(Math.min(F[1], 9), F[1] / (1 + me.steep * 7)); F[0] = Math.min(F[0], F[1] * .45); F[2] = 1; } const R = F[1] * 1.05; gl.uniform4f(u.uRect, 0, F[1] > 30 ? -R * .35 : 0, F[1] > 30 ? R * .5 : R, R);
-    gl.uniform4fv(u.uG, L.g); gl.uniform4fv(u.uFade, F); gl.uniform3fv(u.uC0, lin(L.c0)); gl.uniform3fv(u.uC1, lin(L.c1)); gl.uniform3fv(u.uC2, lin(L.c2));
-    gl.uniform1f(u.uCurve, me.curve); gl.uniform1f(u.uRun, me.run % 9000); if (u.uTime) gl.uniform1f(u.uTime, t % 1000); gl.uniform1f(u.uShadow, L.shadow); gl.uniform4f(u.uLane, me.laneL, me.laneR, me.laneW, me.laneW * 1.62);
-    gl.uniform4f(u.uLamp, l.low, l.high, l.brake, l.tail); gl.uniform4f(u.uTurn, l.turnL, l.turnR, 0, 0); gl.uniform3fv(u.uBeam, lin(L.beam)); gl.uniform1f(u.uYaw, 0);
-    CARS.fill(0); me.others.slice(0, 6).forEach((c, i) => { CARS[i * 4] = c.x; CARS[i * 4 + 1] = c.z; CARS[i * 4 + 3] = c.a == null ? 1 : c.a; }); gl.uniform4fv(u.uCars, CARS);
-    gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.depthMask(true); gl.enable(gl.CULL_FACE); me.calls++;
-  }
-  function glows(L, vp, eye, body) {
-    const p = P.glow, u = p.u, l = me.lamp; gl.useProgram(p.p); gl.bindBuffer(gl.ARRAY_BUFFER, G.quad); setMask(1 << p.a.aQ); gl.vertexAttribPointer(p.a.aQ, 2, gl.FLOAT, false, 0, 0);
-    gl.uniformMatrix4fv(u.uVP, false, vp); gl.depthMask(false); gl.disable(gl.CULL_FACE); if (G.keep) gl.blendFunc(gl.ONE, gl.ONE);
-    const f = V3.unit(V3.sub(me.cam.at, eye)), rt = V3.unit(V3.cross(f, [0, 1, 0])), up = V3.cross(rt, f);
-    for (const g of meta.glow || []) {
-      const v = l[g[0]]; if (!(v > .02)) continue;
-      const at = M4.at(body, [g[1], g[2], g[3]]).slice(0, 3), d = V3.unit(V3.sub(eye, at)), face = V3.dot(d, V3.unit([Math.sign(g[1]) * .35, .05, g[4]])); if (face <= 0) continue;
-      const c = lin(EMIT[g[0]][0]), q = v * Math.pow(face, .7) * L.glow * (g[0] === 'drl' ? .42 : g[0] === 'tail' ? .45 : .85);
-      gl.uniform3fv(u.uAt, at); gl.uniform3fv(u.uRt, rt); gl.uniform3fv(u.uUp, up); gl.uniform2f(u.uSz, g[5] * 1.3, g[6] * 1.3); gl.uniform3f(u.uCol, Math.pow(c[0], .6) * q, Math.pow(c[1], .6) * q, Math.pow(c[2], .6) * q); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); me.calls++;
-    }
-    gl.depthMask(true); if (G.keep) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  }
   return me;
 }
 /* 读车型文件。自己导入的只在车机里，手机没连着时先用坦克 400 顶着，过几秒再去要。

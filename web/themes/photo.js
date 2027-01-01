@@ -1,4 +1,4 @@
-/* 自选背景：自己的一张图慢慢移动，或者图片视频轮着放，上面压一套表。表的样式在 skin.js 里挑，圆表写在这里 */
+/* 自选背景：自己的一张图，或者图片视频轮着放，上面压一套表。表的样式在 skin.js 里挑，圆表写在这里 */
 'use strict';
 (function () {
   const L = [383, 356], R = [1531, 356], A0 = -135, A1 = 135, AC = '#7cd4ff', TX = '#ffffff', DM = 'rgba(255,255,255,.72)', GR = '#6fe3a4', RD = '#ff6a58';
@@ -16,14 +16,17 @@
       g.globalAlpha = D.live ? 1 : .6; P2.icon(g, 'fuel', 300, 617, 24, D.fuel <= 10 ? RD : TX); P2.bar(g, 322, 610, 140, 13, D.fuel / 100, D.fuel <= 10 ? RD : TX, 'rgba(255,255,255,.22)', {r: 6}); P2.t(g, P2.n(D.fuel) + '%', 500, 617, 21, TX, o); P2.t(g, P2.n(D.dte) + ' km', 574, 617, 21, TX, o); P2.icon(g, 'batt', 1322, 617, 26, D.soc <= 10 ? RD : GR); P2.bar(g, 1346, 610, 140, 13, D.soc / 100, D.soc <= 10 ? RD : GR, 'rgba(255,255,255,.22)', {r: 6}); P2.t(g, P2.n(D.soc) + '%', 1524, 617, 21, TX, o); P2.t(g, P2.n(D.ev) + ' km', 1598, 617, 21, TX, o); g.globalAlpha = 1;
       if (D.warn.length) { P2.pill(g, 957, 618, 560, 38, 'rgba(160,20,10,.75)', null, 0, 10); P2.t(g, D.warn.slice(0, 3).join('   '), 957, 619, 23, TX, {max: 530}); } else P2.t(g, D.clock + '　　' + D.air + '　　总续航 ' + P2.n(D.range) + ' km', 957, 618, 23, TX, o); P2.tyres(g, D, 957, 552, {col: '#ffffff', size: 19, h: 30, line: 'rgba(255,255,255,.7)', bad: RD});
     },
-    fast(g, D, S) {
-      const p = D.pw.p, a = pw(D.pw.on ? p : 0), v = D.spdF; if (Math.abs(a - pw(0)) > .5) P2.arc(g, L[0], L[1], 184, pw(0), a, 12, p < 0 ? GR : AC, 'round'); if (v > .5) P2.arc(g, R[0], R[1], 184, A0, spd(v), 12, D.over ? RD : AC, 'round'); P2.big(g, 'phS', D.kmh, 1531, 340, 86, D.over ? RD : '#ffffff', {max: 170}); P2.t(g, D.pw.text, 383, 446, 22, p < 0 ? GR : DM);
+    fast() {
+      return [
+        {box: [189, 162, 388, 388], key: D => D.pw.text + '|' + (D.pw.on ? P2.step(pw(D.pw.p), .25) : ''), draw(g, D) { const p = D.pw.p, a = pw(D.pw.on ? p : 0); if (Math.abs(a - pw(0)) > .5) P2.arc(g, L[0], L[1], 184, pw(0), a, 12, p < 0 ? GR : AC, 'round'); P2.t(g, D.pw.text, 383, 446, 22, p < 0 ? GR : DM); }},
+        {box: [1337, 162, 388, 388], key: D => [D.kmh, D.over, P2.step(spd(D.spdF), .25)].join(), draw(g, D) { const v = D.spdF; if (v > .5) P2.arc(g, R[0], R[1], 184, A0, spd(v), 12, D.over ? RD : AC, 'round'); P2.big(g, 'phS', D.kmh, 1531, 340, 86, D.over ? RD : '#ffffff', {max: 170}); }}
+      ];
     }
   };
   const skin = S => SKINS[S.set.photoSkin] || SKINS.dial, FX = {none: 0, dust: 1, rain: 2, snow: 3};
   Theme('photo', {
     name: '自选背景', tip: '用自己的图片、短视频做背景，在中控屏上选', color: '#7cd4ff', photo: 1, window: (D, S) => skin(S).window,
-    wall: (D, S) => ({at: S.set.photo ? '' : 'web/art/photo/', pic: S.set.photo ? 'photo?v=' + S.set.photo : 'scene.webp', pan: .034, over: .03, focus: 0, set: () => [S.set.photoFx in FX ? FX[S.set.photoFx] : 1, 0, 0, 0]}),
-    base(g, D, S) { const k = skin(S); k.base(g, D, S, k.pal); }, slow(g, D, S) { const k = skin(S); k.slow(g, D, S, k.pal); }, fast(g, D, S) { const k = skin(S); k.fast(g, D, S, k.pal); }
+    wall: (D, S) => ({at: S.set.photo ? '' : 'web/art/photo/', pic: S.set.photo ? 'photo?v=' + S.set.photo : 'scene.webp', fx: Wall.PLAIN, pan: .034, over: .03, focus: 0, set: () => [S.set.photoFx in FX ? FX[S.set.photoFx] : 1, 0, 0, 0]}),
+    base(g, D, S) { const k = skin(S); k.base(g, D, S, k.pal); }, slow(g, D, S) { const k = skin(S); k.slow(g, D, S, k.pal); }, fast: (D, S) => { const k = skin(S); return k.fast(k.pal); }
   });
 })();

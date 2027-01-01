@@ -15,7 +15,7 @@ let fresh = 0; const web = set => { S.set = Object.assign({}, S.set, set); draw(
 const X = '<svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg>', btn = (t, d, v, c, off) => '<button class="btn ' + (c || '') + '" data-do=' + d + (v ? ' data-v="' + esc(v) + '"' : '') + (off ? ' disabled' : '') + '>' + t + '</button>';
 const row = (t, note, right, tap) => '<div class="row' + (tap ? ' tap" data-do=' + tap : '"') + '><div class=x><b>' + esc(t) + '</b>' + (note ? '<small>' + esc(note) + '</small>' : '') + '</div>' + (right || '') + (tap ? '<i class=arr></i>' : '') + '</div>', sw = (k, on) => '<div class="sw' + (on ? ' on' : '') + '" data-do=sw data-v=' + k + '></div>';
 const seg = (k, v, l) => '<div class=seg>' + l.map(q => '<button data-do=set data-k=' + k + ' data-v="' + q[0] + '"' + ('' + q[0] === '' + v ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>', line = (t, x) => '<div class=line><label>' + t + '</label>' + x + '</div>', subs = l => '<div class="seg top">' + l.map(q => '<button data-do=sub data-v=' + q[0] + (sub[tab] === q[0] ? ' class=on' : '') + '>' + q[1] + '</button>').join('') + '</div>';
-const pct = v => Math.round(v * 100) + '%', off = (a, b) => v => (v > 0 ? b + ' ' : v < 0 ? a + ' ' : '') + Math.abs(v), hood = () => S.set.wrapHow === 'hood', FMT = {wallDim: v => v > 0 ? pct(v) : '不压', hudX: off('左', '右'), hudY: off('上', '下'), hudZoom: pct, hudDim: pct, wrapSize: pct, wrapX: v => off(hood() ? '左' : '前', hood() ? '右' : '后')(Math.round(v * 100)), wrapY: v => off(hood() ? '后' : '上', hood() ? '前' : '下')(Math.round(v * 100))};
+const pct = v => Math.round(v * 100) + '%', off = (a, b) => v => (v > 0 ? b + ' ' : v < 0 ? a + ' ' : '') + Math.abs(v), hood = () => S.set.wrapHow === 'hood', FMT = {wallDim: v => v > 0 ? pct(v) : '不压', hudX: off('左', '右'), hudY: off('上', '下'), hudZoom: pct, hudDim: pct, hudBoxX: v => off('左', '右')(v - Factory.BOX.hudBoxX[0]), hudBoxY: v => off('上', '下')(v - Factory.BOX.hudBoxY[0]), hudBoxW: v => v, hudBoxH: v => v, wrapSize: pct, wrapX: v => off(hood() ? '左' : '前', hood() ? '右' : '后')(Math.round(v * 100)), wrapY: v => off(hood() ? '后' : '上', hood() ? '前' : '下')(Math.round(v * 100))};
 const rng = (k, t, a, b, s, v) => '<div class=sld><label>' + t + '</label><input type=range data-r=' + k + ' min=' + a + ' max=' + b + ' step=' + s + ' value=' + v + '><output>' + FMT[k](v) + '</output></div>', source = n => (S && S.sources || []).filter(q => q.name === n)[0];
 const back = t => '<div class=back data-do=up>' + t + '</div>', names = k => (PICKS && PICKS[k] || []).map(q => [q.id, q.name]), out = id => S && S.outs.filter(o => o.id === id)[0] || {state: 'off', pick: -1, name: id === 'hud' ? 'HUD' : '仪表'}, away = () => PHONE && !(S && S.link && S.link.on);
 
@@ -28,7 +28,7 @@ rig.name = () => S ? carName(S.set.car) : '';
 const still = () => ['notice', 'guide', 'faq', 'tell', 'thanks', 'update'].some(Sheet.is); let stood = false;
 /* 真的那块屏正投着，预览一秒画 12 次，把力气留给它；要用兼容画法的机器很慢，一秒一次 */
 function stage() {
-  const w = scr(); $('#see').style.display = w ? '' : 'none'; rig.show(!w && (!PHONE || tab === 'car') && !Editor.on); $('#left').style.display = PHONE && !w && tab !== 'car' ? 'none' : '';
+  if (S) Factory.use(S.set, Editor.on); const w = scr(); $('#see').style.display = w ? '' : 'none'; rig.show(!w && (!PHONE || tab === 'car') && !Editor.on); $('#left').style.display = PHONE && !w && tab !== 'car' ? 'none' : '';
   for (const k in big) { const on = k === w && !Editor.on && !still(); big[k].el.style.display = k === w ? '' : 'none'; big[k].hold(!on || document.hidden); big[k].calm(Soft.three ? 900 : !PHONE && out(k).state === 'on' ? 78 : 0); }
   if (w && S && !big[w]) { big[w] = View(w); $('#eyes').appendChild(big[w].el); } if (w && S) { big[w].set(S.set); fit(); }
 }
@@ -51,6 +51,8 @@ function actBar() {
 
 /* ---------------------------------------------------------------- 仪表、HUD */
 const card = (d, id, name, src, on, more) => '<div class="card' + (on ? ' on' : '') + '" data-do=' + d + ' data-v="' + esc(id) + '"><div class=im>' + (src ? '<img src="' + src + '" alt="">' : more || '') + '</div><div class=n><b>' + esc(name) + '</b>' + (src ? more || '' : '') + '</div></div>', thumb = n => '/web/art/thumb/' + n + '.webp';
+/* 模板的小图。HUD 有两种排法，看原厂现在显示什么 */
+const tplPic = (w, id) => thumb(w === 'hud' ? 'hud-' + id + (S.set.hudMid ? '-mid' : '') : 'set-' + id);
 /* 自己拼的没有现成的小图，用真的组件画一张。预览还没打开时先空着，开了会再画 */
 const minis = {}; function mini(w, l) {
   const k = w + JSON.stringify([l.items, l.skin, l.c, l.bg]); if (minis[k]) return minis[k]; const v = big[w], W = w === 'hud' ? 480 : 1920, H = w === 'hud' ? 240 : 720, win = v && v.win(); if (!win || !win.tile) return '';
@@ -61,7 +63,7 @@ const minis = {}; function mini(w, l) {
 const cutB = (d, id) => '<button class=cut data-do=' + d + ' data-v="' + esc(id) + '">' + X + '</button>', saved = w => (S.layouts || []).filter(q => q.screen === w);
 function templates(w) {
   const s = S.set, id = s[w], own = s[w + 'Layout'], mine = saved(w), same = q => id === 'own' && own && own.name === q.name && JSON.stringify(own.items) === JSON.stringify(q.layout.items), kept = mine.some(same);
-  return '<div class="grid ' + (w === 'hud' ? 'hud' : '') + '">' + (w === 'cluster' ? card('tpl', '', '不用模板', thumb(s.theme), !id) : '') + Templates.list(w).map(t => card('tpl', t.id, t.name, thumb((w === 'hud' ? 'hud-' : 'set-') + t.id), id === t.id)).join('') + '</div>'
+  return '<div class="grid ' + (w === 'hud' ? 'hud' : '') + '">' + (w === 'cluster' ? card('tpl', '', '不用模板', thumb(s.theme), !id) : '') + Templates.list(w).map(t => card('tpl', t.id, t.name, tplPic(w, t.id), id === t.id)).join('') + '</div>'
     + (own && !kept || mine.length ? '<div class=cap>我的</div><div class="grid ' + (w === 'hud' ? 'hud' : '') + '">' + (own && !kept ? card('tpl', 'own', own.name || '自己拼的', mini(w, own), id === 'own', '<span class=none></span>') : '') + mine.map(q => card('mine', q.id, q.name, mini(w, q.layout) || thumb('blank'), same(q), cutB('mineDrop', q.id))).join('') + '</div>' : '')
     + (id === 'own' && own && Templates.get(w, own.base) ? '<div class=box>' + row('恢复模板', '改动不要了，换回“' + Templates.get(w, own.base).name + '”', btn('恢复', 'reset', w)) + '</div>' : '');
 }
@@ -81,16 +83,29 @@ function linkBar() {
   return L.on ? ['', t(L.name, '改了直接到车上')] : ['no', t(L.text || '没有连车机', u ? '改过的先存在手机上' : '先改好，连上再送过去') + btn('连接', 'nLink', '', 'sm')];
 }
 const MAPS = [['all', '整个屏'], ['left', '左边一半'], ['mid', '中间'], ['right', '右边一半']];
+/* 原厂 HUD 现在显示什么：hudOem 是自己选的，hudMid 是车机那边算好的。日志里还没读到过，就先当成全部显示 */
+/* 自动认、又还不知道的原因。空的就是知道 */
+const oemWhy = s => s.hudOem !== 'auto' || Live.has('hudFw') ? '' : away() ? '连上车机才认得出来，' : Live.demoOn ? '' : '还没读到，';
+const oemNow = s => { const w = oemWhy(s), x = '“' + (s.hudMid ? '只有车速和限速' : '全部显示') + '”'; return w ? w + '先当成' + x + (away() ? '' : '。在车上的 HUD 设置里随便改一项，就读到了') : (Live.has('hudFw') ? '现在认出来是' : '现在当成') + x; };
+const oemRow = s => '<div class=box>' + (s.hudMid ? row('原厂 HUD 只有车速和限速', s.hud === 'own' ? '自带的模板已换成大的排法，自己拼的不变' : '已换成大的排法') : row('原厂 HUD 全部显示', oemWhy(s) && oemWhy(s) + '先这样算', btn('怎么腾地方', 'hudRoom', '', 'sm'))) + '</div>';
+function hudMore(s) {
+  const B = Factory.BOX, box = (k, t) => rng(k, t, B[k][1], B[k][2], 1, s[k]), st = out('hud').state;
+  return '<div class="box fit">' + line('原厂 HUD 显示什么', seg('hudOem', s.hudOem, [['auto', '自动认'], ['all', '全部显示'], ['mid', '只有车速和限速']])) + (s.hudOem !== 'auto' ? '' : '<p>' + oemNow(s) + '</p>') + '</div>'
+    + (!s.hudMid ? '' : '<div class=box><h3>对准原厂的字</h3><p>框要围住原厂的车速和限速，两边留够三位数车速的地方。模板照着它让开</p>' + box('hudBoxX', '左右') + box('hudBoxY', '上下') + box('hudBoxW', '宽') + box('hudBoxH', '高') + (away() ? '' : row('在 HUD 上画框', st === 'on' || st === 'trial' ? '离开这一页就收掉，最多两分钟' : '先投到 HUD 才看得到', sw('hudAim', s.hudAim))) + row('恢复成默认', '', btn('恢复', 'boxReset')) + '</div>')
+    + '<div class=box>' + rng('hudX', '左右', -60, 60, 1, s.hudX) + rng('hudY', '上下', -40, 40, 1, s.hudY) + rng('hudZoom', '大小', .8, 1.2, .01, s.hudZoom) + rng('hudDim', '亮度', .3, 1, .05, s.hudDim) + row('恢复成默认', '', btn('恢复', 'hudReset')) + '</div><p class=note>原厂的车速和限速关不掉，一直盖在最上面。自带的模板都会躲开原厂的字。</p>';
+}
+/* 框只在调的时候画，走开就收掉 */
+const aimOff = () => { if (S && S.set.hudAim && !away()) web({hudAim: false}); };
 const PAGE = {
   cluster(s) {
-    const v = sub.cluster, win = big.cluster && big.cluster.win(), wall = themed() && !!win && !!win.moving && win.moving(); let h = '';
+    const v = sub.cluster, win = big.cluster && big.cluster.win(), wall = themed() && win && win.moving ? win.moving() : 0, dim = wall > 0 && bgOf('cluster') === 'theme'; let h = '';
     if (v === 'theme') h = (s.theme === 'photo' && themed() ? '<div class=box>' + row('自选背景', '选图片，换表的样式', '', 'photoSet') + '</div>' : '') + '<div class=grid>' + names('theme').map(q => card('theme', q[0], q[1], thumb(q[0]), themed() && s.theme === q[0])).join('') + '</div>';
     else if (v === 'tpl') h = templates('cluster');
     else h = '<div class=box>' + (bgOf('cluster') === 'theme' ? line('主题里的导航', seg('clusterNav', s.clusterNav, names('clusterNav'))) : '') + line('地图画面取中控屏的', seg('mapPart', s.mapPart, MAPS)) + line('动力表', seg('meter', s.meter, [['auto', '自动'], ['output', '动力输出'], ['power', '电功率'], ['rpm', '转速']])) + '<p>' + {auto: '纯电时显示电功率，混动时显示动力输出', output: '和原厂动力表一样，负数是回收', power: '只算电池，发动机出力不算在内', rpm: '开着“读转速和油门”，就是车上的真转速。读不到时按车速和挡位估算，算不准就显示 --'}[s.meter] + '</p></div>'
-      + (!wall ? '' : '<div class=box>' + row('背景动起来', S.wall && s.motion !== false ? '现在没有动：' + S.wall : '', sw('motion', s.motion !== false)) + (bgOf('cluster') === 'theme' ? rng('wallDim', '背景压暗', 0, .6, .05, s.wallDim || 0) : '') + '</div>');
+      + (wall < 2 && !dim ? '' : '<div class=box>' + (wall < 2 ? '' : row('背景动起来', S.wall && s.motion === true ? '现在没有动：' + S.wall : '费显卡，画面可能变慢', sw('motion', s.motion === true))) + (dim ? rng('wallDim', '背景压暗', 0, .6, .05, s.wallDim || 0) : '') + '</div>');
     return subs([['theme', '主题'], ['tpl', '模板'], ['more', '选项']]) + h;
   },
-  hud: s => subs([['tpl', '模板'], ['more', '位置和亮度']]) + (sub.hud === 'tpl' ? templates('hud') : '<div class=box>' + rng('hudX', '左右', -60, 60, 1, s.hudX) + rng('hudY', '上下', -40, 40, 1, s.hudY) + rng('hudZoom', '大小', .8, 1.2, .01, s.hudZoom) + rng('hudDim', '亮度', .3, 1, .05, s.hudDim) + row('恢复成默认', '', btn('恢复', 'hudReset')) + '</div><p class=note>原厂的车速和限速一直盖在最上面，关不掉。自带的模板都躲开了它们。</p>'),
+  hud: s => subs([['tpl', '模板'], ['more', '位置和亮度']]) + (sub.hud === 'tpl' ? oemRow(s) + templates('hud') : hudMore(s)),
   car(s) {
     const skin = s.wrapSkin || '', on = !!(s.wrap || skin), h = s.wrapHow || 'full', sk = names('wrapSkin').filter(q => q[0]), heat = S.steerHeat || {}, pose = source('姿态');
     return '<div class=box><h3>车身颜色</h3><div class=dots>' + names('paint').map(q => '<i data-do=paint data-v="' + q[0] + '" title="' + q[1] + '"' + ((s.paint || '') === q[0] ? ' class=on' : '') + ' style="background:' + (q[0] || 'linear-gradient(135deg,#f1f2f3 50%,#33383d 50%)') + '"></i>').join('') + '</div></div>'
@@ -164,14 +179,16 @@ function needs(w) {
   const mu = source('音乐'), g = S.song || {}; if (!has('lyric') && !has('music')) return; if (mu && mu.action) return ask('要允许“读取通知”', '歌名、封面和歌词从播放器的通知里来。在打开的设置页里，把“座舱工坊”打开。', [['去允许', () => run({act: 'source', name: '音乐'}), 'go']], '先不用');
   if (has('lyric') && !g.asked) ask('联网找歌词？', '播放器自己不给歌词时，按歌名到 lrclib.net 找。歌名和歌手会发过去。', [['打开', () => run({act: 'lrc', on: true}), 'go']], '不用');
 }
-const NAV = '用高德地图车机版 9.5（公版），开始导航就有，不用另外设置。\n车上自带的高德不往外发这些数据，只能用“地图画面”。', openTab = t => { tab = t; deep = ''; try { history.replaceState(null, '', '?' + (PHONE ? 'phone=1&' : '') + 'tab=' + t); } catch (e) { /* 只是为了重新打开时还在这一页 */ } $('#body').scrollTop = 0; if (t === 'car') carList(); draw(); };
+const NAV = '用高德地图车机版 9.5（公版），开始导航就有，不用另外设置。\n车上自带的高德不往外发这些数据，只能用“地图画面”。', openTab = t => { aimOff(); tab = t; deep = ''; try { history.replaceState(null, '', '?' + (PHONE ? 'phone=1&' : '') + 'tab=' + t); } catch (e) { /* 只是为了重新打开时还在这一页 */ } $('#body').scrollTop = 0; if (t === 'car') carList(); draw(); };
 const DO = Object.assign({
-  tab: openTab, sub: v => { sub[tab] = v; $('#body').scrollTop = 0; draw(); }, up: () => { if (deep) deep = ''; else if (tab === 'debug') tab = 'set'; $('#body').scrollTop = 0; draw(); }, dbg: () => openTab('debug'), vals: () => { deep = 'vals'; $('#body').scrollTop = 0; draw(); }, files: () => { deep = 'files'; $('#body').scrollTop = 0; draw(); filesIn(); }, media: () => Sheet.open({id: 'media', title: '图片和视频', on: DO, html: () => mediaBox(S.set, true)}), tip: v => Tips.open(v), navInfo: () => ask('转向、红绿灯、车道', NAV, [['知道了', null, 'go']], null),
+  tab: openTab, sub: v => { aimOff(); sub[tab] = v; $('#body').scrollTop = 0; draw(); }, up: () => { if (deep) deep = ''; else if (tab === 'debug') tab = 'set'; $('#body').scrollTop = 0; draw(); }, dbg: () => openTab('debug'), vals: () => { deep = 'vals'; $('#body').scrollTop = 0; draw(); }, files: () => { deep = 'files'; $('#body').scrollTop = 0; draw(); filesIn(); }, media: () => Sheet.open({id: 'media', title: '图片和视频', on: DO, html: () => mediaBox(S.set, true)}), tip: v => Tips.open(v), navInfo: () => ask('转向、红绿灯、车道', NAV, [['知道了', null, 'go']], null),
   set(v, el) { const k = el.dataset.k; if (k === 'demo') return run({act: 'demo', on: !!v, scene: v || 'drive'}); if (k === 'draw') return run({act: 'draw', v}); if (k === 'wrapHow') { web({wrapHow: v, wrapX: 0, wrapY: 0, wrapSize: 1}); return rig.wrapSee(v); } web({[k]: k === 'mediaSec' ? +v : v}); if (k === 'clusterNav' && v === 'map' && !away()) mapAsk(); Sheet.paint(); },
-  sw(v) { if (v === 'bus') return run({act: 'bus', on: !S.bus}); if (v === 'auto') return run({act: 'auto', on: !S.auto}); if (v === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (v === 'lrc') return run({act: 'lrc', on: !(S.song || {}).online}); web({[v]: v === 'motion' ? S.set[v] === false : !S.set[v]}); },
+  sw(v) { if (v === 'bus') return run({act: 'bus', on: !S.bus}); if (v === 'auto') return run({act: 'auto', on: !S.auto}); if (v === 'fgOnly') return run({act: 'fgonly', on: !S.fgOnly}); if (v === 'lrc') return run({act: 'lrc', on: !(S.song || {}).online}); web({[v]: !S.set[v]}); },
   theme(v) { const again = S.set.theme === v && themed(); web(themed() && S.set.cluster ? {theme: v} : {theme: v, cluster: ''}); if (v === 'photo' && (again || !S.set.photo && !(S.media || []).length)) photoSet(); }, tpl(v) { web({[tab]: v}); needs(tab); }, mine(v) { const q = saved(tab).filter(x => x.id === v)[0]; if (q) { web({[tab]: 'own', [tab + 'Layout']: q.layout}); needs(tab); } },
   mineDrop: v => { const q = saved(tab).filter(x => x.id === v)[0]; if (q) ask('删除“' + q.name + '”？', '', [['删除', () => run({act: 'layoutDrop', id: v}), 'bad']]); }, reset: w => { const l = S.set[w + 'Layout'], b = l && l.base; if (b) ask('恢复成“' + Templates.get(w, b).name + '”？', '自己改过的就没有了。要留着，先在“编辑”里存成模板。', [['恢复', () => web({[w]: b, [w + 'Layout']: null}), 'go']]); }, hudReset: () => web({hudX: 0, hudY: 0, hudZoom: 1, hudDim: 1}),
-  edit(w) { if (S.parked === false && !away()) return say('停好车再编辑'); Editor.open(w); },
+  boxReset: () => { const B = Factory.BOX, d = {}; for (const k in B) d[k] = B[k][0]; web(d); },
+  hudRoom: () => ask('让原厂 HUD 只留车速和限速', '在车上的 HUD 设置里，把辅助驾驶显示和导航显示都关掉。原厂就只在中间显示车速和限速，空出来的地方大得多。\n应用自己认得出来，模板会换成大的排法。没有换的话，到“位置和亮度”里选“只有车速和限速”。', [['知道了', null, 'go']], null),
+  edit(w) { if (S.parked === false && !away()) return say('停好车再编辑'); aimOff(); Editor.open(w); },
   project(o) { const q = out(o), go = p => call({act: 'project', out: o, display: q.pick, parked: p}).then(poll, e => { if (e.why === 'ask') ask('车停好了吗？', '第一次投' + q.name + '要停好车、挂 P 挡。\n投上去以后有 15 秒看画面，不点“正常，保留”就自动收回。', [['停好了', () => go(true), 'go']]); else { say(e.error); poll(); } }); go(false); },
   stop: o => { const t = out(o).state === 'trial'; run({act: 'stop', out: o}).then(r => { if (r && t && S.draw != null && S.draw !== 'old') ask('换一种画法再试？', '可能是这台车机显示不了现在的画法。换一种，再投一次看看。', [['换', () => run({act: 'draw', v: S.draw ? 'old' : 'soft'}, '已换，再投一次'), 'go']], '不用'); }); }, confirm: o => run({act: 'confirm', out: o}, '已保留，下次直接投'), unlock: o => run({act: 'unlock', out: o}), restore: o => run({act: 'restore', out: o}, '已清掉'), restoreAll: () => run({act: 'restoreAll'}, '已恢复原厂画面'),
   pick: o => Sheet.open({id: 'pick', title: out(o).name + '投到哪块屏', on: {one: v => { Sheet.close('pick'); run({act: 'pick', out: o, display: +v}); }}, html: () => '<p>自动认出来的一般是对的。投上去看不到画面时，再换一块。</p>' + (S.screens || []).map(q => '<div class="row tap" data-do=one data-v=' + q.id + '><div class=x><b>屏 ' + q.id + '</b><small>' + q.w + '×' + q.h + '</small></div><i class=arr></i></div>').join('')}),
@@ -193,7 +210,7 @@ function pairSheet() {
 document.body.addEventListener('click', e => { const x = e.target.closest('[data-do]'); if (!x || x.disabled || e.target.closest('.mask') || e.target.closest('#ed')) return; const f = DO[x.dataset.do]; if (f) f(x.dataset.v || '', x); });
 $('#tabs').innerHTML = TABS.filter(t => !PHONE || t[0] !== 'debug').map(t => '<button data-do=tab data-v=' + t[0] + '>' + t[1] + '</button>').join(''); $('#pic').addEventListener('click', () => { $('#pic').className = ''; $('#pic img').removeAttribute('src'); }); $('#pic img').onerror = () => { if ($('#pic img').getAttribute('src')) $('#pic p').textContent = '这张图片打不开'; };
 /* 滑块：拖着时先发过去看效果，松手才算数。手指还按着就被系统收走触摸时，不会再报松手 */
-let rt = 0; const slide = e => { const el = e.target, k = el.dataset.r, c = el.dataset.cr, done = e.type === 'change', v = +el.value; if (!k && !c) return; el.nextElementSibling.textContent = (c ? CFMT[c] : FMT[k])(v); busy = done ? 0 : 1; clearTimeout(rt); if (c) { if (done) eyeLook(() => ({[c]: v})); else rt = setTimeout(() => call({act: 'camLook', id: eye, look: {[c]: v}}).catch(() => 0), 150); return; } if (done) return web({[k]: v}); S.set = Object.assign({}, S.set, {[k]: v}); if (k.slice(0, 4) === 'wrap') rig.wrapSee(S.set.wrapHow); if (big[tab]) big[tab].set(S.set); rt = setTimeout(() => call({act: 'web', set: {[k]: v}}).catch(() => 0), 40); };
+let rt = 0; const slide = e => { const el = e.target, k = el.dataset.r, c = el.dataset.cr, done = e.type === 'change', v = +el.value; if (!k && !c) return; el.nextElementSibling.textContent = (c ? CFMT[c] : FMT[k])(v); busy = done ? 0 : 1; clearTimeout(rt); if (c) { if (done) eyeLook(() => ({[c]: v})); else rt = setTimeout(() => call({act: 'camLook', id: eye, look: {[c]: v}}).catch(() => 0), 150); return; } if (done) return web({[k]: v}); S.set = Object.assign({}, S.set, {[k]: v}); if (k.slice(0, 4) === 'wrap') rig.wrapSee(S.set.wrapHow); Factory.use(S.set); if (big[tab]) big[tab].set(S.set); rt = setTimeout(() => call({act: 'web', set: {[k]: v}}).catch(() => 0), 40); };
 document.body.addEventListener('input', slide); document.body.addEventListener('change', slide); document.body.addEventListener('touchcancel', () => setTimeout(() => { if (busy) { busy = 0; draw(); } }, 0));
 
 /* ---------------------------------------------------------------- 画页面、问状况 */
@@ -205,13 +222,14 @@ let shown = '', barred = '', linked = ''; function draw() {
 let pt = 0, heard = null; function poll() {
   clearTimeout(pt); return Promise.all([call({act: 'state'}), PICKS || call({act: 'looks'})]).then(a => { const first = !S, r = a[0], q = r.say, was = away(); PICKS = a[1]; S = r; if (!first && was !== away()) carList(); if (q && q[0] !== heard) { if (heard != null && q[1]) say(q[1]); heard = q[0]; } draw(); filesTick(); Tips.tick(); Editor.tick(); if (first && window.Bridge && Bridge.ready) Bridge.ready(); }, e => { if (S) S.outs = []; $('#e').textContent = S ? '' : e.error || ''; }).then(() => { pt = setTimeout(poll, S && (S.sending || S.carUp && S.carUp.step || S.job && !S.job.over || S.tell && S.tell.busy || S.outs.some(o => o.state === 'trial') || S.up && S.up.step || S.steerHeat && (S.steerHeat.busy || S.steerHeat.learning)) ? 300 : 1000); });
 }
-let it = 0, vt = 0; function loop(now) {
-  requestAnimationFrame(loop); if (window.held || document.hidden) return; Live.frame(); const v = big[scr()]; if (still() !== stood) { stood = !stood; stage(); } if (v && !Editor.on) v.tick(now, D); if (Editor.on) Editor.frame(now); else if (!stood) rig.frame(now, D);
+/* 左边的三维车没在动时，数据一秒看八次就够；动起来、手指碰到了，再跟着屏走 */
+let it = 0, vt = 0, at = 0, lively = 0; addEventListener('pointerdown', () => { lively = performance.now() + 600; }, true); function loop(now) {
+  requestAnimationFrame(loop); if (window.held || document.hidden || !Editor.on && now > lively && now - at < 120) return; at = now; Live.frame(); const v = big[scr()]; if (still() !== stood) { stood = !stood; stage(); } if (v && !Editor.on) v.tick(now, D); if (Editor.on) Editor.frame(now); else if (!stood && rig.frame(now, D)) lively = now + 600;
   if (deep === 'vals' && now - vt > 400) { vt = now; Values.tick($('#body')); }
   /* 手机和车机可能同时在改：那边推来的新设置马上用上 */
   if (S && Live.set && !busy && !fresh && !Editor.on && now - it > 200) { it = now; let diff = false; for (const k in Live.set) if (JSON.stringify(Live.set[k]) !== JSON.stringify(S.set[k])) { diff = true; break; } if (diff) { const ver = S.set.mediaVer; S.set = Object.assign({}, S.set, Live.set); if (ver !== S.set.mediaVer) poll(); else draw(); } }
 }
-addEventListener('resize', () => { shown = ''; if (S) draw(); }); document.addEventListener('visibilitychange', () => { if (S) stage(); });
+addEventListener('resize', () => { shown = ''; if (S) draw(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) aimOff(); if (S) stage(); });
 /* 手机的返回键：先关弹窗，再退一层。没有可退的返回 false */
 window.goBack = () => { if (Editor.on) return Editor.back(); if (Sheet.back()) return true; if (deep || PHONE && tab === 'debug') { DO.up(); return true; } return false; };
 Tips.init({call, state: () => S, phone: PHONE, go: openTab, busy: () => Editor.on || busy, save: window.Bridge && Bridge.savePic && ((url, name) => call({act: 'savePic', url, name}).then(r => r.msg))}); Soft.probe(() => { Live.connect(); poll(); if (tab === 'car') carList(); requestAnimationFrame(loop); });

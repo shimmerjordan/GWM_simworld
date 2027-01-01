@@ -1,7 +1,7 @@
-/* 出击：白蓝机甲站在机库里，背后是强光。踩得越深，眼睛、推进器和背光越亮，火星越多；回收能量时变绿 */
+/* 出击：白蓝机甲站在机库里，背后是强光。背景动起来时，踩得越深，眼睛、推进器和背光越亮，火星越多；回收能量时变绿 */
 'use strict';
 Theme('titan', Object.assign(skinned('armor'), {
-  name: '出击', tip: '机甲迎着强光，踩得越深越亮', color: '#7fe9ff',
+  name: '出击', tip: '机甲站在机库里，背后是强光', color: '#7fe9ff',
   wall: {
     pic: 'wall.webp', map: 'map.webp', glow: 'glow.webp', pan: .0125, over: .024, focus: .42, k: 0,
     /* x：刚挂上挡、刚踩下去的那一下；y：发动机在转 */

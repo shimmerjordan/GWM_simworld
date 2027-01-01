@@ -103,11 +103,20 @@ const P2 = {
   big(g, id, s, x, y, size, col, o) { const w = (o && o.max || size * 2.2) + 70, h = size * 1.35 + 50, c = P2.spr(id, s + col, w, h, q => P2.t(q, s, w / 2, h / 2, size, col, Object.assign({}, o, {a: 'c'}))); g.drawImage(c, Math.round(x - c.width / 2), Math.round(y - c.height / 2)); },
   /* 指针：f 在一张小图上画一根朝上的针，圆心在 (w/2, len+20) */
   needle(g, id, cx, cy, a, len, w, k, f) { const c = P2.spr(id, k, w, len + 40, q => { q.translate(w / 2, len + 20); f(q); }); g.save(); g.translate(cx, cy); g.rotate(a * RAD); g.drawImage(c, -w / 2, -len - 20); g.restore(); },
-  /* 坡度、侧倾：窗口两边的弧形刻度 */
-  tilt(g, D, o) {
-    const cx = o.x, cy = o.y, r = o.r, c = o.col, dx = o.dx; g.lineWidth = 2; for (const s of [-1, 1]) { g.strokeStyle = P2.rgba(c, .5); g.beginPath(); for (let i = -4; i <= 4; i++) { const b = 90 * s + i * 7, u = P2.xy(cx, cy, r, b), w = P2.xy(cx, cy, r + (i % 2 ? 8 : 15), b); g.moveTo(u[0], u[1]); g.lineTo(w[0], w[1]); } g.stroke(); const k = Math.max(-40, Math.min(40, s < 0 ? D.pitchF : D.rollF)); P2.turn(g, cx, cy, 90 * s + k * .7, () => { g.fillStyle = o.hot; P2.poly(g, [[0, -r + 2], [-7, -r + 15], [7, -r + 15]]); g.fill(); }); }
-    [['坡度', D.pitch, D.pitchF, cx - dx], ['侧倾', D.roll, D.rollF, cx + dx]].forEach(q => { P2.t(g, q[0], q[3], cy - 22, o.small || 16, P2.rgba(c, .8), o); P2.t(g, q[1] == null ? '--' : (Math.round(q[2]) > 0 ? '+' : '') + Math.round(q[2]) + '°', q[3], cy + 4, o.size || 30, c, o); });
+  /* 取整：差不到一格的不算变 */
+  step: (v, s) => Math.round(v / s) * s,
+  /* 新来的提醒闪四秒，之后一直亮着。id 是谁在问，k 是提醒的内容，空的是没有 */
+  flash(id, k, t) { const f = P2.seen[id] || (P2.seen[id] = {}); if (f.k !== k) { f.k = k; f.t = t; } return !!k && (t - f.t > 4 || (t - f.t) * 5 % 2 < 1); }, seen: {},
+  /* 坡度、侧倾：窗口两边的弧形刻度，左右各一小块，主题放进 fast 里。on(D, S)：什么时候显示 */
+  tilts(o, on) {
+    const cx = o.x, cy = o.y, r = o.r, h = Math.ceil(r * .49 + 14), x0 = Math.floor((r - 16) * .87) - 2, w = Math.ceil(Math.max(r + 17, o.dx + 42)) - x0;
+    return [-1, 1].map(s => ({box: [s < 0 ? cx - x0 - w : cx + x0, cy - h, w, 2 * h], key: (D, S) => on(D, S) ? (s < 0 ? D.pitch : D.roll) == null ? '--' : P2.step(s < 0 ? D.pitchF : D.rollF, .5) + '°' : '', draw(g, D) {
+      const c = o.col, v = s < 0 ? D.pitchF : D.rollF, x = cx + s * o.dx; g.lineWidth = 2; g.strokeStyle = P2.rgba(c, .5); g.beginPath(); for (let i = -4; i <= 4; i++) { const b = 90 * s + i * 7, u = P2.xy(cx, cy, r, b), q = P2.xy(cx, cy, r + (i % 2 ? 8 : 15), b); g.moveTo(u[0], u[1]); g.lineTo(q[0], q[1]); } g.stroke();
+      P2.turn(g, cx, cy, 90 * s + Math.max(-40, Math.min(40, v)) * .7, () => { g.fillStyle = o.hot; P2.poly(g, [[0, -r + 2], [-7, -r + 15], [7, -r + 15]]); g.fill(); }); P2.t(g, s < 0 ? '坡度' : '侧倾', x, cy - 22, o.small || 16, P2.rgba(c, .8), o); P2.t(g, (s < 0 ? D.pitch : D.roll) == null ? '--' : (Math.round(v) > 0 ? '+' : '') + Math.round(v) + '°', x, cy + 4, o.size || 30, c, o);
+    }}));
   },
+  /* 罗盘带也是会动的一小块 */
+  belt: (x, y, w, col, hot, o, on) => ({box: [x - w / 2, y - 30, w, 60], key: (D, S) => D.heading == null || !on(D, S) ? '' : P2.step(D.heading, .25) + '°', draw(g, D) { P2.compass(g, D, x, y, w, col, hot, o); }}),
   /* 机械里程表那样的滚轮数字 */
   drum(g, v, x, y, n, w, h, o) {
     const x0 = x - n * w / 2, f = v == null ? 0 : Math.max(0, v); g.save(); P2.rr(g, x0 - 3, y - h / 2 - 3, n * w + 6, h + 6, 4); g.fillStyle = o.edge || '#050505'; g.fill(); g.beginPath(); g.rect(x0, y - h / 2, n * w, h); g.clip();
