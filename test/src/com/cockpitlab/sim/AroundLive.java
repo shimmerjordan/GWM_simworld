@@ -675,6 +675,28 @@ final class AroundLive {
                     c.until("都停了", () -> c.q.recording() == 0);
                 }
             });
+
+            g.test("熄火半分钟，仪表里的画面停下，那边也不录了；启动了接着放。手机上正看着的不停", () -> {
+                try (Car c = new Car().open()) {
+                    var a = c.s.app();
+                    c.s.set(Sig.IGNITION, 4.0);
+                    long t = System.nanoTime();
+                    a.onUi(() -> { a.cams.spot("slot:cluster/a", 2, "left", "", 480, 270); return null; });
+                    shown(c, "slot:cluster/a", "q4", t);
+                    c.s.set(Sig.IGNITION, 2.0);
+                    c.pass(5000);
+                    yes(panes(c).containsKey("slot:cluster/a"), "刚熄火就停了");
+                    c.until("停下", () -> panes(c).isEmpty() && c.q.recording() == 0);
+                    yes(String.valueOf(c.s.platform().eyes.said.get("slot:cluster/a")).contains("熄火"), "没说为什么停");
+                    Phone ph = c.phone(5);
+                    c.wait("手机照常看", 8000, () -> c.q.recording() == 1);
+                    ph.close();
+                    c.until("手机不看了", () -> c.q.recording() == 0);
+                    c.s.set(Sig.IGNITION, 4.0);
+                    c.until("接着放", () -> panes(c).containsKey("slot:cluster/a") && c.q.recording() == 1);
+                    eq("", c.s.platform().eyes.said.get("slot:cluster/a"));
+                }
+            });
         });
     }
 

@@ -50,6 +50,8 @@ public final class Cams implements Eyes.Back, Around.Host {
     private static final long TRY_MS = 8000, CALM_MS = 10000, STUCK_MS = 8000, PEEK_MS = 3000, LOST_MS = 4000;
     /** 顺利打开过这么多次，就不再每次先记一笔 */
     private static final int PROVEN = 3, MOST_SEATS = 8;
+    /** 熄火这么久还没再启动，屏上的画面就停下 */
+    private static final long OFF_MS = 30000;
     private static final String ABOUT = "打开后，有人看时会启动仪表系统里车自带的录像程序，只取画面，没人看就停";
     /** 环视四路各是哪边。照车上别的程序的配置推出来的，不敢肯定，所以要人看过一眼才能用来打转向 */
     private static final Map<String, Object> GUESS = Json.map("front", "q7", "rear", "q5", "left", "q4", "right", "q6");
@@ -84,6 +86,9 @@ public final class Cams implements Eyes.Back, Around.Host {
     /** 上次看到有几路。刚开机时列不全 */
     private int known = -1;
     private volatile String lock;
+    /** 从什么时候起熄着火，0 是没有熄，或者不知道 */
+    private long offAt;
+    private volatile boolean asleep;
 
     /** 正在看的一部手机 */
     private static final class Seat {
@@ -467,6 +472,7 @@ public final class Cams implements Eyes.Back, Around.Host {
         if (eyes == null || stopped) return;
         calm(up);
         around.tick(up);
+        rest(up);
         warm(up);
         if (on("turn") || on("float")) {
             int n = list().size();
@@ -480,6 +486,17 @@ public final class Cams implements Eyes.Back, Around.Host {
             for (String k : new ArrayList<String>(peeks.keySet())) if (up - peeks.get(k).asked > PEEK_MS) old.add(peeks.remove(k));
         }
         for (Peek p : old) p.close();
+    }
+
+    /** 熄火一阵以后，仪表、中控和悬浮窗里的画面都停下，再启动就接着放。手机上正看着的不停 */
+    private void rest(long up) {
+        SignalStore.Val g = c.truth.last(Sig.IGNITION);
+        if (g == null || g.num > 2 || up - g.at > Sig.IGNITION.maxAge) offAt = 0; else if (offAt == 0) offAt = up;
+        boolean z = offAt > 0 && up - offAt > OFF_MS;
+        if (z == asleep) return;
+        asleep = z;
+        dirty = true;
+        if (on("turn") || on("float") || ready.length > 0) c.box.info("摄像头", z ? "熄火了，屏上的画面先停" : "启动了，屏上的画面接着放");
     }
 
     /** 开着车、转向小窗也开着的时候，左右两路先热着，打了转向马上有画面 */
@@ -562,6 +579,7 @@ public final class Cams implements Eyes.Back, Around.Host {
     private String say(String where, Spot s) {
         String why = hold();
         if (why != null) return why;
+        if (asleep) return "熄火了，启动后再放";
         Eyes.Cam x = cam(at(s.seat));
         if (x == null) return "先给“" + name(s.seat) + "”选一路摄像头";
         why = bad.get(where);
@@ -584,7 +602,7 @@ public final class Cams implements Eyes.Back, Around.Host {
     private Map<String, Eyes.Pane> want() {
         Map<String, Eyes.Pane> w = new LinkedHashMap<String, Eyes.Pane>();
         Map<String, Object> s = set();
-        boolean ok = hold() == null;
+        boolean ok = hold() == null && !asleep;
         int[] room = eyes.room();
         if (side != TurnCam.NONE && ok) {
             String seat = side == TurnCam.LEFT ? "left" : "right", at = Json.str(s, "turnAt", ""), pos = Json.str(s, "turnPos", "").equals("mid") ? "mid" : seat;
