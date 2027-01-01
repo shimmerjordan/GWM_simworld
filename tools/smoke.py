@@ -505,7 +505,7 @@ def car():
     # 手机连不上时的退路：在车机上点最新那个包的“存到下载目录”
     name = c.get('/api/capture')['packs'][0]['name']
     time.sleep(0.6)  # 界面一秒画四次，等它从“正在采集”换回清单
-    c.do('tap', x=2136 / 2736, y=394 / 980)
+    c.do('tap', x=2354 / 2736, y=394 / 980)
     time.sleep(2)
     shot('存到下载目录')
     got = [f['name'] for f in c.get('/api/files', root='shared')['items']]
@@ -813,9 +813,9 @@ def phone():
     cams(f)
     report(c, f)
     if f.press('设置') and f.press('调试') and f.press('采集'):
-        say(bool(seek('开始停车采集')), '手机连上车机，打开了采集页')
+        say(bool(seek('开始停车采集', scroll='down')), '手机连上车机，打开了采集页')
         shot('手机-采集页')
-    press('开始停车采集')
+    press('开始停车采集', scroll='down')
     press('都好了，开始')
     # 存到手机、显示进度要的权限，第一次会问
     press('Allow|ALLOW|允许|始终允许', 10, must=False)
@@ -835,7 +835,7 @@ def phone():
         sh('input text hello-note')
         press('记下')
     press('剩下的不做了')
-    press('去读参数')
+    press('不做了')
     time.sleep(1.5)
     shot('手机-读参数')
     s = follow(c)
