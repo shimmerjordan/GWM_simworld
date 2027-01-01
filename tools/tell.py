@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""“上报日志”的收件地址和凭证。加密后放进安装包（assets/tell），应用用自己的签名证书打开，见 core 里的 Tell.java。
+"""“上报日志”发到哪里：地址、凭证两行。加密后放进安装包（assets/tell），应用用自己的签名证书打开，见 core 里的 Tell.java。
 
-  python tools/tell.py <加密过的 tell.txt> <打得开它的密钥文件>
+  python tools/tell.py < 两行的文本      存成 keys/tell.bin，以后打的正式包都带上它
 
-把车外喊话（car-megaphone）用的那一份换成这边能用的，存成 keys/tell.bin。以后打的正式包都带上它，日志和车外喊话进同一个收件箱。
+凭证会跟着安装包到每个人手里，加密只是不让人随手翻到，所以它只能有“往里添一份”的权限：看不到、改不了、删不掉别人的。
 keys/ 不进仓库，内容也不会显示出来。没有这个文件照样能打包，那样的包里没有“发给作者”，只有“发给别人”。
 """
-import base64
 import hashlib
 import hmac
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 
 def mac(key, *parts):
@@ -50,18 +48,14 @@ def cert(keytool, ks, pw):
 
 def main():
     import build
-    if len(sys.argv) != 3:
+    if len(sys.argv) > 1 or sys.stdin.isatty():
         sys.exit(__doc__)
-    box = [x for x in Path(sys.argv[1]).read_text(encoding='utf-8').split() if len(x) > 60]
-    data = unseal(Path(sys.argv[2]).read_bytes(), base64.b64decode(box[0])) if box else None
-    if data is None:
-        sys.exit('打不开。看看两个文件是不是一对')
-    if len(data.split(b'\n')) != 2 or not data.startswith(b'https://'):
-        sys.exit('打开了，但不是“地址、凭证”两行')
+    l = sys.stdin.read().split()
+    if len(l) != 2 or not l[0].startswith('https://'):
+        sys.exit('要两行：https 开头的地址，还有凭证')
     if not (build.KEYS / 'cockpitlab.jks').is_file():
         sys.exit('这台电脑上没有签名密钥 keys/cockpitlab.jks')
-    mine = cert(build.java('keytool'), *build.keystore())
-    out = build.KEYS / 'tell.bin'
+    data, mine, out = '\n'.join(l).encode(), cert(build.java('keytool'), *build.keystore()), build.KEYS / 'tell.bin'
     # 内容没变就不动它，打出来的包才和上次一样
     if out.is_file() and unseal(mine, out.read_bytes()) == data:
         return print('keys/tell.bin 已经是这一份')
