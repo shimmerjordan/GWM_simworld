@@ -25,6 +25,7 @@ import threading
 import time
 import traceback
 import zipfile
+import zlib
 from pathlib import Path
 
 import build
@@ -342,12 +343,43 @@ def finish(name):
 # ---------------------------------------------------------------- 车机
 
 
+def lit(png):
+    """一张 PNG 里亮着的点占多少、有几种颜色。不靠文件大小猜：HUD 大半是黑的，画得少文件就小"""
+    at, d, w, h, kind = 8, b'', 0, 0, 0
+    while at < len(png):
+        n, t = struct.unpack('>I4s', png[at:at + 8])
+        b = png[at + 8:at + 8 + n]
+        at += n + 12
+        if t == b'IHDR':
+            w, h, _, kind = struct.unpack('>IIBB', b[:10])
+        elif t == b'IDAT':
+            d += b
+    k = {2: 3, 6: 4}[kind]
+    d, row, old, on, seen = zlib.decompress(d), w * k, bytes(w * k), 0, set()
+    for y in range(h):
+        f, r = d[y * (row + 1)], bytearray(d[y * (row + 1) + 1:(y + 1) * (row + 1)])
+        for i in range(row):
+            a, u, c = r[i - k] if i >= k else 0, old[i], old[i - k] if i >= k else 0
+            if f == 4:
+                p = a + u - c
+                q = min((abs(p - a), 0, a), (abs(p - u), 1, u), (abs(p - c), 2, c))[2]
+            else:
+                q = (0, a, u, a + u >> 1)[f]
+            r[i] = r[i] + q & 255
+        old = r
+        for x in range(0, row, k):
+            if max(r[x:x + 3]) > 60:
+                on += 1
+                seen.add((r[x] >> 4, r[x + 1] >> 4, r[x + 2] >> 4))
+    return on / (w * h), len(seen)
+
+
 def pictures(c):
     """仪表和 HUD 各投一次：画面要自己出来、一直在动，收回后画面进程要退干净"""
     find = lambda o: o['windows'] if 'windows' in o else next((x for x in map(find, [v for v in o.values() if isinstance(v, dict)]) if x), None)
-    c.do('demo', on=True)
-    # 全黑的 HUD 是 2.4 KB
-    for out, name, low in (('cluster', '仪表', 60000), ('hud', 'HUD', 5000)):
+    for out, name in (('cluster', '仪表'), ('hud', 'HUD')):
+        # 应用退到后台会关掉演示数据，下面正好退过。没有数据的 HUD 差不多是空的
+        c.do('demo', on=True)
         s = c.get('/api/state')
         at = next(o['pick'] for o in s['outs'] if o['id'] == out)
         # 1920×720 的有两块，编号大的那块在原厂仪表上面
@@ -368,7 +400,9 @@ def pictures(c):
         note(f'{name}：{l[1].get("page")}')
         j = c.raw('GET', f'/api/shot?screen={out}&w=1920&type=jpg')
         (OUT / f'{name}.jpg').write_bytes(j)
-        say(len(j) > low, f'{name}的画面不是空的', f'{len(j)} 字节')
+        # 仪表铺满一屏；HUD 只有几行字，亮的地方占百分之一就算有
+        part, kinds = (len(j) > 60000, 99) if out == 'cluster' else lit(c.raw('GET', f'/api/shot?screen={out}&w=480&type=png'))
+        say(part > .01 and kinds > 4, f'{name}的画面不是空的', f'{len(j)} 字节，亮着 {part:.1%}，{kinds} 种颜色')
         if out == 'cluster':
             # 不按 Home：这个镜像没有地图应用，它的桌面第二次打开就崩，又退回我们这里
             away, home = '-a android.settings.SETTINGS', f'-n {CAR}/.MainActivity'
@@ -643,13 +677,21 @@ class Face:
             time.sleep(.8)
         return say(False, '回到主界面', screen)
 
+    def shut(self, want, which):
+        """点到弹窗真的关掉。引导里一直在动，安卓 9 的模拟器画得慢，按下去会被当成长按，那一下不算"""
+        for i in range(5):
+            self.press(want, 10, must=not i)
+            if self.wait(f'!Sheet.is("{which}")', 8):
+                return True
+        return say(False, f'点“{want}”，弹窗就关了', self.said)
+
     def welcome(self):
         """头一次打开、更新以后：使用声明，然后是使用引导"""
         if say(bool(self.seek('使用声明', 40)), '第一次打开，先看到使用声明', self.said):
-            self.press('知道了')
+            self.shut('知道了', 'notice')
         if say(bool(self.seek('跳过', 25)), '接着是使用引导', self.said):
             shot('手机-引导')
-            self.press('跳过')
+            self.shut('跳过', 'guide')
 
 
 def meet():

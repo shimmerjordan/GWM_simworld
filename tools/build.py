@@ -206,6 +206,9 @@ def apk(name, module, api, min_api, title, debug=False, code=0, ver='', site=SIT
         for f in pages():
             # 已经压过的不再压，读起来快
             z.write(swap.get(str(f), f), f'assets/{f.relative_to(ROOT).as_posix()}', zipfile.ZIP_STORED if f.suffix in ('.webp', '.woff2') else None)
+        # 车型配置，手机上用不着
+        for f in sorted((ROOT / 'cars').glob('*.json')) if module == 'car' else []:
+            z.write(f, f'assets/cars/{f.name}')
     run([BT / f'zipalign{EXE}', '-f', '-p', '4', w / 'base.apk', w / 'aligned.apk'])
     DIST.mkdir(exist_ok=True)
     out = DIST / f'{title}-{ver}.apk'
@@ -266,7 +269,7 @@ def sim():
             for p in base.rglob('*.class'):
                 z.write(p, p.relative_to(base).as_posix())
         # 只拿到这一个文件也能跑
-        for d in ('web', 'profiles', 'assets', 'sim/cam'):
+        for d in ('web', 'profiles', 'cars', 'assets', 'sim/cam'):
             for p in sorted((ROOT / d).rglob('*')):
                 if p.is_file():
                     z.write(p, p.relative_to(ROOT).as_posix())

@@ -4,7 +4,9 @@
   const WH = '#ffffff', GN = '#9af08c', BL = '#6fbcff', YE = '#ffd84a', PK = '#ff7cc6', RD = '#ff4b4b', OR = '#ffab4a', K = 'rgba(10,6,20,.92)';
   const I = {f: F.out, italic: true, line: [K, 7]}, T = {line: [K, 5]}, L = o => Object.assign({}, T, o), N = o => Object.assign({}, I, o);
   const M = {x: 252, y: 398, w: 306, h: 184, cx: 405, cy: 540}, X0 = 1336, PW = 316;
-  const WAY = {2: '左转', 3: '右转', 4: '靠左前方', 5: '靠右前方', 6: '左后方转弯', 7: '右后方转弯', 8: '掉头', 19: '掉头', 9: '直行', 11: '进环岛', 12: '出环岛', 13: '到服务区', 14: '到收费站', 15: '到目的地', 16: '进隧道'};
+  const WAY = {2: '左转', 3: '右转', 4: '靠左前方', 5: '靠右前方', 6: '左后方转弯', 7: '右后方转弯', 8: '掉头', 19: '掉头', 9: '直行', 1: '沿路走', 10: '到途经点', 11: '进环岛', 12: '出环岛', 13: '到服务区', 14: '到收费站', 15: '到目的地', 16: '进隧道', 17: '进环岛', 18: '出环岛', 20: '直行', 21: '环岛左转', 22: '环岛右转', 23: '环岛直行', 24: '环岛掉头', 25: '环岛左转', 26: '环岛右转', 27: '环岛直行', 28: '环岛掉头', 65: '靠左走', 66: '靠右走'};
+  /* 小地图上的黄线往哪边拐，斜着拐的是 SOFT */
+  const LEFT = [2, 4, 6, 8, 21, 25, 65], RIGHT = [3, 5, 7, 19, 22, 26, 66], SOFT = [4, 5, 65, 66];
   /* 前方 z 米在小地图上往上多少像素：近处疏、远处密，两百米外的路口也放得下 */
   const up = z => z >= 0 ? 132 * (1 - Math.exp(-z / 48)) : Math.max(-36, z * 2.4), stars = D => !D.over ? 0 : Math.min(5, 1 + Math.floor((D.spd - D.limit) / 10));
   /* 一句话里几种颜色，居中，太长就整句压窄 */
@@ -30,9 +32,9 @@
       /* 小地图下面两条：绿的是电，蓝的是油 */
       const e = D.soc, f = D.fuel, hw = M.w / 2 - 3; g.fillStyle = K; g.fillRect(M.x - 3, M.y + M.h + 4, M.w + 6, 15); P2.bar(g, M.x, M.y + M.h + 7, hw, 9, e / 100, e != null && e <= 10 ? RD : '#66c56a', 'rgba(102,197,106,.28)'); P2.bar(g, M.x + hw + 6, M.y + M.h + 7, hw, 9, f / 100, f != null && f <= 10 ? RD : '#4f9fe6', 'rgba(79,159,230,.28)');
       P2.t(g, P2.n(e) + '%', M.x + 2, 620, 21, e != null && e <= 10 ? RD : GN, L({a: 'l'})); P2.t(g, P2.n(D.ev) + ' km', M.x + hw - 2, 620, 21, WH, L({a: 'r'})); P2.t(g, P2.n(f) + '%', M.x + hw + 10, 620, 21, f != null && f <= 10 ? RD : BL, L({a: 'l'})); P2.t(g, P2.n(D.dte) + ' km', M.x + M.w - 2, 620, 21, WH, L({a: 'r'}));
-      /* 小地图上面：下一个路口；越野时是三把锁 */
-      if (n) { P2.rr(g, M.x, M.y - 62, M.w, 56, 8); g.fillStyle = 'rgba(12,10,26,.72)'; g.fill(); P2.arrow(g, n.icon, M.x + 34, M.y - 34, 42, YE); P2.t(g, P2.dist(n.dist), M.x + 66, M.y - 46, 24, YE, N({a: 'l', line: null})); P2.t(g, n.road, M.x + 66, M.y - 20, 20, WH, {a: 'l', max: M.w - 78}); }
-      else if (D.off || D.four === '4L') [['前桥', D.lockF], ['中央', D.lockC], ['后桥', D.lockR]].forEach((k, i) => { P2.rr(g, M.x + i * 104, M.y - 42, 98, 34, 6); g.fillStyle = k[1] ? YE : 'rgba(12,10,26,.72)'; g.fill(); P2.t(g, k[0], M.x + 49 + i * 104, M.y - 24, 20, k[1] ? '#231500' : '#d9cfe6'); });
+      /* 小地图上面：下一个路口；越野时是桥锁 */
+      if (n) { P2.rr(g, M.x, M.y - 62, M.w, 56, 8); g.fillStyle = 'rgba(12,10,26,.72)'; g.fill(); P2.arrow(g, n.icon, M.x + 34, M.y - 34, 42, YE); P2.t(g, P2.far(n), M.x + 66, M.y - 46, 24, YE, N({a: 'l', line: null})); P2.t(g, n.road, M.x + 66, M.y - 20, 20, WH, {a: 'l', max: M.w - 78}); }
+      else if (D.off || D.four === '4L') D.locks.forEach((k, i) => { P2.rr(g, M.x + i * 104, M.y - 42, 98, 34, 6); g.fillStyle = k[1] ? YE : 'rgba(12,10,26,.72)'; g.fill(); P2.t(g, k[0], M.x + 49 + i * 104, M.y - 24, 20, k[1] ? '#231500' : '#d9cfe6'); });
       /* 右上：钟、绿色的总里程 */
       P2.t(g, D.clock, 1682, 204, 44, WH, N({a: 'r', max: 200})); P2.t(g, (D.odo == null ? '-------' : ('0000000' + Math.round(D.odo)).slice(-7)) + ' km', 1708, 250, 36, GN, N({a: 'r', max: 270})); P2.t(g, '本次 ' + P2.n(D.trip, 1), 1708, 288, 21, WH, L({a: 'r'})); P2.t(g, D.air, 1572, 288, 21, '#ffd9c2', L({a: 'r'}));
       /* 右下：现在的路、挡位、模式。中间夹着方向盘加热的小牌子，开着时上下让开一点 */
@@ -41,7 +43,7 @@
       /* 底下一句话：提醒最先，其次怎么走 */
       const Y = 618; if (w.length) { P2.icon(g, 'warn', 960 - Math.min(330, P2.w(g, w.slice(0, 3).join('，'), 27, T) / 2) - 26, Y - 1, 28, YE); say(g, [[w.slice(0, 3).join('，'), YE]], 960, Y, 27, 640); }
       else if (q === 'R') say(g, n && n.icon === 'rear' ? [['倒车，后方 ', WH], [n.dist.toFixed(1) + ' m', n.dist < .5 ? RD : YE]] : [['倒车', WH]], 960, Y, 27, 640);
-      else if (n) say(g, [[P2.dist(n.dist) + '后', WH], [WAY[n.icon] || '继续走', YE], [n.road ? '，进入 ' : '', WH], [cut(n.road, 14), '#8fe0ff']], 960, Y, 27, 660);
+      else if (n) say(g, [[P2.far(n) + '后', WH], [WAY[n.icon] || '看地图', YE], [n.road ? '，进入 ' : '', WH], [cut(n.road, 14), '#8fe0ff']], 960, Y, 27, 660);
       else if (D.acc.on) say(g, [['巡航 ', WH], [P2.n(D.acc.set) + ' km/h', GN]], 960, Y, 27, 640); else if (D.range != null && !rest(D, S)) say(g, [['总续航 ', WH], [P2.n(D.range) + ' km', GN]], 960, Y, 27, 640);
     },
     fast: [
@@ -65,7 +67,7 @@
     g.save(); g.beginPath(); g.rect(M.x, M.y, M.w, M.h); g.fillStyle = 'rgba(20,18,38,.78)'; g.fill(); g.clip();
     g.save(); g.translate(M.cx, M.cy); g.rotate(-h); g.beginPath(); for (let a = -333; a < 340; a += 74) { g.moveTo(a, -330); g.lineTo(a, 330); g.moveTo(-330, a); g.lineTo(330, a); } line(9, 'rgba(150,140,190,.20)'); g.restore();
     const x = M.cx - 8, y0 = M.y + M.h + 4, y1 = M.y - 4, road = q => { g.beginPath(); g.moveTo(q, y0); g.lineTo(q, y1); }; g.lineCap = 'butt'; g.lineJoin = 'round'; road(x); line(74, '#0c0a1a'); line(68, '#6d6788'); road(x - 1); line(1.6, 'rgba(255,216,74,.55)');
-    if (n) { const to = Math.min(n.dist, 260), t = n.icon, sd = t === 2 || t === 4 || t === 6 || t === 8 ? -1 : t === 3 || t === 5 || t === 7 || t === 19 ? 1 : 0, y = M.cy - up(to); g.beginPath(); g.moveTo(M.cx, M.cy); g.lineTo(M.cx, y); if (n.dist < 260 && sd) g.lineTo(M.cx + sd * 260, y - (t === 4 || t === 5 ? 150 : 0)); line(12, 'rgba(0,0,0,.55)'); line(7, YE); }
+    if (n) { const to = Math.min(n.dist, 260), t = n.icon, sd = LEFT.indexOf(t) >= 0 ? -1 : RIGHT.indexOf(t) >= 0 ? 1 : 0, y = M.cy - up(to); g.beginPath(); g.moveTo(M.cx, M.cy); g.lineTo(M.cx, y); if (n.dist < 260 && sd) g.lineTo(M.cx + sd * 260, y - (SOFT.indexOf(t) >= 0 ? 150 : 0)); line(12, 'rgba(0,0,0,.55)'); line(7, YE); }
     P2.poly(g, [[M.cx, M.cy - 18], [M.cx + 14, M.cy + 16], [M.cx, M.cy + 8], [M.cx - 14, M.cy + 16]]); line(6, K); g.fillStyle = WH; g.fill(); g.restore();
     g.strokeStyle = 'rgba(255,255,255,.42)'; g.lineWidth = 2; g.strokeRect(M.x + 1, M.y + 1, M.w - 2, M.h - 2);
     if (D.heading != null) { const u = -Math.sin(h), v = -Math.cos(h), hw = M.w / 2 - 15, k = Math.min(hw / Math.max(.001, Math.abs(u)), (v < 0 ? M.cy - M.y - 15 : M.y + M.h - M.cy - 15) / Math.max(.001, Math.abs(v))); const x = M.cx + u * k, y = M.cy + v * k; g.beginPath(); g.arc(x, y, 12, 0, TAU); g.fillStyle = '#0c0a1a'; g.fill(); P2.t(g, '北', x, y + 1, 17, WH); }

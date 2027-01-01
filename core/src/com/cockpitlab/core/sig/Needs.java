@@ -12,15 +12,17 @@ import java.util.Map;
 public final class Needs {
     /** LOG 是车上的日志：车速、挡位、电量、灯、门都从那里来，只要有画面就要。方向盘角度（steer）也在日志里 */
     public static final int LOG = 1, RPM = 2, PEDAL = 4, THROTTLE = 8, TORQUE = 16, STEER = 32, TILT = 64, GPS = 128;
-    /** 这几样只有车内总线上有 */
-    public static final int BUS = RPM | PEDAL | THROTTLE | TORQUE, ALL = 255;
+    /** SLOW 是变得慢、也只有总线上有的：水温、变速箱油温、机盖这些。TRY 是还没核对过的规则，只有“数据”页和采集要看 */
+    public static final int SLOW = 256, TRY = 512;
+    /** 指针要用的，只有车内总线上有，一秒要来很多次 */
+    public static final int BUS = RPM | PEDAL | THROTTLE | TORQUE, ALL = 1023;
     /** 不要了以后再留这么久：换个画面、看一眼别的应用，不用断开重来 */
     public static final long KEEP = 30000;
     /** 手机来看一次，算它看这么久 */
     public static final long PHONE = 60000;
     /** 画面刚打开，还没来得及报要什么 */
     static final long SHY = 15000;
-    private static final String[] NAMES = {null, "rpm", "pedal", "throttle", "torque", "steer", "tilt", "gps"};
+    private static final String[] NAMES = {null, "rpm", "pedal", "throttle", "torque", "steer", "tilt", "gps", "slow", "try"};
 
     private static final class Page {
         final long since;

@@ -49,12 +49,13 @@ public final class Pose {
     /** 有了新的车速 */
     public void moved(double kmh, long now) {
         Object s = c.live.get("steer");
-        nose.move(kmh, s instanceof Number && now - c.live.link() < 3000 ? ((Number) s).doubleValue() : Double.NaN, c.truth.text(Sig.GEAR, now), now);
+        nose.move(kmh, s instanceof Number && c.live.holds("steer", now, 3000) ? ((Number) s).doubleValue() : Double.NaN, c.truth.text(Sig.GEAR, now), now);
     }
 
     /** 每秒一次。停着、刚好没有卫星的时候，方向和海拔接着给 */
     public void second(long now) {
         double v = c.truth.num(Sig.SPEED, now);
+        nose.car(c.car().steer, c.car().base);
         moved(v, now);
         if (!c.needed(Needs.GPS)) return;
         if (nose.held(now)) heading(now);

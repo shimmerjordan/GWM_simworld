@@ -177,7 +177,7 @@ final class BoardTests {
             g.test("原厂 HUD 显示什么：日志里只看发给 HMI 的那一行，重启以后还记得", () -> {
                 String at = "Dec 29 19:46:59.101                     HUD.684108                  HUD      0  Broadcast settings to ", hmi = at + "HMI. DisplaySwitch:1, DriverDisplaySwitch:0", ivi = at + "IVI. DriverDisplaySwitch:0",
                         rest = ", NaviDisplaySwitch:0, PhoneDisplaySwitch:0, RotationLevel:9, HeightLevel:9, BrightnessLevel:8, DisplayTheme:1, Framework:%d, ActualDisplayMode:1, OffRoadInfoSwitch:0, ExhibitionModSts:0";
-                QnxParser p = new QnxParser();
+                Logs p = new Logs();
                 LiveTests.Got o = new LiveTests.Got();
                 p.feed(ivi + String.format(rest, 0), 1000, false, o);
                 eq(null, o.v.get("hudFw"));

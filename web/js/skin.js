@@ -21,7 +21,7 @@ const K2 = {
   cols(x, y, w, h, c, o) { return {box: [x, y, w, h], key: D => P2.trip(D).join(), draw(g, D) { const l = P2.trip(D), n = l.length, s = w / n; l.forEach((q, i) => { const m = x + s * (i + .5); P2.t(g, q[0], m, y + 10, 17, c.dm); P2.rich(g, (q[1] + ' ' + q[2]).trim(), m, y + h - 13, 25, c.tx, Object.assign({num: {f: F.tech}, small: 17, max: s - 10}, o)); if (i) { g.fillStyle = P2.rgba(c.ac, .4); g.fillRect(x + s * i - .7, y + 8, 1.4, h - 16); } }); }}; },
   /* 左上一格：停着时是电池的电压和电流，开着时是平均车速。x0 到 x1 一行，变得勤，单独一小块 */
   side: (x0, x1, y, size, c, dm, o) => ({box: [x0 - 4, y - 18, x1 - x0 + 10, 36], key: D => K2.batt(D).join(), draw(g, D) { const q = K2.batt(D); P2.t(g, q[0], x0, y, size, dm, {a: 'l'}); P2.rich(g, q.slice(1).join(' '), x1, y, 25, c.tx, Object.assign({a: 'r', num: {f: F.tech}, zh: {f: F.tech}, small: 19}, o)); }}),
-  eng: D => D.engOn ? '发动机在转' : D.gear ? '电驱动' : '--',
+  eng: D => D.engOn ? '发动机在转' : D.engOn === false ? '电驱动' : '--',
   batt: D => D.pw.id === 'use' ? ['电池', P2.n(D.volt), 'V', P2.n(D.amp), 'A'] : ['平均车速', P2.n(D.tripV), 'km/h'],
   /* 最下面一排：电、油、挡位、总里程。f 是字体 */
   foot(g, D, c, f) {
@@ -33,11 +33,11 @@ const K2 = {
   /* 上面中间：时间、温度，有导航时中间是转向。x0、x1 是时间和温度的位置 */
   head(g, D, S, c, f, x0, x1, xn) {
     const o = {f, line: ['rgba(0,0,0,.55)', 4]}; if (S.mapped) return; P2.t(g, D.clock, x0, 170, 31, c.tx, o); if (x1) P2.t(g, K2.air(D), x1, 170, 25, c.tx, {line: ['rgba(0,0,0,.55)', 4], max: 150});
-    const n = S.nav(); if (n) { const x = xn || 960; P2.pill(g, x, 172, 268, 62, c.bg, P2.rgba(c.ac, .75), 2, 12); P2.arrow(g, n.icon, x - 100, 172, 44, c.ac); P2.t(g, P2.dist(n.dist), x - 66, n.road ? 159 : 172, 28, c.tx, {f: F.tech, a: 'l'}); if (n.road) P2.t(g, n.road, x - 66, 187, 20, c.tx, {a: 'l', max: 184}); }
+    const n = S.nav(); if (n) { const x = xn || 960; P2.pill(g, x, 172, 268, 62, c.bg, P2.rgba(c.ac, .75), 2, 12); P2.arrow(g, n.icon, x - 100, 172, 44, c.ac); P2.t(g, P2.far(n), x - 66, n.road ? 159 : 172, 28, c.tx, {f: F.tech, a: 'l'}); if (n.road) P2.t(g, n.road, x - 66, 187, 20, c.tx, {a: 'l', max: 184}); }
   },
   warn(g, D, S, c, x, y) { if (!D.warn.length) return; const t = D.warn.slice(0, 3).join('   '), w = Math.min(560, P2.w(g, t, 23) + 86); P2.pill(g, x, y, w, 42, 'rgba(150,16,8,.86)', '#ffb0a4', 1.5, 8); P2.icon(g, 'warn', x - w / 2 + 28, y - 1, 24, '#fff'); P2.t(g, t, x + 14, y + 1, 23, '#fff', {max: w - 70}); },
-  /* 越野时：坡度、侧倾、三把锁 */
-  trail(g, D, S, c, x, y) { if (S.mapped || !(D.off || D.four === '4L')) return; P2.pill(g, x, y, 470, 44, c.bg, P2.rgba(c.ac, .5), 1.5, 10); P2.t(g, '坡度 ' + (D.pitch == null ? '--' : Math.round(D.pitchF) + '°'), x - 172, y + 1, 21, c.tx, {max: 100}); P2.t(g, '侧倾 ' + (D.roll == null ? '--' : Math.round(D.rollF) + '°'), x - 64, y + 1, 21, c.tx, {max: 100}); [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((k, i) => { P2.pill(g, x + 40 + i * 66, y, 58, 30, k[1] ? P2.rgba(c.ac, .32) : 'rgba(255,255,255,.08)', k[1] ? c.ac : 'rgba(255,255,255,.3)', 1.5, 6); P2.t(g, k[0] + (k[1] ? '锁' : ''), x + 40 + i * 66, y + 1, 19, k[1] ? c.tx : c.dm); }); }
+  /* 越野时：坡度、侧倾、桥锁。车没报过桥锁就写海拔 */
+  trail(g, D, S, c, x, y) { if (S.mapped || !(D.off || D.four === '4L')) return; P2.pill(g, x, y, 470, 44, c.bg, P2.rgba(c.ac, .5), 1.5, 10); P2.t(g, '坡度 ' + (D.pitch == null ? '--' : Math.round(D.pitchF) + '°'), x - 172, y + 1, 21, c.tx, {max: 100}); P2.t(g, '侧倾 ' + (D.roll == null ? '--' : Math.round(D.rollF) + '°'), x - 64, y + 1, 21, c.tx, {max: 100}); if (!D.locks.length) P2.t(g, '海拔 ' + P2.n(D.alt) + ' m', x + 124, y + 1, 21, c.tx, {max: 180}); D.locks.forEach((k, i) => { const X = x + (D.locks.length > 1 ? 66 + i * 112 : 124); P2.pill(g, X, y, 104, 30, k[1] ? P2.rgba(c.ac, .32) : 'rgba(255,255,255,.08)', k[1] ? c.ac : 'rgba(255,255,255,.3)', 1.5, 6); P2.t(g, k[0].replace('锁', k[1] ? '已锁' : '未锁'), X, y + 1, 19, k[1] ? c.tx : c.dm); }); }
 };
 
 /* ---------------------------------------------------------------- 机甲框 */
@@ -135,7 +135,7 @@ SKINS.arc = {
   /* 下面两个格子：开着时左边转速、右边能量输出，底下是斜格；停着时写电用到哪去了，两行 */
   pair(D) {
     const rp = [D.rp.name, D.rp.text, 'rpm', D.rp.k, D.rp.k > 5 / 6], f = P2.facts(D), ot = ['能量输出', D.ot.text, '%', Math.abs(D.ot.k), false, D.ot.k < -.01], el = P2.el(D), e = [el[1], el[0], 'kW', Math.abs(D.el.k), false, el[2]];
-    if (D.pw.id !== 'use') return [D.pw.id === 'rpm' ? e : rp, D.pw.id === 'output' && !D.split ? e : ot]; const U = D.us, run = D.rp.real && D.engOn;
+    if (D.pw.id !== 'use') return [D.pw.id === 'rpm' ? e : rp, D.pw.id === 'output' && !D.split ? e : ot]; const U = D.us, run = D.rp.on && D.engOn;
     return U.kind === 'charge' ? [[...f[0], [f[1]]], [...f[2], []]] : [['空调', U.ac, 'kW', [run ? rp.slice(0, 3) : ['低压电器', U.low, 'kW']]], ['这次停车', U.sum, 'kWh', f.filter(q => q[0] === '停了' || q[0] === '还能用')]];
   },
   fast(c) {

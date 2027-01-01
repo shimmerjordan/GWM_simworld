@@ -1,256 +1,216 @@
 package com.cockpitlab.core.sig;
 
+import com.cockpitlab.core.car.Rule;
+import com.cockpitlab.core.car.What;
 import com.cockpitlab.core.json.Json;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * 总线上的转速、油门、节气门、扭矩现在算不算数；不算数，是为什么。
  *
- * 1. 报文里的东西变了，那边才转发一条。油门踩着不动，可以几分钟没有下一条。所以总线还在走，最后那个数就还算数。
- *    转速不一样：发动机转着它就一直在变，一秒半没有新的就不算了。
- * 2. 日志说发动机停着，转速就是 0。别的时候，没有就是没有，不编。
- * 3. 报文里有几位标志，说数有没有效。意思是照公开的表猜的，这台车上还没见过，所以只记下来，不拿它藏数。
+ * 1. 旁边的标志说无效、写着“没有”、超出范围的，站住一小会儿才当真：偶尔坏一条，画面不闪。
+ * 2. 发动机转着，转速、节气门、扭矩的报文一直在来；一秒半没有新的就是停发了，收回。实车上最久 0.6 秒没有。
+ * 3. 发动机停了，那边不再发，最后那个数会留着。所以一说停了转速就是 0，这是照发动机状态说的，不是量出来的；节气门和扭矩没有。
+ * 4. 油门踏板踩着不动，几分钟没有下一条也对，只要总线还在走。
+ * 5. 转速要和发动机状态对得上，三秒还对不上就不显示：多半是配置里位置写错了。这次连上以后总线自己说的状态不会漏，听它的；
+ *    日志里的可能漏了一行，转速是后来才变的，就听转速的。
  */
 public final class Valid {
-    public static final String NONE = "车上还没发", STILL = "发动机转起来才有", BAD = "车上说这个数无效", CLASH = "和发动机状态对不上", STALE = "车上停发了", DEAD = "总线没有动静";
-    /** 给画面的四项 */
-    static final String[] KEYS = {"rpm", "pedal", "throttle", "torque"};
+    public static final String NONE = "车上还没发", STILL = "发动机转起来才有", OFF = "发动机停着", BAD = "车上说这个数无效", CLASH = "和发动机状态对不上", STALE = "车上停发了", DEAD = "总线没有动静";
+    /** 要把关的四项，页面上也是这几个名字 */
+    static final List<What> KEYS = Arrays.asList(What.rpm, What.pedal, What.throttle, What.torque);
 
-    /** 总线多久没有一条算断；转着的转速多久没有新的就不算 */
-    private static final long QUIET = 1000, SPIN = 1500;
-    /** 写着“没有”要站住多久才当真；怪数后面多久没有下文就当真；和发动机对不上多久才藏；多久的怪事才记一笔 */
-    private static final long STAND = 300, ALONE = 400, PROOF = 3000, LONG = 10000;
-    /** 转速最高到多少；两处油门差多少以内算一样，动了多少才算动过，都是百分点 */
-    private static final double TOP = 7000, NEAR = 4, MOVED = 5;
-    /** 挡位稳住以后，转速该和车速成比例。齿比照 9AT，265/65 R18 轮胎，主减速比 4.1 是按坦克 500 取的，所以只用来记一笔 */
-    private static final double[] RATIO = {0, 5.288, 3.243, 2.252, 1.636, 1.211, 1, 0.867, 0.717, 0.598};
-    private static final double PER = 4.1 * 60 / 3.6 / 2.5186;
+    /** 转着的时候多久没有新的就不算。信号服务一秒最多给一次，要等得久些 */
+    private static final long SPIN = 1500, SLOW = 2500;
+    /** 坏的站住多久才当真；怪数后面多久没有下文就当真；和发动机对不上多久才藏 */
+    private static final long STAND = 300, ALONE = 400, PROOF = 3000;
 
-    /** 一个数最后的样子。odd 是还没当真的怪数，gone 是从什么时候起写着“没有” */
-    private static final class One {
-        double v, odd;
-        long at, oddAt, gone;
-        int odds;
+    /** 一条规则最后的样子 */
+    static final class One {
+        final Rule r;
+        /** {@link Needs} 里的哪一位 */
+        final int need;
+        /** 最后一个算数的：原始的、换算好的、什么时候来的、是第几个 */
+        long raw, at, n;
+        double v;
+        /** 还没当真的怪数，连着来了几个；从什么时候起一直是坏的 */
+        private double odd;
+        private long oddRaw, oddAt, gone;
+        private int odds;
+        /** 转速高低换过来是什么时候，一接上就是这样的是 0；从什么时候起和发动机对不上；停下来以前最后那个是第几个 */
+        private long since, clashAt, over;
+        private Boolean high;
+        private boolean clashed;
+        /** 判断的结果：没有就是 NaN，why 说为什么。made 是照发动机状态说的，不是收来的 */
+        double out = Double.NaN;
+        boolean made;
+        String why = NONE;
+        /** 交给画面的是第几个，上次交是什么时候。由 {@link BusRun} 记 */
+        long told = -1, toldAt;
+
+        One(Rule r) { this.r = r; need = Needs.of(r.what.name()) & Needs.BUS; }
     }
 
-    /** 公开的表里：0 无效，1 有效；两位的还有 2 正在准备，3 保留。beside 是它旁边的数，没写的拿转速对照 */
-    private static final class Flag {
-        final Can bits, beside;
-        final long[] n = new long[4];
-        final double[] lo = {1e9, 1e9, 1e9, 1e9}, hi = {-1e9, -1e9, -1e9, -1e9};
-
-        Flag(Can bits, Can beside) { this.bits = bits; this.beside = beside; }
-    }
-
-    private static final class Raw {
-        byte[] top = new byte[8], was = new byte[8], last = new byte[8];
-        double most = -1000;
-    }
-
-    private final One[] ones = new One[Can.SHOWN];
-    private final Flag[] flags = {new Flag(Can.RPM_OK, Can.ALL[Can.RPM]), new Flag(Can.PEDAL_OK, Can.ALL[Can.PEDAL]), new Flag(Can.PEDAL2_OK, Can.ALL[Can.PEDAL2]), new Flag(Can.DIAG_OK, Can.DIAG), new Flag(Can.ENGINE, null)};
-    private final Map<Integer, Raw> raws = new TreeMap<Integer, Raw>();
-    private final Map<String, String> notes = new LinkedHashMap<String, String>();
-    private final double[] num = {Double.NaN, Double.NaN, Double.NaN, Double.NaN}, ratio = new double[RATIO.length];
-    private final long[] at = new long[KEYS.length], ratios = new long[RATIO.length];
-    private final String[] why = {STILL, NONE, NONE, NONE};
-    private boolean alive, clashed;
-    private long clashAt, apartAt, footAt, gearAt, ratioAt;
-    /** 第一处油门最后一次来的时候，第二处是多少 */
-    private double beside;
-    private String gear;
+    final List<One> ones = new ArrayList<One>();
+    /** 别的规则里有的，只是还没核对过 */
+    private final List<What> tries = new ArrayList<What>();
+    /** 总线上自己说的发动机状态，什么时候说的，是不是这次连上以后说的 */
+    private double eng = Double.NaN;
+    private long engAt = -1;
+    private boolean own;
+    /** 现在当它是什么状态 */
+    private double state = Double.NaN;
     private int skipped;
+    private boolean turned = true;
 
-    /** before 是上一次连接留下的：记过的事不再记 */
-    public Valid(Valid before) {
-        for (int i = 0; i < ones.length; i++) ones[i] = new One();
-        if (before != null) synchronized (before) { for (String k : before.notes.keySet()) notes.put(k, null); }
+    public Valid(List<Rule> rules) {
+        for (Rule r : rules) if (KEYS.contains(r.what)) if (r.guess) tries.add(r.what); else ones.add(new One(r));
     }
-
-    public Valid() { this(null); }
 
     // ------------------------------------------------------------ 收
 
-    /** 一条原始报文 */
-    public synchronized void report(int id, byte[] b, int off, int n, long now) {
-        for (int i = 0; i < Can.SHOWN; i++) {
-            long raw = Can.ALL[i].id == id ? Can.ALL[i].raw(b, off, n) : -1;
-            if (raw >= 0) number(i, Can.ALL[i].value(raw), now);
-        }
-        for (Flag f : flags) {
-            int k = f.bits.id == id ? (int) f.bits.raw(b, off, n) : -1;
-            if (k < 0) continue;
-            double x = f.beside != null ? f.beside.value(f.beside.raw(b, off, n)) : ones[Can.RPM].at > 0 ? ones[Can.RPM].v : Double.NaN;
-            f.n[k]++;
-            if (Double.isNaN(x)) continue;
-            f.lo[k] = Math.min(f.lo[k], x);
-            f.hi[k] = Math.max(f.hi[k], x);
-        }
-        sample(id, b, off, n);
+    /** 新连上一次：中间漏没漏过不知道 */
+    public synchronized void link() { own = false; }
+
+    /** 这条规则归这里管的话，收下一个原始数。bits 是旁边的标志，-1 是没有写 */
+    public synchronized boolean got(Rule r, long raw, long bits, long now) {
+        for (One o : ones) if (o.r == r) { got(o, raw, bits, now); return true; }
+        return false;
     }
 
-    /** 收到一个数。NaN 是车上写着“没有” */
-    synchronized void number(int i, double x, long now) {
-        One o = ones[i];
-        if (Double.isNaN(x) || i == Can.RPM && x > TOP) { if (o.gone == 0) o.gone = now; return; }
-        if (i == Can.RPM && o.at > 0 && far(x, o.v, now - o.at)) {
+    private void got(One o, long raw, long bits, long now) {
+        double x = o.r.good(bits) ? o.r.num(raw) : Rule.NONE;
+        if (x != x || x == Rule.NONE) { if (o.gone == 0) o.gone = now; return; }
+        if (o.r.what == What.rpm && o.n > 0 && far(x, o.v, now - o.at)) {
             // 转速一步跳不了这么多。只有一条的不理，连着几条才是真的
             o.odds = o.odds > 0 && !far(x, o.odd, now - o.oddAt) ? o.odds + 1 : 1;
             o.odd = x;
+            o.oddRaw = raw;
             o.oddAt = now;
             if (o.odds == 1) skipped++;
             if (o.odds < 3) return;
         }
-        take(i, x, now);
+        take(o, raw, x, now);
     }
 
     /** 发动机一毫秒最多变 10 转，再留 500 转的余地 */
     private static boolean far(double a, double b, long ms) { return Math.abs(a - b) > 500 + 10.0 * ms; }
 
-    private void take(int i, double x, long now) {
-        One o = ones[i];
+    private static void take(One o, long raw, double x, long now) {
+        o.raw = raw;
         o.v = x;
         o.at = now;
+        o.n++;
         o.gone = 0;
         o.odds = 0;
-        if (i == Can.PEDAL) beside = ones[Can.PEDAL2].v;
+        // 三百到四百之间不算换，免得来回跳
+        Boolean h = x > 400 ? Boolean.TRUE : x < 300 ? Boolean.FALSE : o.high;
+        if (o.high != null && h != o.high) o.since = now;
+        o.high = h;
     }
 
-    /** 留三条样子：数最大的那条、倒数第二条、最后一条。下次看报告，标志和计数器在哪几位就清楚了 */
-    private void sample(int id, byte[] b, int off, int n) {
-        int i = id == 0x111 ? Can.RPM : id == 0x060 ? Can.PEDAL : id == 0x271 ? Can.PEDAL2 : id == 0x082 ? Can.TORQUE : -1, from = id == 0x060 ? 8 : 0;
-        if (i < 0 || n < from + 8) return;
-        Raw r = raws.get(id);
-        if (r == null) raws.put(id, r = new Raw());
-        byte[] x = r.was;
-        r.was = r.last;
-        r.last = x;
-        System.arraycopy(b, off + from, x, 0, 8);
-        double v = Can.ALL[i].value(Can.ALL[i].raw(b, off, n));
-        if (v > r.most) { r.most = v; System.arraycopy(x, 0, r.top, 0, 8); }
+    /** 总线上说的发动机状态：0 停着，1 正在起，2 转着，8 正在停 */
+    public synchronized void engine(double x, long now) {
+        if (x != x || x == Rule.NONE) return;
+        eng = x;
+        engAt = now;
+        own = true;
     }
 
     // ------------------------------------------------------------ 判断
 
-    /** 每隔几十毫秒判断一次。heard 是总线上最后一次有动静的时刻，后面几个是日志里说的，没有就是 NaN 和 null */
-    public synchronized void look(long now, long heard, double eng, double speed, String g, double brake) {
-        alive = heard > 0 && now - heard < QUIET;
-        One r = ones[Can.RPM];
-        // 变了才有下一条：怪数后面没有下文，它就是现在的数
-        if (r.odds > 0 && now - r.oddAt > ALONE) take(Can.RPM, r.odd, r.oddAt);
-        rpm(now, eng);
-        pedal(now);
-        plain(2, Can.THROTTLE, now);
-        plain(3, Can.TORQUE, now);
-        gearing(now, eng, speed, g);
-        boolean foot = brake > 0 && !(speed >= 1) && num[1] > MOVED;
-        if (!foot) footAt = 0; else if (footAt == 0) footAt = now;
-        else if (now - footAt > LONG) note("foot", "车停着、踩着刹车，油门却一直有 " + Math.round(num[1]) + "%");
+    /**
+     * 每隔几十毫秒判断一次。alive 是总线还有没有动静，slow 是走的信号服务；后面两个是日志里最后说的发动机状态、哪一刻写的，没有是 NaN。
+     * 总线上自己说的更直接，日志里的要新得多才听。
+     */
+    public synchronized void look(long now, boolean alive, boolean slow, double log, long logAt) {
+        long at = engAt;
+        boolean sure = own;
+        state = alive ? eng : Double.NaN;
+        if (log == log && (state != state || logAt > at + 1000)) { state = log; at = logAt; sure = false; }
+        for (One o : ones) if (o.r.what == What.rpm) rpm(o, now, alive, slow, at, sure);
+        for (One o : ones) if (o.r.what != What.rpm) plain(o, now, alive, slow);
     }
 
-    private void set(int k, double x, long t, String s) {
-        num[k] = s == null ? x : Double.NaN;
-        at[k] = t;
-        why[k] = s;
+    private void set(One o, double x, boolean made, String why) {
+        turned |= why != o.why;
+        o.out = x;
+        o.made = made;
+        o.why = why;
     }
+
+    private void set(One o, String no) { set(o, no == null ? o.v : Double.NaN, false, no); }
 
     /** 只看这个数自己：能用返回 null */
-    private String bad(int i, long now) {
-        One o = ones[i];
-        if (o.gone > 0 && (o.at == 0 || now - o.gone > STAND)) return BAD;
-        return o.at == 0 ? NONE : alive ? null : DEAD;
+    private static String bad(One o, long now, boolean alive) {
+        if (!alive) return o.n == 0 ? NONE : DEAD;
+        return o.gone > 0 && now - o.gone > STAND ? BAD : o.n == 0 ? NONE : null;
     }
 
-    private void rpm(long now, double eng) {
-        One o = ones[Can.RPM];
-        String s = bad(Can.RPM, now);
-        if (s == null && o.v > 0 && now - o.at > SPIN) s = STALE;
-        boolean off = s == null && (eng == 0 && o.v > 400 || eng == 2 && o.v < 300);
-        if (!off) clashAt = 0; else if (clashAt == 0) clashAt = now;
+    private void rpm(One o, long now, boolean alive, boolean slow, long at, boolean sure) {
+        // 变了才有下一条：怪数后面没有下文，它就是现在的数
+        if (o.odds > 0 && now - o.oddAt > ALONE) take(o, o.oddRaw, o.odd, o.oddAt);
+        String s = bad(o, now, alive);
+        boolean fresh = now - o.at <= (slow ? SLOW : SPIN), up = o.high == Boolean.TRUE;
+        // 有了这个数以后才说停的，它就过去了：再转起来也不能拿出来用
+        if (state == 0 && at >= o.at) o.over = o.n;
+        if (s == null && (o.n == o.over || state == 0 && !up)) s = STALE;
+        boolean apart = s == null && o.high != null && state == (up ? 0 : 2);
+        // 转速是后来才换过来的，那句发动机状态就过时了
+        if (apart && !sure && o.since > at && (fresh || !up)) { state = up ? 2 : 0; apart = false; }
+        if (s == null && !fresh && (o.v > 0 || state == 2 || state == 0)) { s = STALE; apart = false; }
+        if (!apart) o.clashAt = 0; else if (o.clashAt == 0) o.clashAt = now;
         // 认定对不上以后，再来的也不给看，直到有一条对得上
-        if (s == null && !off) clashed = false;
-        if (off && (clashed || now - clashAt >= PROOF)) {
-            s = CLASH;
-            clashed = true;
-            note("clash", "转速 " + Math.round(o.v) + " 和发动机状态 " + (int) eng + " 对不上，不显示");
+        if (s == null && !apart) o.clashed = false;
+        if (apart && (o.clashed || now - o.clashAt >= PROOF)) { s = CLASH; o.clashed = true; }
+        if (s != null && s != CLASH && state == 0) set(o, 0, true, OFF);
+        else set(o, s == NONE && !(state > 0) ? STILL : s);
+    }
+
+    private void plain(One o, long now, boolean alive, boolean slow) {
+        String s = bad(o, now, alive);
+        if (o.r.what != What.pedal && s != DEAD) {
+            if (state == 0) s = OFF;
+            else if (s == null && !slow && now - o.at > SPIN) s = STALE;
+            else if (s == NONE && !(state > 0)) s = STILL;
         }
-        if (s != null && s != CLASH && eng == 0) set(0, 0, 0, null);
-        else set(0, o.v, o.at, s == NONE && !(eng > 0) ? STILL : s);
-    }
-
-    private void pedal(long now) {
-        One p = ones[Can.PEDAL], q = ones[Can.PEDAL2];
-        String a = bad(Can.PEDAL, now), b = bad(Can.PEDAL2, now);
-        boolean apart = a == null && b == null && Math.abs(q.v - p.v) > NEAR;
-        if (!apart) apartAt = 0; else if (apartAt == 0) apartAt = now;
-        else if (now - apartAt > PROOF) note("pedals", "两处油门不一样：" + Math.round(p.v) + "% 和 " + Math.round(q.v) + "%");
-        // 第一处好一会儿没有新的，第二处却动了：第一处停了
-        boolean stuck = apart && now - p.at > QUIET && Math.abs(q.v - beside) > MOVED;
-        if (b == null && (a != null || stuck)) set(1, q.v, q.at, null);
-        else set(1, p.v, p.at, a == NONE ? b : a);
-    }
-
-    private void plain(int k, int i, long now) { set(k, ones[i].v, ones[i].at, bad(i, now)); }
-
-    private void gearing(long now, double eng, double speed, String g) {
-        if (g == null || !g.equals(gear)) { gear = g; gearAt = now; }
-        int n = g != null && g.length() == 2 && (g.charAt(0) == 'D' || g.charAt(0) == 'M') ? g.charAt(1) - '0' : 0;
-        if (eng != 2 || !(num[0] >= 1100) || !(speed >= 30) || n < 2 || n > 9 || now - gearAt < 1500) { ratioAt = 0; return; }
-        double want = speed * PER * RATIO[n], q = num[0] / want;
-        ratios[n]++;
-        ratio[n] += q;
-        if (q > 0.7 && q < 1.4) ratioAt = 0; else if (ratioAt == 0) ratioAt = now;
-        else if (now - ratioAt > LONG) note("ratio", "转速 " + Math.round(num[0]) + "，按 " + Math.round(speed) + " km/h、" + g + " 算大约是 " + Math.round(want) + "，差得多。照样显示");
+        set(o, s);
     }
 
     // ------------------------------------------------------------ 说
 
-    /** 现在算数的数，没有就是 NaN */
-    public synchronized double num(int k) { return num[k]; }
+    /** 原因和上次问的时候不一样了 */
+    synchronized boolean turned() {
+        boolean t = turned;
+        turned = false;
+        return t;
+    }
 
-    /** 它是什么时候收到的。0 是照日志说的，不是收来的 */
-    synchronized long at(int k) { return at[k]; }
-
-    /** 没有数的那几项，各是为什么 */
+    /** 没有数的那几项，各是为什么；转速的 0 不是量出来的，也在这里说一声 */
     public synchronized Map<String, Object> why() {
         Map<String, Object> m = new LinkedHashMap<String, Object>();
-        for (int k = 0; k < KEYS.length; k++) if (why[k] != null) m.put(KEYS[k], why[k]);
+        for (What w : KEYS) {
+            One b = null;
+            for (One o : ones) if (o.r.what == w && (b == null || b.out != b.out && o.out == o.out)) b = o;
+            String s = b != null ? b.why : tries.contains(w) ? "还没核对过" : "这款车的配置里没有";
+            if (s != null) m.put(w.name(), s);
+        }
         return m;
     }
 
-    private void note(String key, String text) { if (!notes.containsKey(key)) notes.put(key, text); }
+    synchronized double state() { return state; }
 
-    /** 新记下的事，每件只给一次 */
-    public synchronized List<String> notes() {
-        List<String> l = new ArrayList<String>();
-        for (Map.Entry<String, String> e : notes.entrySet()) if (e.getValue() != null) { l.add(e.getValue()); e.setValue(null); }
-        return l;
+    /** 现在算数的是多少，没有是 NaN。给测试看 */
+    public synchronized double num(What w) {
+        for (One o : ones) if (o.r.what == w && o.out == o.out) return o.out;
+        return Double.NaN;
     }
 
-    /** 给报告：标志每个码出现几次、那时的数最小最大；报文的样子；各挡转速是算出来的几倍，数了几次 */
-    public synchronized Map<String, Object> facts() {
-        Map<String, Object> f = new LinkedHashMap<String, Object>(), r = new LinkedHashMap<String, Object>(), g = new LinkedHashMap<String, Object>();
-        for (Flag x : flags) {
-            Map<String, Object> c = new LinkedHashMap<String, Object>();
-            for (int k = 0; k < 4; k++) if (x.n[k] > 0) c.put("" + k, x.n[k] + (x.lo[k] > x.hi[k] ? "" : "/" + one(x.lo[k]) + "/" + one(x.hi[k])));
-            if (!c.isEmpty()) f.put(x.bits.key, c);
-        }
-        for (Map.Entry<Integer, Raw> e : raws.entrySet()) r.put("0x" + Integer.toHexString(e.getKey()), hex(e.getValue().top) + " " + hex(e.getValue().was) + " " + hex(e.getValue().last));
-        for (int n = 0; n < ratios.length; n++) if (ratios[n] > 0) g.put("D" + n, String.format(Locale.US, "%.2f/%d", ratio[n] / ratios[n], ratios[n]));
-        return Json.map("no", why(), "flags", f, "raw", r, "ratio", g, "skip", skipped);
-    }
-
-    private static String one(double x) { return String.format(Locale.US, "%.1f", x); }
-
-    private static String hex(byte[] b) {
-        StringBuilder s = new StringBuilder();
-        for (byte x : b) s.append(Character.forDigit(x >> 4 & 15, 16)).append(Character.forDigit(x & 15, 16));
-        return s.toString();
-    }
+    /** 给报告：为什么没有、不理了几条怪数、当发动机是什么状态 */
+    synchronized Map<String, Object> facts() { return Json.map("no", why(), "skip", skipped, "eng", state == state ? (Object) state : null); }
 }

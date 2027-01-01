@@ -335,7 +335,10 @@ def go(q):
     say(wait(lambda: len(windows()) == 1), '不看了，提示就没了', str(windows()))
     c.do('camSet', set={'float': False, 'turn': False})
     say(wait(lambda: not windows()), '关掉悬浮窗')
-    say(wait(lambda: 'Active Camera Clients:\n[]' in sh('dumpsys media.camera'), 8), '没人看以后摄像头关掉了')
+    t0 = time.time()
+    off = wait(lambda: 'Active Camera Clients:\n[]' in sh('dumpsys media.camera'), 20)
+    # 没关就说清谁还开着。云上的机器慢，光关一下就要好几秒
+    say(off, '没人看以后摄像头关掉了', f'{time.time() - t0:.0f} 秒' if off else sh('dumpsys media.camera | grep -A6 "Active Camera Clients"') + str(told(c)))
 
 
 # ---------------------------------------------------------------- 环视

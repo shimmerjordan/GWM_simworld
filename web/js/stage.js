@@ -97,7 +97,7 @@ function Stage(host, which, opt) {
     if (over) { const [x, y, w, h] = over; gp.clearRect(x, y, w, h); gp.drawImage(pad, x, y, w, h, x, y, w, h); go.save(); go.clearRect(0, 0, w, h); go.translate(-x, -y); words(go); go.restore(); holes(go, x, y); put(overV); } holes(gp, 0, 0); put(pageV);
   }
   /* 主题上：方向盘加热开着时亮一个小标 */
-  function warm(g) { if (!D.steerHeat || th.partial && me.mapped) return; const x = th.partial ? 666 : 1326, y = th.partial ? 510 : 586; P2.pill(g, x, y, 84, 28, 'rgba(18,14,10,.78)', 'rgba(255,154,46,.78)', 1.4, 14); P2.icon(g, 'steerHeat', x - 26, y, 18, '#ff9a2e'); P2.t(g, '加热', x + 12, y + 1, 15, '#ffd7a3'); }
+  function warm(g) { if (!D.steerHeat) return; const x = 1326, y = 586; P2.pill(g, x, y, 84, 28, 'rgba(18,14,10,.78)', 'rgba(255,154,46,.78)', 1.4, 14); P2.icon(g, 'steerHeat', x - 26, y, 18, '#ff9a2e'); P2.t(g, '加热', x + 12, y + 1, 15, '#ffd7a3'); }
 
   /* ---- 会动的小块：指针、车速、横条，每块一张刚好装得下的小画布。主题里写 {box: [x, y, 宽, 高], key, draw}，坐标还是整块屏的；
      key(D, S) 是取整以后写成的字，没变就不画，空的是现在不用显示 */
@@ -162,10 +162,10 @@ function Stage(host, which, opt) {
   /* 转向提示：设置里没关，而且真的有导航数据。倒车时换成后方距离 */
   const back = {on: true, icon: 'rear', dist: 0, road: ''}, rear = () => { if (!D.revs || D.rear == null) return null; back.dist = D.rear / 100; back.road = D.rear < 50 ? '太近了' : '后方'; return back; };
   me.nav = () => rear() || (me.set.clusterNav !== 'off' && D.nav.on ? D.nav : null); const forParts = Object.create(me); forParts.nav = () => rear() || (D.nav.on ? D.nav : null); board.stage = forParts;
-  /* 取起来费事、现在又真的用得到的数：rpm pedal throttle torque steer tilt gps。主题和组件各自写明 need，没写到的车机就不用去取 */
+  /* 取起来费事、现在又真的用得到的数：rpm pedal throttle torque steer tilt gps slow。主题和组件各自写明 need，没写到的车机就不用去取 */
   me.need = function () {
     const s = {}, add = l => (l || []).forEach(k => { s[k] = 1; }), m = me.set.meter || 'auto', p = n => { add(typeof n.need === 'function' ? n.need(n.q || {}) : n.need); }, auto = m === 'auto' || m === 'rpm';
-    if (dials()) { p(th.photo ? SKINS[me.set.photoSkin] || SKINS.dial : th); s.rpm = 1; } if (me.box) add(['steer', 'tilt']); if (wallOn) s.steer = 1; board.items.forEach(o => { p({need: o.d.need, q: o.q.p}); if (o.d.pw && auto) s.rpm = 1; }); return Object.keys(s);
+    if (dials()) { p(th.photo ? SKINS[me.set.photoSkin] || SKINS.dial : th); s.rpm = 1; } if (me.box) add(['steer', 'tilt', 'slow']); if (wallOn) s.steer = 1; board.items.forEach(o => { p({need: o.d.need, q: o.q.p}); if (o.d.pw && auto) s.rpm = 1; }); return Object.keys(s);
   };
 
   /* ---- 每一帧 */
@@ -180,7 +180,11 @@ function Stage(host, which, opt) {
     /* 亮起来的头一秒多：表走一个来回，会动的背景从左到右亮。写出来的数不跟着走 */
     me.boot = opt.now || me.edit || !bootAt ? 1 : Math.min(1, (t0 - bootAt) / 1700); me.sweep = me.boot < 1 ? Math.sin(Math.PI * me.boot) : 0; if (veil) me.boot = 0; if (veil && (full() || t0 - veil > 4000)) { veil = 0; bootAt = t0; host.style.transition = 'opacity .3s'; light(); } busy += performance.now() - t0; done++;
   };
-  function label() { const t = me.edit || opt.quiet ? '' : D.demo ? '演示数据' : !D.live && Live.mode && !hud ? '没有实车数据' : ''; if (t === tag) return; tag = t; tagV.style.display = t ? '' : 'none'; if (!t) return; const g = tagEl.getContext('2d'); g.clearRect(0, 0, TW, TH); P2.rr(g, 0, 0, TW, TH, TH / 2); g.fillStyle = D.demo ? 'rgba(255,170,30,.94)' : 'rgba(20,26,33,.8)'; g.fill(); P2.t(g, hud ? '演示' : t, TW / 2, TH / 2 + 1, hud ? 12 : 14, D.demo ? '#231500' : 'rgba(255,255,255,.75)'); put(tagV); }
+  let old = false; /* 连不上车时，留着的油量、里程是旧的：整个画面暗下来 */
+  function label() {
+    const o = D.faded && !opt.quiet; if (o !== old) { old = o; host.style.filter = o ? 'brightness(.6)' : ''; } const t = me.edit || opt.quiet ? '' : D.demo ? '演示数据' : !D.live && Live.mode && !hud ? '没有实车数据' : ''; if (t === tag) return; tag = t; tagV.style.display = t ? '' : 'none'; if (!t) return;
+    const g = tagEl.getContext('2d'); g.clearRect(0, 0, TW, TH); P2.rr(g, 0, 0, TW, TH, TH / 2); g.fillStyle = D.demo ? 'rgba(255,170,30,.94)' : 'rgba(20,26,33,.8)'; g.fill(); P2.t(g, hud ? '演示' : t, TW / 2, TH / 2 + 1, hud ? 12 : 14, D.demo ? '#231500' : '#fff'); put(tagV);
+  }
   /* 每秒数一次帧，歇着的时候不数。车机一秒 55 帧，连着三秒不到 45 就改成一秒画 18 次，过一分钟再放开试试；试两回还不行，就一直这样。
      会动的背景开着还是很慢，就换成不动的 */
   let ticks = 0, done = 0, busy = 0, ft = 0, bad = 0, low = 0, told = 0, falls = 0, fell = 0;

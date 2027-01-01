@@ -6,6 +6,7 @@ import com.cockpitlab.core.cap.Tape;
 import com.cockpitlab.core.gfx.Gfx;
 import com.cockpitlab.core.guard.Guard;
 import com.cockpitlab.core.net.Tell;
+import com.cockpitlab.core.up.Fetch;
 import com.cockpitlab.core.up.Updater;
 
 import java.io.Closeable;
@@ -99,6 +100,13 @@ public interface Platform extends Guard.Clock {
     /** 能直接把日志发给作者。这个安装包没有收件地址时返回 null */
     default Tell tell() { return null; }
 
+    /** 去仓库取文件用的。不能上网的返回 null */
+    default Fetch net() { return null; }
+
+    /** 车机型号和系统版本，用来挑车型配置 */
+    default String model() { return ""; }
+    default String build() { return ""; }
+
     /** 应用自己的更新。仿真器里没有，返回 null */
     default Updater updates() { return null; }
 
@@ -137,10 +145,23 @@ public interface Platform extends Guard.Clock {
 
     // ---- 采集，全部只读
 
-    /** 车外 QNX 的地址，“主机:端口” */
-    String qnx();
-    /** 车内总线的名字服务可能在哪，“主机:端口”。没有就是空的 */
+    /** 车外 QNX 的地址，“主机:端口”。null 是听车型配置的，空的是这里没有，只有测试和模拟器才自己定 */
+    default String qnx() { return null; }
+    /** 车内总线的名字服务可能在哪，“主机:端口”。null 是听车型配置的，空的是这里没有总线 */
     default List<String> bus() { return java.util.Collections.<String>emptyList(); }
+
+    /**
+     * 车机自带的适配服务，只问不改：给一个键名，回答现在是什么。
+     * 只用得到这两个动作。设置车辆、登记回调、别的服务，一律不许加进来。
+     */
+    interface Keys {
+        /** 接上。没有这个服务、不让连，抛异常，消息给人看 */
+        void open() throws Exception;
+        /** 问一个键。没有这个键返回 null；断了抛异常 */
+        String get(String key) throws Exception;
+    }
+    /** 没有适配服务返回 null */
+    default Keys keys() { return null; }
     /** 本机 ADB 的端口 */
     int adbPort();
     /** 把平台这边能读的参数一项一项交给 shelf。在后台线程上调用，可以慢 */

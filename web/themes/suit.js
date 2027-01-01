@@ -26,7 +26,7 @@
       [['模式', D.mode], ['驱动', D.four], ['动力', D.hyb]].forEach((q, i) => { const y = 350 + i * 36; g.fillStyle = 'rgba(6,20,26,.55)'; g.fillRect(1598, y - 15, 112, 30); g.fillStyle = q[1] ? BL : M3; g.fillRect(1598, y - 15, 3, 30); P2.t(g, q[0], 1607, y, 17, M2, {a: 'l'}); P2.t(g, q[1] || '--', 1705, y, 20, MT, N({a: 'r', max: 58, line: null})); });
       /* 仪表罩上的横屏：先提醒，再怎么走 */
       const Y = 617, box = c => { g.fillStyle = c; g.fillRect(699, 598, 522, 38); }; if (w.length && m) { box(on ? RD : 'rgba(255,74,58,.28)'); P2.icon(g, 'warn', 724, Y, 28, on ? '#fff' : RD); P2.t(g, w.slice(0, 3).join('  '), 966, Y, 26, '#fff', {max: 450}); }
-      else if (n) { P2.arrow(g, n.icon, 724, Y, 36, AM); const x = 752 + P2.t(g, n.icon === 'rear' ? n.dist.toFixed(1) + ' m' : P2.dist(n.dist), 752, Y, 31, AM, Object.assign({a: 'l', max: 130}, H)) + 14; P2.t(g, n.road, x, Y, 25, MT, {a: 'l', max: 1060 - x}); if (n.icon !== 'rear') { P2.t(g, other(D) ? D.title : D.nav.left != null ? '剩余 ' + P2.dist(D.nav.left) : D.nav.cur, 1212, Y, 20, M2, {a: 'r', max: 136}); } }
+      else if (n) { P2.arrow(g, n.icon, 724, Y, 36, AM); const x = 752 + P2.t(g, P2.far(n), 752, Y, 31, AM, Object.assign({a: 'l', max: 130}, H)) + 14; P2.t(g, n.road, x, Y, 25, MT, {a: 'l', max: 1060 - x}); if (n.icon !== 'rear') { P2.t(g, other(D) ? D.title : D.nav.left != null ? '剩余 ' + P2.dist(D.nav.left) : D.nav.cur, 1212, Y, 20, M2, {a: 'r', max: 136}); } }
       else if (!rest(D, S)) { P2.t(g, '总续航 ' + P2.n(D.range) + ' km', 712, Y, 26, MT, {a: 'l', max: 250}); if (D.title) { P2.icon(g, 'note', 1000, Y, 22, M2); P2.t(g, D.title, 1212, Y, 21, M2, {a: 'r', max: 190}); } }
       if (m) return;
       /* 提醒：中间一块红牌 */
@@ -65,12 +65,12 @@
     if (D.tilt) { g.rotate(-D.rollF * RAD); const y0 = D.pitchF * 9; ln(() => { for (let a = -10; a <= 10; a += 10) { const y = y0 - a * 9, w = a ? 34 : 74; if (y < -110 || y > 130) continue; for (const s of [-1, 1]) { g.moveTo(s * 92, y + (a > 0 ? 7 : a < 0 ? -7 : 0)); g.lineTo(s * 92, y); g.lineTo(s * (92 + w), y); } } }); P2.t(g, (D.pitch > 0 ? '+' : '') + Math.round(D.pitchF || 0) + '°', 196, y0, 21, MT, N({max: 60})); }
     g.restore();
   }
-  /* 自己这辆车，从上往下看：胎压、开着的门、三把锁 */
+  /* 自己这辆车，从上往下看：胎压、开着的门、桥锁 */
   function suv(g, x, y, D) {
     const o = D.doors, off = D.lockF || D.lockR || D.four === '4L'; g.save(); g.translate(x, y); g.lineJoin = 'round'; D.tyre.forEach((q, i) => { const s = i % 2 ? 1 : -1, v = i < 2 ? -42 : 42; P2.rr(g, s * 33 - 5, v - 13, 10, 26, 3); g.fillStyle = q.bad ? RD : M2; g.fill(); P2.t(g, q.p == null ? '--' : q.p.toFixed(1), s * 45, v, 23, q.bad ? RD : MT, N({a: s > 0 ? 'l' : 'r'})); });
     P2.poly(g, [[-22, -78], [22, -78], [29, -68], [31, -30], [31, 58], [27, 72], [-27, 72], [-31, 58], [-31, -30], [-29, -68]]); g.fillStyle = 'rgba(10,30,36,.80)'; g.fill(); g.strokeStyle = M2; g.lineWidth = 2; g.stroke(); g.strokeStyle = M3; g.lineWidth = 1.5; g.beginPath(); g.moveTo(-16, -72); g.lineTo(-14, -40); g.moveTo(16, -72); g.lineTo(14, -40); g.moveTo(-23, -14); g.lineTo(-23, 50); g.moveTo(23, -14); g.lineTo(23, 50); g.stroke(); P2.poly(g, [[-25, -38], [25, -38], [21, -18], [-21, -18]]); g.fillStyle = 'rgba(125,255,216,.26)'; g.fill(); P2.poly(g, [[-21, 54], [21, 54], [24, 64], [-24, 64]]); g.fill();
     P2.rr(g, -15, 73, 30, 11, 4); g.fillStyle = o.tail ? RD : 'rgba(125,255,216,.30)'; g.fill(); if (o.hood) { P2.poly(g, [[-21, -76], [21, -76], [25, -42], [-25, -42]]); g.fillStyle = 'rgba(255,74,58,.75)'; g.fill(); } if (o.tail) { P2.poly(g, [[-26, 70], [26, 70], [30, 92], [-30, 92]]); g.strokeStyle = RD; g.lineWidth = 3; g.stroke(); }
     [['doorFL', -1, -16], ['doorFR', 1, -16], ['doorRL', -1, 18], ['doorRR', 1, 18]].forEach(q => { if (!o[q[0]]) return; g.strokeStyle = RD; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(q[1] * 31, q[2]); g.lineTo(q[1] * 54, q[2] + 20); g.stroke(); });
-    if (off || D.off) [[-42, D.lockF], [8, D.lockC], [42, D.lockR]].forEach(q => { g.beginPath(); g.arc(0, q[0], 7, 0, TAU); g.fillStyle = q[1] ? AM : 'rgba(3,9,16,.8)'; g.fill(); g.strokeStyle = q[1] ? AM : M2; g.lineWidth = 1.8; g.stroke(); }); g.restore();
+    if (off || D.off) [[-42, D.lockF], [42, D.lockR]].forEach(q => { if (q[1] == null) return; g.beginPath(); g.arc(0, q[0], 7, 0, TAU); g.fillStyle = q[1] ? AM : 'rgba(3,9,16,.8)'; g.fill(); g.strokeStyle = q[1] ? AM : M2; g.lineWidth = 1.8; g.stroke(); }); g.restore();
   }
 })();

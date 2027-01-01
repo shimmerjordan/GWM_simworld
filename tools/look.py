@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""看采集包：解开，说清读到了什么，再把日志按动作对一遍，找出每个动作让哪些日志变了。
+"""看采集包：解开，说清读到了什么，再把日志和总线按动作对一遍，找出每个动作让什么变了。
 
-  python tools/look.py 采集_1228_153000.zip              解到 采集/ 里同名的文件夹，结论写在里面的“看这里.txt”和“逐步对照.txt”
+  python tools/look.py 采集_1228_153000.zip              解到 采集/ 里同名的文件夹，结论写在里面的“看这里.txt”“逐步对照.txt”，录了总线的还有“总线对照.txt”
   python tools/look.py 采集_1228_153000.zip gear         只看时间线里带这个词的行，前面标着当时在做哪个动作
 """
 import base64
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NUM = re.compile(r'0x[0-9a-fA-F]+|-?\d+(?:\.\d+)?')
 # 月 日 时间 程序名.进程号 缓冲区 代码 内容
 LOG = re.compile(r'\w{3}\s+\d+\s+\d\d:\d\d:\d\d\.\d+\s+(\S+?)\.\d+\S*\s+\S+\s+\d+\*?\s+(.*)$')
-KINDS = {'P': '车辆属性', 'S': '设置', 'B': '广播', 'D': '显示屏', 'G': '应用读数', 'N': '备注', 'L': '安卓日志'}
+KINDS = {'K': '适配服务', 'C': '总线报文', 'P': '车辆属性', 'S': '设置', 'B': '广播', 'D': '显示屏', 'G': '应用读数', 'N': '备注', 'L': '安卓日志'}
 
 
 def tape(z):
@@ -92,7 +92,7 @@ def compare(z, w):
     rows, other = [{} for _ in w], [[] for _ in w]
     for t, ms, s in tape(z):
         i = bisect.bisect_right(begins, ms) - 1
-        if i < 0 or t == 'M' and not s.startswith('note '):
+        if i < 0 or t == 'C' or t == 'M' and not s.startswith('note '):
             continue
         if t != 'Q':
             other[i].append(f'{KINDS.get(t, t)}  {s[:300]}')
@@ -121,10 +121,84 @@ def compare(z, w):
     return out
 
 
+def runs(mask, size, still):
+    """变了的那几位，挨着的连成一段；中间隔着三位以内、一直没动过的，也算一段。从每个字节的高位数起。返回 [(第一位, 最后一位)]"""
+    out = []
+    for i in range(size * 8):
+        if mask >> (size * 8 - 1 - i) & 1:
+            if out and i - out[-1][1] <= 4 and all(still(k) for k in range(out[-1][1] + 1, i)):
+                out[-1][1] = i
+            else:
+                out.append([i, i])
+    return out
+
+
+def bus(z, w):
+    """每个动作期间，总线上哪几位变了。很多动作里都在变的是计数、校验、传感器，不列。位置的写法和车型配置里的 at、bit、len 一样"""
+    begins = [x[0] for x in w]
+    last, rows, where, new = {}, [{} for _ in w], {}, [[] for _ in w]
+    for t, ms, s in tape(z):
+        i = bisect.bisect_right(begins, ms) - 1
+        if t != 'C' or i < 0:
+            continue
+        at, _, h = s.partition(' ')
+        b = bytes.fromhex(h)
+        old = last.get(at)
+        last[at] = b
+        # 平时不发、动了才发的报文，头一回来就说明和这一步有关。第一步里全都是头一回，不列
+        if old is None and i:
+            new[i].append(f'  头一回来　0x{at}　{h}')
+        if old is None or len(old) != len(b) or old == b:
+            continue
+        x, y = int.from_bytes(old, 'big'), int.from_bytes(b, 'big')
+        m = x ^ y
+        # 这一步里每条报文变过的位合在一起；先后是什么样也留着
+        r = rows[i].setdefault(at, [0, len(b), []])
+        r[0] |= m
+        if not r[2]:
+            r[2].append(x)
+        if len(r[2]) < 400:
+            r[2].append(y)
+    for i, r in enumerate(rows):
+        for at, (m, n, _) in r.items():
+            for k in range(n * 8):
+                if m >> (n * 8 - 1 - k) & 1:
+                    where.setdefault((at, k), set()).add(i)
+    if not last:
+        return []
+    most, out = max(3, len(w) // 12), []
+    for i, (a, b, name, text, did) in enumerate(w):
+        found = []
+        for at, (m, n, seen) in rows[i].items():
+            keep = 0
+            for k in range(n * 8):
+                if (at, k) in where and i in where[at, k] and len(where[at, k]) <= most:
+                    keep |= 1 << (n * 8 - 1 - k)
+            for p, q in runs(keep, n, lambda k: (at, k) not in where):
+                size, shift = q - p + 1, n * 8 - 1 - q
+                v = []
+                for x in seen:
+                    x = x >> shift & (1 << size) - 1
+                    if not v or v[-1] != x:
+                        v.append(x)
+                steps = sorted(set().union(*(where.get((at, k), ()) for k in range(p, q + 1))))
+                found.append((len(steps), at, p // 8 * 8 + 7 - p % 8, size, v, [w[k][2] for k in steps if k != i]))
+        if not found and not new[i]:
+            continue
+        out.append(f'【{name}】{text}' + ('' if did == 'next' else f'　没有做完：{did or "中断"}'))
+        for _, at, bit, size, v, others in sorted(found)[:30]:
+            out.append(f'  at 0x{at} bit {bit} len {size}　' + ' → '.join(map(str, v[:8])) + (' …' if len(v) > 8 else '') + ('　只有这一步' if not others else '　另外还有 ' + ' '.join(others[:5])))
+        if len(found) > 30:
+            out.append(f'  …还有 {len(found) - 30} 处')
+        out += new[i][:20]
+        out.append('')
+    return out or ['没有哪一位是只跟着某几个动作变的']
+
+
 def about(z, info, w):
     names = set(z.namelist())
     sec = info.get('ms', 0) // 1000
-    o = [f"{ {'park': '停车采集', 'drive': '行车采集', 'extra': '补采'}.get(info.get('mode'), info.get('mode')) }　{info.get('time')}　{sec // 60} 分 {sec % 60} 秒　{info.get('app')}"]
+    o = [f"{ {'park': '停车采集', 'check': '核对数据', 'drive': '行车采集', 'extra': '补采'}.get(info.get('mode'), info.get('mode')) }　{info.get('time')}　{sec // 60} 分 {sec % 60} 秒　{info.get('app')}"]
     n = {}
     cut = []
     for t, ms, s in tape(z):
@@ -177,6 +251,9 @@ def main(a):
         print('\n'.join(o[:60]))
         if w:
             (to / '逐步对照.txt').write_text('\n'.join(compare(z, w)) + '\n', encoding='utf-8')
+            b = bus(z, w)
+            if b:
+                (to / '总线对照.txt').write_text('\n'.join(b) + '\n', encoding='utf-8')
         print(f'\n全部在 {to}')
 
 

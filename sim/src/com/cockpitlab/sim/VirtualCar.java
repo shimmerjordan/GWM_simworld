@@ -65,28 +65,86 @@ public final class VirtualCar {
     public VirtualCar(FakeQnx q) {
         log = q;
         q.driven = true;
-        Object[] d = {"throttle", 0, "brake", 0, "wheel", 0, "lever", 5, "dFL", 0, "dFR", 0, "dRL", 0, "dRR", 0, "dT", 0, "pos", 1, "low", 1, "high", 0, "turn", 0,
+        Object[] d = {"throttle", 0, "brake", 0, "wheel", 0, "lever", 5, "dFL", 0, "dFR", 0, "dRL", 0, "dRR", 0, "dT", 0, "dH", 0, "pos", 1, "low", 1, "high", 0, "turn", 0,
                 "lock", 1, "belt", 0, "mode", 0, "four", 2, "lockR", 0, "espOff", 0, "hyb", 2, "regen", 2, "hudSw", 1, "hudDrv", 1, "hudNavi", 1, "fuel", 63.4, "soc", 71,
                 "tp0", 238, "tp1", 236, "tp2", 241, "tp3", 240, "acc", 0, "accSet", 80, "pitch", 0, "roll", 0, "traffic", 1, "lanes", 1, "nav", 1, "music", 1, "power", 1,
                 // 下面两个单位是千瓦：plug 插着充电，v2l 对外放电
-                "steerHeat", 0, "acOn", 0, "acFan", 2, "plug", 0, "v2l", 0};
+                "steerHeat", 0, "acOn", 0, "acFan", 2, "plug", 0, "v2l", 0,
+                // 车窗开了多少，关严是 0，全开 26；车外几度
+                "wFL", 0, "wFR", 0, "wRL", 0, "wRR", 0, "roof", 0, "outTemp", 12};
         for (int i = 0; i < d.length; i += 2) in.put((String) d[i], ((Number) d[i + 1]).doubleValue());
     }
 
     private static final double[] AT = {0, 5.288, 3.243, 2.252, 1.636, 1.211, 1, 0.867, 0.717, 0.598};
 
-    /** 总线上的几个数，给 FakeBus 用 */
+    /** 总线上的数，给 FakeBus 用，说的要和日志里一样。没有的是 NaN：编一个数会盖过日志里的 */
     synchronized double bus(String k) {
+        int lever = (int) in("lever");
         switch (k) {
+            case "off": return on ? 0 : 1;
+            case "eng": return eng;
             // 发动机转着，转速就一直在轻轻地抖；怠速时节气门也不全关
             case "rpm": return !on ? 0 : rpm > 300 ? rpm + Math.random() * 8 - 4 : rpm;
             case "pedal": return foot;
             case "throttle": return eng == 2 ? 6.7 + foot * 0.8 : 6.7;
             case "torque": return eng == 2 ? 12 + foot * 0.7 : 0;
             case "steer": return steer;
-            default: return k.length() == 2 && k.charAt(0) == 'w' ? Math.abs(v + yaw * 0.8 * (k.charAt(1) % 2 == 0 ? 1 : -1)) * 3.6 : 0;
+            case "w0": case "w1": case "w2": case "w3": return Math.abs(v + yaw * 0.8 * (k.charAt(1) % 2 == 0 ? 1 : -1)) * 3.6;
+            case "speed": return v * 3.6;
+            case "accel": return a;
+            case "volt": return volt;
+            case "amp": return amps;
+            case "cabin": return temp;
+            case "brake": return in("brake") > 0 ? 1 : 0;
+            case "soc": case "outTemp": case "dT": case "dFL": case "dH": return in(k);
+            // 总线上挡杆是 P R N D M 排下来的；第几挡那里，倒挡写 8
+            case "lever": return lever == 0 ? 0 : lever == 8 ? 4 : 8 - lever;
+            case "gearNo": return lever == 7 ? 8 : lever == 5 || lever == 8 ? gear : 0;
+            case "mode": return MODE_PRO[Math.max(0, Math.min(5, (int) in("mode")))];
+            case "four": return in("four") == 4 ? 6 : in("four");
+            default: return Double.NaN;
         }
     }
+
+    private static final int[] MODE_KEY = {28, 29, 3, 5, 4, 12};
+
+    /** 适配服务的回答，给 FakeKeys 用。写法和编号照实车。挡位只有 P 是 3 读到过，别的是随便写的 */
+    synchronized String key(String k) {
+        int lever = (int) in("lever"), mode = Math.max(0, Math.min(5, (int) in("mode")));
+        switch (k) {
+            case "car.basic.window_status": return "{" + glass("wFL") + "," + glass("wFR") + "," + glass("wRL") + "," + glass("wRR") + "}";
+            case "car.basic.sunroof_status": return whole("roof");
+            case "car.basic.door_status": return "{" + whole("dFL") + "," + whole("dFR") + "," + whole("dRL") + "," + whole("dRR") + ",-1,-1}";
+            case "car.basic.door_lock_status": return in("lock") > 0 ? "1" : "3";
+            case "car.drive_setting.drive_mode": return "" + MODE_KEY[mode];
+            case "car.off_road_info.driving_mode.state": return "" + MODE_KNOB[mode];
+            case "car.off_road_info.tod.systemoper_mode": return in("four") == 4 ? "6" : whole("four");
+            case "car.off_road_info.four_low_mode_state": return in("four") == 4 ? "1" : "0";
+            case "car.off_road_info.rear.edl.state": return whole("lockR");
+            case "car.off_road_info.front.edl.state": case "car.off_road_info.cco.status": case "car.off_road_info.tab.state": return "0";
+            case "car.basic.power_mode": return on ? "2" : "0";
+            case "car.basic.driving_ready_state": return on ? "1" : "0";
+            case "car.basic.gear_status": return lever == 0 ? "3" : lever == 7 ? "4" : lever == 6 ? "0" : lever == 5 ? "2" : "5";
+            case "car.basic.current_gear": return lever == 5 || lever == 8 ? "" + gear : "0";
+            case "car.basic.vehicle_speed": return "" + Math.round(v * 36) / 10.0;
+            case "car.basic.hand_brake_status": return lever == 0 ? "1" : "0";
+            case "car.basic.low_beam_light_status": return whole("low");
+            case "car.basic.high_beam_light_status": return whole("high");
+            case "car.basic.outside_temp": return "" + r2(in("outTemp"));
+            case "car.basic.baropressure": return "1009";
+            case "car.basic.remain_fuel_percentage": return whole("fuel");
+            case "car.ev_info.cur_battery_power_percentage": return whole("soc");
+            case "car.basic.remain_odometer": return "" + Math.round(in("fuel") * 8.4);
+            case "car.basic.total_odometer": return "" + (long) odo;
+            case "car.basic.avg_fuel_consumption": return "5.8";
+            default: return "<null>";
+        }
+    }
+
+    private String whole(String k) { return "" + Math.round(in(k)); }
+
+    /** 关严是 1，开着是 2 到 26 */
+    private int glass(String k) { return in(k) > 0 ? (int) Math.max(2, Math.min(26, Math.round(in(k)))) : 1; }
 
     private double in(String k) { return in.getOrDefault(k, 0.0); }
 
@@ -315,6 +373,9 @@ public final class VirtualCar {
                 (int) in("lever"), v * 3.6, eng == 2 ? 3 : eng == 8 ? 6 : eng == 1 ? 2 : 1, on ? 2 : 0));
     }
 
+    /** 报警灯那一行里有个一直在走的数 */
+    private int ttAt;
+
     private static final int[] MODE_PRO = {28, 29, 2, 3, 4, 5}, MODE_KNOB = {10, 15, 12, 11, 13, 0}, MODE_CLST = {6, 8, 12, 5, 7, 9}, MODE_TT = {23, 24, 5, 6, 7, 8};
     static final List<String> MODES = List.of("std", "4h", "snow", "mud", "sand", "low");
 
@@ -390,7 +451,7 @@ public final class VirtualCar {
         for (int i = 0; i < 5; i++) if (fresh("door" + i, d[i])) slog(89, "BCM1_" + DOOR[i] + " value:" + d[i]);
         if (fresh("lock", in("lock"))) {
             log.log(HMI, "HMI", "[PowerManager.cpp][102] lock cur=" + (1 - (int) in("lock")) + ",pre=" + (int) in("lock"));
-            pro(3866645, String.valueOf((int) in("lock")));
+            pro(3866645, in("lock") > 0 ? "1" : "3");
         }
         if (fresh("belt", in("belt"))) log.log(PRO, "PRO", "broadcast 65575,0 " + (int) in("belt") + " 0 0 0 0 0 0 0 0 ;  ");
 
@@ -405,6 +466,20 @@ public final class VirtualCar {
         if (fresh("esc", in("espOff"))) log.log(PRO, "PRO", "broadcast 65538,0 " + (int) in("espOff") + " 0 0 ;  ");
         pro(5242882, lever == 0 ? 1 : 0);
         int m = Math.max(0, Math.min(5, (int) in("mode")));
+        // 安全报警灯：有一盏变了，就把亮着的全写一遍，一盏一个位置；后面是驾驶模式和动力模式
+        int[] tt = new int[43];
+        if (in("belt") > 0) tt[0] = 48;
+        if (blink >> 1 == 1) tt[2] = 38;
+        if ((blink & 1) == 1) tt[3] = 39;
+        if (in("pos") > 0) { tt[4] = 41; tt[5] = 40; }
+        if (in("high") > 0) tt[8] = 37;
+        if (lever == 0) tt[10] = 22;
+        if (in("espOff") > 0) tt[17] = 20;
+        if (evL > 0) tt[22] = 62;
+        tt[28] = 113;
+        tt[33] = 61;
+        String lit = Arrays.toString(tt).replaceAll("[\\[\\],]", "") + " + 0 0 0 0 0 + " + (lever == 7 ? 94 : 93) + " 0 0 0 0 0 + 0 0 + ", last = " + 0 32 " + MODE_TT[m] + " " + new int[]{4, 5, 8}[Math.max(0, Math.min(2, (int) in("hyb")))] + " 0 + 255 0 0 0 + 0 0 0 0 0 0 0 0 0 + 0 ";
+        if (fresh("tt", lit + last)) log.log("SAFETY.340023", "SAFETY", "[debug_tt_display][5098]TT Display: " + lit + (ttAt = (ttAt + 2) % 78) + last);
         if (fresh("mode", m)) {
             pro(3866646, String.valueOf(MODE_KNOB[m]));
             log.log(CLST, "CLST", "[BroadcastDriveMode4L][378]ClusterBaseServer: nDriveMode = " + MODE_CLST[m]);
@@ -430,8 +505,13 @@ public final class VirtualCar {
         double amp = Math.round(amps * 5) / 5.0, vol = Math.round(volt * 4) / 4.0;
         if (every("amp", 0.5) && fresh("amp", amp)) pro(3997716, f6(amp));
         if (every("volt", 0.5) && fresh("volt", vol)) pro(7340033, f6(vol));
-        double now = v < 1 ? fuelUse : Math.min(99, fuelUse / (v * 3.6) * 100);
-        if (eng == 2 && every("cons", 1)) { pro(7012367, v < 1 ? 1 : 0); pro(7012366, f6(now)); }
+        // 发动机一停，车上马上写一行 0
+        double now = eng != 2 ? 0 : v < 1 ? fuelUse : Math.min(99, fuelUse / (v * 3.6) * 100);
+        boolean burnt = false;
+        if (eng != 2 || every("cons", 1)) {
+            pro(7012367, v < 1 ? 1 : 0);
+            if (burnt = fresh("fuelNow", f6(now))) pro(7012366, f6(now));
+        }
         double kwh = Math.round(in("soc") / 100 * 32.9 * 10) / 10.0;
         if (every("kwh", 5) && fresh("kwh", kwh)) pro(3997774, f6(kwh));
         if (fresh("cabin", temp)) pro(3407913, f6(temp));
@@ -441,9 +521,14 @@ public final class VirtualCar {
         int ptr = (int) Math.max(0, Math.min(200, Math.round(100 + (push > 0 ? push / 2.4 : push / 0.58))));
         if (fresh("soc", soc) | (every("ptr", 0.22) && fresh("ptr", ptr))) log.log(GAUGE, "GAUGE", "ProcessNewEnergy energyPre.PowerPointer " + ptr + " energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent "
                 + soc + " energyPre.DriveHabit 100 energyPre.ChrgTime_Hour 254 ");
+        // 停着：没开发动机什么也不画，开着是在充电。走着：发动机在带车、回收、电池在驱动
+        int flow = v < 1 ? eng == 2 ? 10 : 0 : eng == 2 ? 3 : push < 0 ? 23 : 15;
+        if (fresh("flow", flow)) log.log(GAUGE, "GAUGE", "ProcessNewEnergy energyPre.ChrgTime_Min 254 energyPre.ChargeCurrent 61438 energyPre.ChargePower 61438 energyPre.ChargeStatus 255 energyPre.EnergyFlow_Data "
+                + flow + " energyPre.EStabilizerBar_Status 255 ");
         int fuel = (int) Math.round(in("fuel") * 10);
         if (fresh("fuel", fuel)) log.log(CLST, "CLST", "[dealSingleTankFuelData][850]single tank Fuel data : " + fuel + ", 0, 0, 124, 174");
-        if (every("tc", 9)) {
+        // 油耗一变，行程也跟着写一行；不变时九秒一行
+        if (every("tc", 9) | burnt) {
             int far = (int) (trip * 10), min = (int) (t / 60);
             boolean some = trip > 0.3;
             log.log(CLST, "CLST", "[BroadcastTripComputer][769]TC data: " + far + ", " + (77056 + far) + ", " + (some ? Math.min(299, Math.round(used / trip * 1000)) : 65535) + ", 58, " + Math.round(now * 10) + ", " + (v < 1 ? 1 : 0)
@@ -456,7 +541,7 @@ public final class VirtualCar {
         if (fresh("tyre", tyre)) {
             String[] w = {"FL", "FR", "RL", "RR"};
             for (int i = 0; i < 4; i++)
-                log.log(CLST, "CLST", "[BroadcastTPMS][" + (667 + i * 4) + "]ClusterBaseServer: " + w[i] + ": 1, 0, " + (int) in("tp" + i) + ", 1, 0, " + (int) (57 + Math.min(20, trip * 1.4)) + ", 0");
+                log.log(CLST, "CLST", "[BroadcastTPMS][" + (667 + i * 4) + "]ClusterBaseServer: " + w[i] + ": 1, 0, " + (int) in("tp" + i) + ", 1, 0, " + (int) (67 + Math.min(20, trip * 1.4)) + ", 0");
         }
 
         // HUD 开关、辅助驾驶
@@ -469,7 +554,7 @@ public final class VirtualCar {
             pro(6553607, (int) in("hudSw"));
         }
         boolean[] b = bsd();
-        String adas = "AccStatus:" + (in("acc") > 0 ? 3 : v > 0 ? 2 : 1) + ", AccSpeedStatus:1, AccSpeed:" + (int) in("accSet") + ", TjaIcaStatus:0, TjaIcaAngle:0, Tjaicaicu3state:0, BSDRightRearWarning:" + (b[1] ? 1 : 0) + ", BSDLeftRearWarning:" + (b[0] ? 1 : 0);
+        String adas = "AccStatus:" + (in("acc") > 0 ? 2 : v > 0 ? 1 : 0) + ", AccSpeedStatus:1, AccSpeed:" + (int) in("accSet") + ", TjaIcaStatus:0, TjaIcaAngle:0, Tjaicaicu3state:0, BSDRightRearWarning:" + (b[1] ? 1 : 0) + ", BSDLeftRearWarning:" + (b[0] ? 1 : 0);
         if (fresh("adas", adas)) log.log(HUD, "HUD", "ADAS pilot data received. LeftColor:0, RightColor:0, " + adas);
         if (every("avas", 30)) avasOther();
         // 实车上话最多的就是它，一秒五六百行，没有一行用得上

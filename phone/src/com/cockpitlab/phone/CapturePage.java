@@ -16,6 +16,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.cockpitlab.core.cap.Steps;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.CarClient;
 
@@ -101,7 +102,7 @@ final class CapturePage extends Page {
         busy.addView(doing, Kit.wide(4));
         ends = Kit.row(a);
         note = Kit.button(a, "记一句", Kit.PLAIN, v -> say());
-        rest = Kit.button(a, "剩下的不做了", Kit.PLAIN, v -> ask("剩下的动作都不做了？", "直接去读参数。已经做过的都留着。", "去读参数", "read"));
+        rest = Kit.button(a, "剩下的不做了", Kit.PLAIN, v -> ask("剩下的动作都不做了？", "已经做过的都留着。", "不做了", "read"));
         ends.addView(note, Kit.share(0));
         ends.addView(rest, Kit.share(8));
         busy.addView(ends, Kit.wide(20));
@@ -115,12 +116,15 @@ final class CapturePage extends Page {
     private void buildIdle() {
         said = Kit.text(a, "", 16, Kit.GOOD, true);
         idle.addView(said, Kit.wide(8));
-        idle.addView(Kit.text(a, "把屏幕参数和车辆信号从车上读出来，打成一个包，用来在电脑上做仿真。只读，不改车上任何东西。", 15, Kit.SUB, false), Kit.wide(8));
+        idle.addView(Kit.text(a, "把车上的数录下来，弄清哪个是什么，在电脑上做仿真也用它。只读，不改车上任何东西。", 15, Kit.SUB, false), Kit.wide(8));
         skipped = Kit.text(a, "", 14, Kit.RED, false);
         idle.addView(skipped, Kit.wide(12));
         forgive = Kit.button(a, "这次再试试那几项", Kit.PLAIN, v -> send("do", "forgive"));
         idle.addView(forgive, Kit.wide(8));
-        card("停车采集", "照着提示做几十个小动作，约 10 分钟。停在空地，P 挡，手刹拉好，车前车后不站人。\n想读得更全，先在车机的开发者选项里打开 USB 调试，开始后车机屏幕会问一次，点允许。不开也能采。", "开始停车采集", Kit.MAIN,
+        card("核对数据", "照着提示把车窗、车门、空调一样样开一次关一次，" + Steps.check().size() + " 步，约 15 分钟，没有的跳过。停在空地，P 挡，手刹拉好，车前车后不站人。", "开始核对", Kit.MAIN,
+                () -> new AlertDialog.Builder(a).setTitle("都准备好了吗？").setMessage("车停在空地，P 挡，手刹拉好，车前车后没有人。\n门窗先都关好。")
+                        .setPositiveButton("都好了，开始", (d, w) -> start("mode", "check")).setNegativeButton("还没有", null).show());
+        card("停车采集", "照着提示做几十个小动作，约 10 分钟。停在空地，P 挡，手刹拉好，车前车后不站人。\n想读得更全，先在车机的开发者选项里打开 USB 调试，开始后车机屏幕会问一次，点允许。不开也能采。", "开始停车采集", Kit.PLAIN,
                 () -> new AlertDialog.Builder(a).setTitle("都准备好了吗？").setMessage("车停在空地，P 挡，手刹拉好，车前车后没有人。\n投屏先停掉，录的是原车本来的样子。")
                         .setPositiveButton("都好了，开始", (d, w) -> start("mode", "park")).setNegativeButton("还没有", null).show());
         card("行车采集", "停着点开始，再正常开一段，到了停好再点停止。路上不用管它，也不要看手机，最长录一小时。", "开始行车采集", Kit.PLAIN, () -> start("mode", "drive"));
@@ -269,7 +273,7 @@ final class CapturePage extends Page {
 
     private void draw() {
         String ph = Json.str(st, "phase", "idle");
-        boolean on = !ph.equals("idle"), steps = ph.equals("steps"), drive = ph.equals("drive"), read = ph.equals("read"), wait = Json.str(st, "adb", "").startsWith("等");
+        boolean on = !ph.equals("idle"), steps = ph.equals("steps"), drive = ph.equals("drive"), read = ph.equals("read"), check = Json.str(st, "mode", "").equals("check"), wait = Json.str(st, "adb", "").startsWith("等");
         Kit.show(busy, on);
         Kit.show(idle, !on);
         busy.setKeepScreenOn(on);
@@ -278,8 +282,8 @@ final class CapturePage extends Page {
             boolean auto = Json.bool(s, "auto", false), hold = Json.bool(s, "settling", false);
             Kit.set(group, steps ? Json.str(s, "group", "") : Json.str(st, "title", ""));
             Kit.set(count, steps ? (int) Json.num(s, "i", 0) + " / " + (int) Json.num(s, "n", 0) : clock((long) Json.num(st, "elapsed", 0)));
-            Kit.set(text, steps ? Json.str(s, "text", "") : drive ? "正在录，正常开车就行" : read ? "正在读参数" : "正在打包");
-            Kit.set(hint, steps ? Json.str(s, "hint", "") : drive ? "路上不用管它，也不要看手机。到了停好再点停止。" : read ? "还要几分钟。人可以离开，车机别熄火。" : "马上就好");
+            Kit.set(text, steps ? Json.str(s, "text", "") : drive ? "正在录，正常开车就行" : read ? check ? "正在收尾" : "正在读参数" : "正在打包");
+            Kit.set(hint, steps ? Json.str(s, "hint", "") : drive ? "路上不用管它，也不要看手机。到了停好再点停止。" : read ? check ? "不到一分钟，车机别熄火。" : "还要几分钟。人可以离开，车机别熄火。" : "马上就好");
             Kit.show(next, steps || drive || read && wait);
             if (steps) key(auto ? "不用按，还剩 " + (int) Json.num(s, "left", 0) + " 秒" : hold ? "记下了…" : "做完了，下一步", Kit.MAIN, !auto && !hold, "next");
             else if (drive) key("停好了，停止并保存", Kit.MAIN, true, "stop");
@@ -301,14 +305,20 @@ final class CapturePage extends Page {
                 qnx.setTextColor(q.contains("没连上") ? Kit.RED : Kit.SUB);
                 Kit.show(qnx, !q.isEmpty());
                 String now = one.isEmpty() ? two : two.isEmpty() ? one : one + "、" + two;
-                Kit.set(doing, (now.isEmpty() ? "" : "正在读 " + now + "\n") + (ok + bad == 0 ? "" : "读到 " + ok + " 项" + (bad == 0 ? "" : "，没读到 " + bad + " 项")));
+                StringBuilder also = new StringBuilder();
+                for (Object o : Json.arr(st.get("others"))) also.append(o).append('\n');
+                Kit.set(doing, also + (now.isEmpty() ? "" : "正在读 " + now + "\n") + (ok + bad == 0 ? "" : "读到 " + ok + " 项" + (bad == 0 ? "" : "，没读到 " + bad + " 项")));
                 Kit.show(doing, doing.length() > 0);
             }
         } else {
             calmed = "";
-            String t = Json.str(st, "said", "");
+            Map<String, Object> tell = Json.obj(st.get("tell"));
+            String t = Json.str(st, "said", ""), id = Json.str(tell, "id", ""), no = Json.str(tell, "why", "");
+            if (Json.bool(tell, "busy", false)) t = "正在发给作者";
+            else if (!id.isEmpty()) t = "已发给作者，编号 " + id;
+            else if (!no.isEmpty()) t = "没有发出去：" + no;
             Kit.set(said, t);
-            said.setTextColor(t.startsWith("已存好") ? Kit.GOOD : t.startsWith("采集中断") ? Kit.RED : Kit.INK);
+            said.setTextColor(t.startsWith("已存好") || t.startsWith("已发给") ? Kit.GOOD : t.startsWith("采集中断") ? Kit.RED : Kit.INK);
             Kit.show(said, !t.isEmpty());
             int k = (int) Json.num(st, "skipped", 0);
             Kit.set(skipped, "之前读到其中 " + k + " 项时车机重启过，现在会跳过它们。");
@@ -357,7 +367,7 @@ final class CapturePage extends Page {
         final String name, about;
         final long size;
         final LinearLayout box = Kit.col(a);
-        final TextView info = Kit.text(a, "", 14, Kit.SUB, false), go, pics;
+        final TextView info = Kit.text(a, "", 14, Kit.SUB, false), go, pics, mail;
         final ProgressBar bar = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         Transfers.Item job;
         Photos.Mixed mixed;
@@ -389,6 +399,10 @@ final class CapturePage extends Page {
             b.addView(pics, Kit.share(0));
             b.addView(go, Kit.share(8));
             box.addView(b, Kit.wide(10));
+            // 从车机上发，要车机能上网。照片是存到手机以后加的，不在里面
+            mail = Kit.button(a, "让车机发给作者", Kit.PLAIN, v -> new AlertDialog.Builder(a).setTitle("发给作者？").setMessage("里面是车机的日志和总线上的数，车架号、位置、电话都涂掉了。")
+                    .setPositiveButton("发送", (d, w) -> send("do", "tell", "name", name)).setNegativeButton("取消", null).show());
+            box.addView(mail, Kit.wide(8));
         }
 
         void fetch() {
@@ -430,6 +444,7 @@ final class CapturePage extends Page {
             Kit.show(bar, live);
             if (live) bar.setProgress(job.percent());
             Kit.show(pics, done);
+            Kit.show(mail, Json.bool(Json.obj(st.get("tell")), "on", false));
             Kit.set(go, job == null ? "存到手机" : live ? "取消" : done ? "分享" : "接着存");
             String k = done + "" + work;
             if (k.equals(go.getTag())) return;

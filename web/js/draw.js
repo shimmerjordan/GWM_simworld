@@ -75,11 +75,6 @@ const P2 = {
     }
     g.restore();
   },
-  /* 车轴图：三把锁的状态 */
-  axle(g, x, y, s, D, on, off, line) {
-    g.save(); g.translate(x, y); g.scale(s, s); g.lineCap = 'round'; const W = (a, b, c) => { P2.rr(g, a - 5, b - 9, 10, 18, 3); g.fillStyle = c || line; g.fill(); }; g.strokeStyle = line; g.lineWidth = 3; g.beginPath(); g.moveTo(-22, -26); g.lineTo(22, -26); g.moveTo(-22, 26); g.lineTo(22, 26); g.moveTo(0, -26); g.lineTo(0, 26); g.stroke();
-    const f = D.four && D.four !== '2H'; [[-26, -26], [26, -26]].forEach(q => W(q[0], q[1], f ? on : line)); [[-26, 26], [26, 26]].forEach(q => W(q[0], q[1], on)); [[0, -26, D.lockF], [0, 0, D.lockC], [0, 26, D.lockR]].forEach(q => { g.beginPath(); g.arc(q[0], q[1], 6.5, 0, TAU); g.fillStyle = q[2] ? on : off; g.fill(); g.strokeStyle = q[2] ? on : line; g.lineWidth = 2; g.stroke(); }); g.restore();
-  },
   /* 转向箭头，编号用高德的 */
   arrow(g, icon, x, y, s, col, o) {
     o = o || {}; g.save(); g.translate(x, y); g.scale(s / 48, s / 48); g.strokeStyle = g.fillStyle = col; g.lineWidth = o.lw || 7; g.lineCap = 'butt'; g.lineJoin = 'round'; if (o.glow) { g.shadowColor = o.glow[0]; g.shadowBlur = o.glow[1]; }
@@ -98,13 +93,15 @@ const P2 = {
   },
   limit(g, v, x, y, r, o) { o = o || {}; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fillStyle = o.bg || '#fff'; g.fill(); g.lineWidth = r * .24; g.strokeStyle = o.ring || '#d8232a'; g.beginPath(); g.arc(x, y, r * .86, 0, TAU); g.stroke(); P2.t(g, v, x, y + r * .06, r * (v > 99 ? .92 : 1.12), o.fg || '#15181c', {f: F.cond}); },
   dist: m => m == null ? '--' : m >= 10000 ? Math.round(m / 1000) + ' km' : m >= 1000 ? (m / 1000).toFixed(1) + ' km' : m >= 100 ? Math.round(m / 10) * 10 + ' m' : Math.round(m) + ' m',
+  /* 转向提示里的距离。倒车时是车后面还有多远，带一位小数 */
+  far: n => n.icon === 'rear' ? n.dist.toFixed(1) + ' m' : P2.dist(n.dist),
   time: s => s == null ? '--' : s >= 3600 ? Math.floor(s / 3600) + ' 小时 ' + Math.floor(s % 3600 / 60) + ' 分' : Math.max(1, Math.round(s / 60)) + ' 分钟',
   n: (v, d) => v == null || isNaN(v) ? '--' : v.toFixed(d || 0),
   dir: h => h == null ? '--' : ['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(h / 45) % 8],
   /* 横着的罗盘带 */
   compass(g, D, x, y, w, col, hot, o) { o = o || {}; const h = D.heading; if (h == null) return; g.save(); g.beginPath(); g.rect(x - w / 2, y - 30, w, 60); g.clip(); const k = w / 110; for (let a = Math.floor((h - 60) / 5) * 5; a <= h + 60; a += 5) { const q = x + (a - h) * k, big = a % 45 === 0, al = Math.max(0, 1 - Math.pow(Math.abs(q - x) / (w / 2), 2)); g.globalAlpha = al; g.fillStyle = col; g.fillRect(q - .7, y + (big ? 2 : 6), 1.4, big ? 10 : 6); if (big) P2.t(g, P2.dir((a + 360) % 360), q, y - 8, o.size || 15, col, o); } g.restore(); g.fillStyle = hot; g.beginPath(); g.moveTo(x, y + 13); g.lineTo(x + 5, y + 21); g.lineTo(x - 5, y + 21); g.closePath(); g.fill(); },
   /* 慢变的数，变了才重画文字层 */
-  key: D => [D.demo, D.gear, D.gearN, D.mode, D.hyb, D.four, D.soc, D.fuel, D.ev, D.dte, D.odo, D.trip && D.trip.toFixed(1), D.air, D.clock, D.revs ? D.rear : '', D.limit, D.over, D.nav.icon, P2.dist(D.nav.dist), D.nav.road, D.warn.join(), D.lockF, D.lockC, D.lockR, D.acc.on, D.acc.set, D.live, D.engOn, D.steerHeat, D.tripFuel, D.epb, D.tyre.map(t => (t.p || 0).toFixed(1) + t.t).join()].join('|'),
+  key: D => [D.demo, D.gear, D.gearN, D.mode, D.hyb, D.four, D.soc, D.fuel, D.ev, D.dte, D.odo, D.trip && D.trip.toFixed(1), D.air, D.clock, D.revs ? D.rear : '', D.limit, D.over, D.nav.icon, P2.dist(D.nav.dist), D.nav.road, D.warn.join(), D.lockF, D.four, D.lockR, D.acc.on, D.acc.set, D.live, D.engOn, D.steerHeat, D.tripFuel, D.epb, D.tyre.map(t => (t.p || 0).toFixed(1) + t.t).join()].join('|'),
   /* 转向灯箭头，d = -1 左，1 右 */
   sig(g, x, y, s, d, col, glow) { g.save(); g.translate(x, y); g.scale(d * s / 40, s / 40); P2.poly(g, [[20, 0], [1, -17], [1, -7.5], [-18, -7.5], [-18, 7.5], [1, 7.5], [1, 17]]); g.fillStyle = col; if (glow !== 0) { g.shadowColor = col; g.shadowBlur = glow || 14; } g.fill(); g.restore(); },
   pill(g, x, y, w, h, bg, line, lw, r) { P2.rr(g, x - w / 2, y - h / 2, w, h, r == null ? h / 2 : r); if (bg) { g.fillStyle = bg; g.fill(); } if (line) { g.strokeStyle = line; g.lineWidth = lw || 1.5; g.stroke(); } },
@@ -139,15 +136,15 @@ const P2 = {
   pw: D => D.pw.id === 'power' ? P2.el(D) : [D.pw.text, D.pw.name, D.pw.k < -.01],
   /* 主表以外还要写的：[名字, 数, 单位]，要紧的在前。停着时说电用到哪去了 */
   facts(D) {
-    const U = D.us, id = D.pw.id, l = [], rp = D.rp.real && D.engOn ? ['转速', D.rp.text, 'rpm'] : null, e = P2.el(D), el = [e[1], e[0], 'kW'], ot = ['能量输出', D.ot.text, '%'];
-    if (D.split) return [ot]; if (id === 'use') { if (U.on) l.push(...U.kind === 'charge' ? [['充进', U.sum, 'kWh'], ['充了', U.time, ''], ['电量', P2.n(D.soc), '%']] : [['空调', U.ac, 'kW'], [U.name, U.sum, 'kWh'], ['停了', U.time, '']]); if (U.left) l.push(['还能用', U.left, '']); } else l.push(...id === 'rpm' ? [el, ot] : [id === 'power' ? ot : el]);
+    const U = D.us, id = D.pw.id, l = [], rp = D.rp.on && D.engOn ? ['转速', D.rp.text, 'rpm'] : null, e = P2.el(D), el = [e[1], e[0], 'kW'], ot = ['能量输出', D.ot.text, '%'];
+    if (D.split) return [ot]; if (id === 'use') { if (U.on) l.push(...U.kind === 'charge' ? [['充进', U.sum, 'kWh'], ['充了', U.time, ''], ['电量', P2.n(D.soc), '%']] : [['空调', U.ac, 'kW'], [U.name, U.sum, 'kWh'], ['测了', U.time, '']]); if (U.left) l.push(['还能用', U.left, '']); } else l.push(...id === 'rpm' ? [el, ot] : [id === 'power' ? ot : el]);
     if (rp && id !== 'rpm') l.push(rp); return l;
   },
   /* 空地方写的几样，变得很慢。停着时是这次用了多少电、多久、还能用多久；开着时是这次走了多远、百公里用多少 */
   trip(D) {
     if (D.pw.id === 'use') return P2.facts(D).slice(1); const l = D.split ? [] : P2.facts(D).slice(1), U = D.us; if (D.trip != null) l.push(['本次', P2.n(D.trip, 1), 'km']); if (U.kind === 'drive' && U.per) l.push(['百公里', U.per, 'kWh']); if (D.tripFuel != null) l.push(['百公里', D.tripFuel.toFixed(1), 'L']); return l.length ? l.slice(0, 3) : [['本次', '--', 'km']];
   },
-  /* 停着时的一条：这次停车用了多少、停了多久、还能用多久，几格平分。o：box 框，bg(g, n) 画底子，n 是几格；size 数多大，其余同 rich；on(D, S) 什么时候显示 */
+  /* 停着时的一条：这次停车用了多少、测了多久、还能用多久，几格平分。o：box 框，bg(g, n) 画底子，n 是几格；size 数多大，其余同 rich；on(D, S) 什么时候显示 */
   strip(o) {
     const [x, y, w, h] = o.box, list = D => P2.facts(D).slice(o.from == null ? 1 : o.from); return {box: o.box, key: (D, S) => D.pw.id === 'use' && o.on(D, S) ? list(D).join() : '', draw(g, D) { const l = list(D), c = w / l.length; if (!l.length) return; if (o.bg) o.bg(g, l.length); l.forEach((q, i) => P2.rich(g, q.join(' '), x + c * (i + .5), y + h / 2 + 1, o.size || 25, o.col, Object.assign({max: c - 16}, o))); }};
   },

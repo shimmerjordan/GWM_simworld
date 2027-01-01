@@ -12,7 +12,7 @@
   /* ---- 道具格 */
   const TILT = [-.06, .045, -.035], AT = [[312, 206], [426, 204], [540, 206]];
   function item(D, S, i) {
-    const n = S.nav(), w = D.warn.length; if (i === 0) return n ? {k: 'n' + n.icon, col: n.icon === 'rear' ? C.red : C.sky, on: 1, text: n.icon === 'rear' ? n.dist.toFixed(1) + ' m' : P2.dist(n.dist), f: g => P2.arrow(g, n.icon, 0, -8, 62, '#fff')} : {k: '', col: C.sky, f: g => P2.arrow(g, 9, 0, 0, 60, '#fff')};
+    const n = S.nav(), w = D.warn.length; if (i === 0) return n ? {k: 'n' + n.icon, col: n.icon === 'rear' ? C.red : C.sky, on: 1, text: P2.far(n), f: g => P2.arrow(g, n.icon, 0, -8, 62, '#fff')} : {k: '', col: C.sky, f: g => P2.arrow(g, 9, 0, 0, 60, '#fff')};
     if (i === 1) return {k: D.title || '', col: C.plum, on: !!D.title, f: g => P2.icon(g, 'note', 0, 0, 60, '#fff', {lw: 3})};
     return w ? {k: 'w' + w, col: C.gold, on: 1, text: w > 1 ? w + ' 条' : '', f: g => { P2.poly(g, [[0, -34], [36, 26], [-36, 26]]); g.lineJoin = 'round'; g.lineWidth = 10; g.strokeStyle = C.red; g.stroke(); g.fillStyle = '#fff'; g.fill(); P2.t(g, '!', 0, 8, 46, C.red, NUM); }} : {k: D.steerHeat ? 'h' : '', col: C.orange, on: !!D.steerHeat, f: g => P2.icon(g, 'steerHeat', 0, 0, 66, '#fff', {lw: 2.6})};
   }
@@ -40,7 +40,7 @@
   /* ---- 百公里用时，从停住起算，记最快的一次。没跑过就空着 */
   const lap = {t: null, best: null, demo: null}; function sprint(D) { if (lap.demo !== D.demo) { lap.demo = D.demo; lap.t = lap.best = null; } if (!D.live || D.spd == null) { lap.t = null; return; } if (D.real < .5) lap.t = 0; else if (lap.t != null) { lap.t += D.dt; if (D.real >= 100) { if (lap.t > 3 && (lap.best == null || lap.t < lap.best)) lap.best = lap.t; lap.t = null; } else if (lap.t > 60) lap.t = null; } }
   /* ---- 圆地图：外圈跟着方向转，里面的路照着下一个路口画 */
-  const TURNS = {2: -90, 3: 90, 4: -45, 5: 45, 6: -135, 7: 135, 8: 180, 19: 180}, MAP = [1592, 262, 82];
+  const TURNS = {2: -90, 3: 90, 4: -45, 5: 45, 6: -135, 7: 135, 8: 180, 19: 180, 21: -90, 22: 90, 24: 180, 25: -90, 26: 90, 28: 180, 65: -25, 66: 25}, MAP = [1592, 262, 82];
   function chart(g, D, S) {
     const [x, y, r] = MAP, face = P2.spr('kt-map', 'a', 200, 206, q => { q.translate(100, 98); q.beginPath(); q.arc(0, 6, r + 11, 0, TAU); q.fillStyle = 'rgba(30,22,70,.35)'; q.fill(); q.beginPath(); q.arc(0, 0, r + 11, 0, TAU); q.fillStyle = '#fff'; q.fill(); q.lineWidth = 5; q.strokeStyle = INK; q.stroke(); q.beginPath(); q.arc(0, 0, r - 12, 0, TAU); q.fillStyle = '#7be35f'; q.fill(); q.save(); q.clip(); q.fillStyle = '#69d653'; for (let i = -3; i < 4; i += 2) q.fillRect(-r, i * 22, r * 2, 22); q.restore(); q.lineWidth = 4; q.stroke(); });
     g.drawImage(face, x - 100, y - 98); const n = S.nav(); g.save(); g.beginPath(); g.arc(x, y, r - 14, 0, TAU); g.clip(); const back = n && n.icon === 'rear', turn = n && !back ? TURNS[n.icon] : null, L0 = turn == null ? 120 : 14 + Math.min(1, n.dist / 400) * 58, y0 = y + 26, p = []; for (let q = -30; q <= L0; q += 6) p.push([x, y0 - q]);
@@ -62,8 +62,8 @@
   }
   /* 条里右头的数和单位；rim 是快满时的金边 */
   const write = (g, s, x, u, col) => { P2.num(g, s, x, 610, 26, col, Object.assign({a: 'r'}, NUM)); P2.t(g, u, x + 5, 611, 17, '#d9d5f6', Object.assign({a: 'l'}, NUM)); }, rim = (g, x, w) => { P2.rr(g, x, 584, w, 48, 22); g.lineWidth = 5; g.strokeStyle = C.gold; g.stroke(); };
-  /* 成绩牌：开着时是用时和里程，停着时是这次用了多少电 */
-  const board = D => D.pw.id === 'use' && D.us.on ? (D.us.kind === 'charge' ? [['充进', D.us.sum + ' kWh', '#8ff0c8'], ['充了', D.us.time.replace(/ /g, ''), C.gold]] : [['用了', D.us.sum + ' kWh', C.gold], ['停了', D.us.time.replace(/ /g, ''), '#fff'], ['还能用', D.us.left.replace(/ /g, '') || '--', '#8ff0c8']]) : [['用时', P2.time(D.tripT).replace(/ /g, ''), C.gold], ['百公里', lap.best == null ? '--' : lap.best.toFixed(1) + ' 秒', '#8ff0c8'], ['本次', P2.n(D.trip, 1) + ' km', '#fff']];
+  /* 成绩牌：开着时是用时和里程，越野时是坡度，停着时是这次用了多少电 */
+  const board = D => D.pw.id === 'use' && D.us.on ? (D.us.kind === 'charge' ? [['充进', D.us.sum + ' kWh', '#8ff0c8'], ['充了', D.us.time.replace(/ /g, ''), C.gold]] : [['用了', D.us.sum + ' kWh', C.gold], ['测了', D.us.time.replace(/ /g, ''), '#fff'], ['还能用', D.us.left.replace(/ /g, '') || '--', '#8ff0c8']]) : D.off && D.pitch != null ? [['坡度', Math.round(D.pitchF) + '°', C.gold], ['侧倾', Math.round(D.rollF) + '°', '#8ff0c8'], ['本次', P2.n(D.trip, 1) + ' km', '#fff']] : [['用时', P2.time(D.tripT).replace(/ /g, ''), C.gold], ['百公里', lap.best == null ? '--' : lap.best.toFixed(1) + ' 秒', '#8ff0c8'], ['本次', P2.n(D.trip, 1) + ' km', '#fff']];
   const th = {
     name: '卡丁', tip: '道具格、氮气条和圈速', color: '#ff5d8f', window: {x: 612, y: 124, w: 680, h: 440}, wall: {pic: 'wall.webp', over: 0}, need: ['tilt', 'gps'],
     car: {box: BOX, look: {style: 'toon', outline: 2.6, outlineColor: INK, sky: '#ffffff', hor: '#fff2ea', gnd: '#c9d3ea', key: '#fffaf0', keyDir: [-.46, .77, .44], shadow: .6}, cam: {yaw: .42, pitch: .125, dist: 10, fov: 2 * Math.atan(BOX[3] / 2 / 1100), hor: (246 - BOX[1]) / BOX[3]}},
@@ -92,7 +92,7 @@
       /* 右上角：时间、用时、最快 */
       const R = 1482; plate(g, 1318, 156, 176, 164, 'rgba(42,34,80,.74)', 0); num(g, D.clock, R, 177, 29, '#fff', {a: 'r', line: null}); (/[一-龥]/.test(D.air) ? han : num)(g, D.air.replace(' °C', '°C'), 1330, 178, 19, '#cfe9ff', {a: 'l', max: 62, line: null}); board(D).concat([['总里程', P2.n(D.odo) + ' km', '#fff']]).forEach((q, i) => { const y = 212 + i * 29, en = !/[一-龥]/.test(q[1]); (en ? num : han)(g, q[1], R, y, en ? 18 : 21, q[2], {a: 'r', max: 96, line: null}); han(g, q[0], 1330, y, 19, '#d9d5f6', {a: 'l', max: 58, line: null}); });
       /* 圆地图下面：模式、四驱、动力方式 */
-      [[D.mode, C.pink, 1533, 92], [D.four, C.sky, 1610, 46], [D.hyb, MINT, 1668, 54]].forEach(q => tag(g, q[0] || '--', q[2], 384, q[3], q[1], '#fff', 19)); if (D.off || D.lockF || D.lockC || D.lockR) { [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((q, i) => { g.beginPath(); g.arc(1512 + i * 38, 420, 15, 0, TAU); g.fillStyle = q[1] ? C.gold : '#fff'; g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); P2.t(g, q[0], 1512 + i * 38, 421, 18, INK, HAN); }); if (D.pitch != null) han(g, '坡 ' + Math.round(D.pitchF) + '°  侧 ' + Math.round(D.rollF) + '°', 1616, 421, 19, '#fff', {a: 'l', max: 146}); }
+      [[D.mode, C.pink, 1533, 92], [D.four, C.sky, 1610, 46], [D.hyb, MINT, 1668, 54]].forEach(q => tag(g, q[0] || '--', q[2], 384, q[3], q[1], '#fff', 19)); if (D.locks.length && (D.off || D.four === '4L' || D.lockF || D.lockR)) D.locks.forEach((q, i, l) => tag(g, q[0], 1594 + (i - (l.length - 1) / 2) * 96, 421, 78, q[1] ? C.gold : 'rgba(42,34,80,.86)', q[1] ? INK : '#fff'));
       else if (D.over) tag(g, '超速', 1594, 421, 74, C.red); else if (D.acc.on) tag(g, '巡航 ' + (D.acc.set ? P2.n(D.acc.set) : ''), 1594, 421, 112, MINT); tag(g, 'km/h', 1610, 602, 70, INK, '#fff', 19);
       /* 挡位 */
       const G = D.gear || '-'; g.beginPath(); g.arc(1318, 510, 47, 0, TAU); g.fillStyle = 'rgba(30,22,70,.35)'; g.fill(); g.beginPath(); g.arc(1318, 504, 47, 0, TAU); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 5; g.strokeStyle = INK; g.stroke(); g.beginPath(); g.arc(1318, 504, 37, 0, TAU); g.fillStyle = GEAR[G] || C.steel; g.fill(); num(g, G, 1318, 507, 52); P2.arc(g, 1318, 504, 30, 300, 345, 5, 'rgba(255,255,255,.8)', 'round'); if (D.gearN) { g.beginPath(); g.arc(1354, 536, 17, 0, TAU); g.fillStyle = C.gold; g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); P2.t(g, D.gearN, 1354, 538, 23, INK, NUM); }

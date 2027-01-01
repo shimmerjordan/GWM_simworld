@@ -68,6 +68,9 @@ public final class SimMain {
         if (q == null) return;
         s.qnx(q);
         try { s.bus(new FakeBus()); } catch (java.io.IOException e) { System.err.println("假的总线没起来：" + e.getMessage()); }
+        s.keys(new FakeKeys());
+        // 上次直接关掉仿真器，不算问适配服务时出了事
+        new File(s.machine.dir, "app/keys.mark").delete();
         WebSim w = new WebSim(s, q, new File(home, "web"), caps);
         int got;
         try { got = w.start(port); }
@@ -84,8 +87,8 @@ public final class SimMain {
             if (first[0]) { c.guard.leaveSafeMode(); c.unlock("cluster"); c.unlock("hud"); }
             first[0] = false;
             c.foregroundOnly(false);
-            // 头一次读总线要停稳，仿真器里不用等
-            c.prefs.set("busGood", 3);
+            // 头一次读总线、问适配服务要停稳，仿真器里不用等
+            c.prefs.set("busGood", 3, "busGoodAsk", 3, "keysGood", 1);
             c.qnxLink(true);
             for (String out : new String[]{"cluster", "hud"}) {
                 Platform.Screen x = c.target(out);

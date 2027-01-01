@@ -30,8 +30,8 @@ public final class SimPlatform implements Platform {
         volatile List<Screen> screens = new ArrayList<>();
         volatile long skew, bootSkew;
         volatile int boot = 1, install = 1;
-        /** 车机系统的版本 */
-        volatile String build = "1553";
+        /** 车机的型号、系统的版本 */
+        volatile String model = "noch sa8155_v35_p02", build = "1553";
         volatile long bootAt = System.nanoTime();
         /** 下一次开窗直接失败 */
         public volatile boolean failOpen;
@@ -50,6 +50,10 @@ public final class SimPlatform implements Platform {
         public volatile int adb = 1;
         /** 假的车内总线在哪，空的就是没有 */
         public volatile List<String> bus = List.of();
+        /** 假的适配服务，没有就是 null */
+        public volatile Keys keys;
+        /** 去仓库取文件，只有测试里有 */
+        volatile com.cockpitlab.core.up.Fetch net;
         /** 读到叫这个名字的参数时一直不回来 */
         volatile String stuck = "";
         /** 应用自己的更新，只有测试里有 */
@@ -222,7 +226,11 @@ public final class SimPlatform implements Platform {
     @Override public String steerHeatFinish() { m.steerHeatFinished = true; return null; }
     @Override public String steerHeatDump() { return "仿真器里没有空调"; }
 
-    @Override public String qnx() { return m.qnx; }
+    @Override public String qnx() { return m.qnx == null ? "" : m.qnx; }
+    @Override public String model() { return m.model; }
+    @Override public String build() { return m.build; }
+    @Override public com.cockpitlab.core.up.Fetch net() { return m.net; }
+    @Override public Keys keys() { return m.keys; }
     @Override public List<String> bus() { return m.bus; }
     @Override public int adbPort() { return m.adb; }
 
@@ -247,7 +255,7 @@ public final class SimPlatform implements Platform {
     }
 
     @Override public void panic(String why) { m.onPanic.accept(why); }
-    @Override public String version() { return "0.6.1"; }
+    @Override public String version() { return "0.7.0"; }
     @Override public long wall() { return System.currentTimeMillis() + m.skew; }
     @Override public long up() { return (System.nanoTime() - m.bootAt) / 1000000 + m.skew - m.bootSkew + 60000; }
     @Override public String bootId() { return "boot-" + boot; }

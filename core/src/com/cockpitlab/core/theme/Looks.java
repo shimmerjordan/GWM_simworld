@@ -9,9 +9,9 @@ import java.util.Map;
 /** 网页画面有哪些主题和模板。名字和 web/js/center.js、web/js/templates.js 里的一样，测试会核对。 */
 public final class Looks {
     private static final String[] CLUSTER = {"titan", "出击", "rouge", "红夜", "rider", "夜骑", "coast", "海岸", "suit", "机甲舱", "grim", "黑堂", "kart", "卡丁", "block", "方块", "photo", "自选背景",
-            "offroad", "越野", "race", "赛道", "cat", "萌猫", "jade", "国风", "stock", "原厂加 3D"};
-    /** 0.6 删掉的主题换成最像的那套 */
-    private static final String[] GONE = {"mecha", "suit", "neon", "coast", "gt", "race", "retro", "offroad", "swiss", "stock"};
+            "offroad", "越野", "race", "赛道", "cat", "萌猫", "jade", "国风"};
+    /** 删掉的主题换成最像的那套：前五套是 0.6 删的，stock 是 0.7 删的 */
+    private static final String[] GONE = {"mecha", "suit", "neon", "coast", "gt", "race", "retro", "offroad", "swiss", "offroad", "stock", "offroad"};
     private static final String[] BOARD = {"", "只用主题", "video", "中间放视频", "navi", "导航", "music", "音乐歌词", "cams", "两侧影像", "trail", "越野数据", "scene", "大表盘", "cinema", "全屏视频", "bare", "只留车速", "own", "自己拼的"};
     private static final String[] HUD = {"clean", "清晰", "mini", "极简", "navi", "导航", "map", "地图", "lyric", "歌词", "trail", "越野", "race", "赛道", "mecha", "机甲", "cat", "萌猫", "jade", "国风", "own", "自己拼的"};
     /** 摆了地图画面的模板：投着它们的时候，离开应用不能收画面 */

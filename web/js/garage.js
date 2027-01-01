@@ -1,4 +1,4 @@
-/* 车型模板编辑页。只在电脑的仿真器里用。 */
+/* “做车模”那一页。只在电脑的仿真器里用。 */
 'use strict';
 const $ = s => document.querySelector(s), RAD = Math.PI / 180, esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const say = (t, bad) => { const e = $('#say'); e.textContent = t || ''; e.className = bad ? 'bad' : ''; };

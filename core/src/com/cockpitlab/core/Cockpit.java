@@ -2,6 +2,11 @@ package com.cockpitlab.core;
 
 import com.cockpitlab.core.cam.Cams;
 import com.cockpitlab.core.cap.Capture;
+import com.cockpitlab.core.car.CarFile;
+import com.cockpitlab.core.car.CarShelf;
+import com.cockpitlab.core.car.Rule;
+import com.cockpitlab.core.car.Track;
+import com.cockpitlab.core.car.What;
 import com.cockpitlab.core.demo.Demo;
 import com.cockpitlab.core.gfx.Gfx;
 import com.cockpitlab.core.gfx.Painter;
@@ -22,10 +27,13 @@ import com.cockpitlab.core.net.Reports;
 import com.cockpitlab.core.sig.Amap;
 import com.cockpitlab.core.sig.BusFeed;
 import com.cockpitlab.core.sig.Energy;
+import com.cockpitlab.core.sig.Hub;
+import com.cockpitlab.core.sig.KeyFeed;
 import com.cockpitlab.core.sig.Live;
 import com.cockpitlab.core.sig.Needs;
 import com.cockpitlab.core.sig.Pose;
 import com.cockpitlab.core.sig.QnxFeed;
+import com.cockpitlab.core.sig.QnxParser;
 import com.cockpitlab.core.sig.Sig;
 import com.cockpitlab.core.sig.SignalStore;
 import com.cockpitlab.core.sig.Song;
@@ -42,12 +50,15 @@ import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -78,9 +89,16 @@ public final class Cockpit {
     public final FileDesk desk;
     public final Reports reports = new Reports(this);
     public final Capture cap;
+    /** 车型配置：哪里的哪个数是什么，这款车的尺寸 */
+    public final CarShelf cars;
+    private volatile Track track;
+    /** 三处来源读到的数都交给它，由它定听谁的 */
+    private volatile Hub hub;
     public final QnxFeed qnxFeed;
     /** 转速和油门 */
     public final BusFeed bus;
+    /** 车窗、天窗、驾驶模式 */
+    public final KeyFeed keys;
     public final SteerHeat steerHeat;
     /** 高德发来的导航 */
     public final Amap amap;
@@ -137,6 +155,9 @@ public final class Cockpit {
         media = new MediaBox(new File(pf.dir(), "garage/media"), prefs);
         theme = themes.orDefault(prefs.str("theme", "rings"));
         pairing = new Pairing(prefs);
+        cars = new CarShelf(pf, prefs);
+        track = new Track(cars.now());
+        hub = new Hub(track, board);
         live = new Live(run);
         live.load(memory());
         energy.load(spent(), pf.up(), pf.wall());
@@ -155,6 +176,7 @@ public final class Cockpit {
         cap = new Capture(this);
         qnxFeed = new QnxFeed(this);
         bus = new BusFeed(this);
+        keys = new KeyFeed(this);
         steerHeat = new SteerHeat(this);
         amap = new Amap(guide);
         song = new Song(this, pf.dir());
@@ -167,6 +189,8 @@ public final class Cockpit {
         for (String f : guard.findings()) box.warn("保护", f);
         if (prefs.error() != null) box.warn("设置", prefs.error());
         for (String b : themes.broken()) box.warn("主题", b);
+        if (!car().none()) box.info("车型配置", car().name + "，" + car().id + " " + car().rev + (car().checked(pf.build()) ? "" : "，没在这版车机系统上核对过：" + pf.model() + " " + pf.build()));
+        shelf();
         cap.recover();
     }
 
@@ -188,6 +212,7 @@ public final class Cockpit {
         if (prefs.bool("qnxlink", pf.eager())) qnxLink(true); else qnxSource();
         Boolean read = busOn();
         if (read != null) if (read) bus.start(); else bus.off();
+        asking();
         pf.runUi(new Runnable() { @Override public void run() { uiThread = Thread.currentThread(); } });
         takeOver();
         spawn("cockpit-tick", new Runnable() { @Override public void run() { loop(); } });
@@ -208,6 +233,7 @@ public final class Cockpit {
         for (Guard.Out o : guard.all()) if (live(o)) stopOut(o.name, "应用退出");
         cams.stop();
         bus.stop();
+        keys.stop();
         if (qnxFeed.enabled()) qnxFeed.stop();
         if (carOn()) { pf.carLink(false); guard.end(Guard.LINK); }
         guard.quit();
@@ -254,6 +280,7 @@ public final class Cockpit {
     public void halt() {
         running = false;
         bus.kill();
+        keys.kill();
         qnxFeed.stop();
         cams.halt();
         cap.kill();
@@ -335,6 +362,9 @@ public final class Cockpit {
     private void second() {
         look();
         qnxFeed.tick();
+        keys.tick(pf.up());
+        shelf();
+        track.compare(pf.up());
         use(pf.up());
         pose.second(pf.up());
         amap.tick(pf.up());
@@ -378,13 +408,16 @@ public final class Cockpit {
     public void feed(Sig s, double v, String src, int prio) { feed(s, v, src, prio, pf.up()); }
 
     /** now 是这个值产生的时刻，不是收到的时刻 */
-    public void feed(Sig s, double v, String src, int prio, long now) {
+    public void feed(Sig s, double v, String src, int prio, long now) { feed(s, v, src, prio, now, false); }
+
+    /** own 见 {@link Live#give} */
+    private void feed(Sig s, double v, String src, int prio, long now, boolean own) {
         cap.fed(s, v, src);
         // 日志刚开始接，还不知道挡位：定位说的 0 先不算，等红灯也是 0
         if (s == Sig.SPEED && v < 1 && prio <= 5 && qnxFeed.waking()) return;
         if (!truth.put(s, v, src, prio, now)) return;
         sig.put(s, v, src, prio, now);
-        live.put(s.key, v, now);
+        live.give(s.key, v, now, own);
         if (s == Sig.SPEED) pose.moved(v, now);
         if (s == Sig.POWER) energy.power(v, live.at("amp"));
         if (s == Sig.ODO) live.trip(now, pf.wall());
@@ -406,21 +439,37 @@ public final class Cockpit {
             pf.runUi(() -> { if (sig.isDemo()) demo(false); });
     }
 
+    private static final Set<Sig> SLOW = EnumSet.of(Sig.SOC, Sig.FUEL, Sig.RANGE, Sig.COOLANT, Sig.OUT_TEMP, Sig.ODO, Sig.IGNITION);
+
+    /** 定下来的数从这里出去 */
+    private final Hub.Out board = new Hub.Out() {
+        /** 变得慢的那几样页面不看时间，只看说它的那一处还在不在：不是日志说的，要写明由总台来收回 */
+        @Override public void num(Sig s, double v, String src, long at) { feed(s, v, src, QnxParser.PRIO, at, SLOW.contains(s) && !src.startsWith(QnxParser.SRC)); }
+        @Override public void text(Sig s, String v, String src, long at) { feedText(s, v, src, QnxParser.PRIO, at); }
+        @Override public void live(String k, Object v, long at, boolean own) { live.give(k, v, at, own); }
+        @Override public void drop(String k) { unsay(k); live.drop(k); }
+        @Override public void none(String k, long at) { unsay(k); live.none(k, at); }
+    };
+
+    private void unsay(String k) {
+        Sig s = Sig.of(k);
+        if (s == null) return;
+        truth.drop(s);
+        if (!sig.isDemo()) sig.drop(s);
+        if (s == Sig.TURN) cams.turned(0, pf.up());
+    }
+
     private final Amap.Out guide = new Amap.Out() {
         @Override public void num(Sig s, double v) { feed(s, v, Amap.SRC, 5); }
         @Override public void text(Sig s, String v) { feedText(s, v, Amap.SRC, 5); }
         @Override public void json(String k, Object v) { live.json(k, v, pf.up()); }
         @Override public void state(String t) { source(Amap.SRC, t); }
-        @Override public void drop(String k) {
-            Sig s = Sig.of(k);
-            if (s != null) { truth.drop(s); if (!sig.isDemo()) sig.drop(s); }
-            live.drop(k);
-        }
+        @Override public void drop(String k) { unsay(k); live.drop(k); }
     };
 
-    /** 电耗一秒算一次。日志断了就收回，免得停在旧数上 */
+    /** 电耗一秒算一次。都断了就收回，免得停在旧数上 */
     private void use(long now) {
-        Map<String, Object> m = now - live.link() < 6000 ? energy.tick(live, now) : null;
+        Map<String, Object> m = now - live.pulse() < 6000 ? energy.tick(live, now) : null;
         if (m != null) live.json("use", m, now); else if (live.get("use") != null) live.drop("use");
     }
 
@@ -542,13 +591,89 @@ public final class Cockpit {
     }
 
     /** 读不读车内总线。这里没有总线就是 null */
-    public Boolean busOn() { return pf.bus().isEmpty() ? null : (Boolean) prefs.bool("bus", true); }
+    public Boolean busOn() { return busAt().isEmpty() ? null : (Boolean) prefs.bool("bus", true); }
+
+    /** 问不问适配服务。这里没有就是 null */
+    public Boolean keysOn() { return pf.keys() == null || car().keys.isEmpty() ? null : (Boolean) prefs.bool("keys", true); }
+
+    public void keys(boolean on) {
+        prefs.set("keys", on);
+        asking();
+    }
+
+    /** 开着就问，关着就说关着。这里没有，那一行也不留 */
+    private void asking() {
+        Boolean on = keysOn();
+        if (on == null) synchronized (sources) { sources.remove(KeyFeed.LABEL); }
+        else if (on) keys.start();
+        else keys.off();
+    }
 
     public void bus(boolean on) {
         prefs.set("bus", on);
         if (on) { bus.start(); return; }
         bus.off();
         source(BusFeed.LABEL, "已关掉");
+    }
+
+    // ------------------------------------------------------------ 车型配置
+
+    /** 正用着的那一份。来源在开始的时候拿一次，不要每行日志都来问 */
+    public CarFile car() { return cars.now(); }
+
+    /** 哪一份读不出来，记下来 */
+    private void shelf() { String s = cars.note(); if (!s.isEmpty()) box.warn("车型配置", s); }
+
+    /** 每条规则听到过什么。换了配置就是新的 */
+    public Track track() { return track; }
+
+    /** 换了配置就是新的。来源在开始的时候拿一次 */
+    public Hub hub() { return hub; }
+
+    /** 每样东西从哪几处来、各说多少，给“数据”页 */
+    public List<Object> heard() {
+        Hub h = hub;
+        List<Rule> used = new ArrayList<Rule>();
+        for (What w : What.values()) { Rule r = h.holds(w); if (r != null) used.add(r); }
+        return track.rows(used);
+    }
+
+    /** 车外日志的地址、总线的名字服务可能在哪：测试和模拟器自己定，真车听车型配置的 */
+    public String qnxAt() { String s = pf.qnx(); return s == null ? car().log : s.isEmpty() ? null : s; }
+    public List<String> busAt() { List<String> l = pf.bus(); return l != null ? l : car().servers; }
+
+    /** 换成另一份。在界面线程上 */
+    public void useCar(String id) throws IOException {
+        if (Boolean.FALSE.equals(truth.parked(pf.up()))) throw new IOException("停好车再换");
+        cars.use(id);
+        box.step("车型配置", "换成 " + car().name + "，" + car().id + " " + car().rev);
+        again();
+    }
+
+    /** 一条规则，车主对着仪表看过，说对还是不对。在界面线程上 */
+    public void sayCar(String mark, boolean ok) throws IOException {
+        Rule r = cars.say(mark, ok);
+        box.step("车型配置", "车主看过：" + r.what.name + "，" + r.from() + (ok ? "，对" : "，不对"));
+        again();
+    }
+
+    /** 以前读到的不算数，几处来源从头开始 */
+    private void again() {
+        boolean log = qnxFeed.enabled();
+        qnxFeed.stop();
+        bus.stop();
+        keys.stop();
+        track = new Track(car());
+        hub = new Hub(track, board);
+        for (String s : new String[]{QnxParser.SRC, BusFeed.SRC, KeyFeed.SRC}) dropSource(s);
+        live.wipe();
+        live.settings(web());
+        if (log) qnxFeed.start();
+        Boolean on = busOn();
+        if (Boolean.TRUE.equals(on)) bus.start();
+        // 这份配置里没有总线，那一行就不留着
+        if (on == null) synchronized (sources) { sources.remove(BusFeed.LABEL); }
+        asking();
     }
 
     // ------------------------------------------------------------ 谁要用数据
@@ -1050,6 +1175,8 @@ public final class Cockpit {
         m.put("mapNone", pf.mapNone());
         m.put("mapMessage", pf.mapNone() ? NO_MAP : mapMessage);
         m.put("mediaList", media.compact());
+        CarFile f = car();
+        if (!f.none()) m.put("spec", Json.map("name", f.brief, "shown", Arrays.<Object>asList(f.shown[0], f.shown[1]), "steer", f.steer, "base", f.base, "tyre", Arrays.<Object>asList(f.tyre[0], f.tyre[1]), "top", f.top));
         oemHud.fill(m, live.get("hudFw"), pf.up());
         return m;
     }
@@ -1323,10 +1450,12 @@ public final class Cockpit {
     public Map<String, Object> report() {
         Map<String, Object> m = state(), env = new LinkedHashMap<String, Object>();
         for (String k : new String[]{"pick.cluster", "pick.hud", "trust.cluster", "trust.hud", "lock.cluster", "lock.hud", "safe.cluster",
-                "safe.hud", "carlink", "qnxlink", "bus", "busGood", "busLock", "busExit", "lock.carlink", "overlay", "auto", "fgOnly", "clear.cluster", "clear.hud", "starts"}) if (prefs.raw(k) != null) env.put(k, prefs.raw(k));
+                "safe.hud", "carlink", "qnxlink", "bus", "keys", "busGood", "busLock", "busExit", "lock.carlink", "overlay", "auto", "fgOnly", "clear.cluster", "clear.hud", "starts"}) if (prefs.raw(k) != null) env.put(k, prefs.raw(k));
         Reports.hide(m);
         m.put("settings", env);
         m.put("bus", bus.facts());
+        m.put("keys", keys.facts());
+        m.put("spec", Json.map("model", pf.model(), "build", pf.build(), "checked", car().checked(pf.build()), "said", cars.told(), "heard", track.facts(pf.up())));
         m.put("energy", energy.facts(pf.up()));
         m.put("pose", pose.facts());
         m.put("last", past.facts());

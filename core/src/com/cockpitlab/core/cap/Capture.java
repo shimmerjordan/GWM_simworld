@@ -3,6 +3,8 @@ package com.cockpitlab.core.cap;
 import com.cockpitlab.core.Cockpit;
 import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.DebugApi;
+import com.cockpitlab.core.sig.BusFeed;
+import com.cockpitlab.core.sig.KeyFeed;
 import com.cockpitlab.core.sig.Sig;
 
 import java.io.BufferedOutputStream;
@@ -31,6 +33,7 @@ import java.util.zip.ZipOutputStream;
 /**
  * 采集：把做仿真要用的东西从车上读出来，打成一个包。全程只读。
  *
+ * 核对数据：照提示把每样东西开一次关一次，录日志、总线原文和适配服务的回答，用来弄清哪个数是什么。
  * 停车采集：一边照提示做动作一边录日志，安卓那边的参数同时在后台读；动作做完再读 QNX 的屏幕参数和配置。
  * 行车采集：只录，不用管它，GPS 车速一起记下来对照。
  * 补采：照一张清单再读几样，省得为了多看一个文件又装一次应用。
@@ -39,13 +42,13 @@ import java.util.zip.ZipOutputStream;
  */
 public final class Capture {
     public static final String IDLE = "idle", STEPS = "steps", DRIVE = "drive", READ = "read", PACK = "pack";
-    public static final String PARK = "park", EXTRA = "extra";
+    public static final String PARK = "park", CHECK = "check", EXTRA = "extra";
     /** 行车采集最长录这么久，忘了关也不会把存储写满 */
     private static final long DRIVE_MAX = 60 * 60000L;
     private static final long STEP_MAX = 12 * 60000L;
     private static final long NEED_FREE = 400L << 20;
-    /** 按下“做完了”以后再录这么一会儿，日志常常慢半拍 */
-    private static final long TAIL = 600, BOUNCE = 300;
+    /** 按下“做完了”以后再录这么一会儿，日志常常慢半拍。核对数据时还要等适配服务，它一秒才问一次 */
+    private static final long TAIL = 600, TAIL_CHECK = 2500, BOUNCE = 300;
 
     public interface Body { void write(Sheet s) throws Exception; }
 
@@ -127,6 +130,7 @@ public final class Capture {
     private final List<Result> results = new ArrayList<Result>();
     private final List<Object> marks = new ArrayList<Object>();
     private final Set<String> running = new LinkedHashSet<String>();
+    private final Map<String, String> answers = new LinkedHashMap<String, String>();
     private List<String> extra = new ArrayList<String>();
 
     public Capture(Cockpit c) {
@@ -153,9 +157,9 @@ public final class Capture {
     public synchronized String start(String m, List<String> list) {
         if (dead) return "应用正在退出";
         if (busy()) return "正在采集，先停掉这一次";
-        if (!m.equals(PARK) && !m.equals(DRIVE) && !m.equals(EXTRA)) return "没有这种采集";
+        if (!m.equals(PARK) && !m.equals(CHECK) && !m.equals(DRIVE) && !m.equals(EXTRA)) return "没有这种采集";
         if (Boolean.FALSE.equals(c.truth.parked(c.pf.up()))) return m.equals(DRIVE) ? "先停好、挂 P 挡，点了开始再上路" : "先停好、挂 P 挡再开始";
-        if (c.anyLive()) return "先停止投屏。要录的是原车本来的样子";
+        if (!m.equals(CHECK) && c.anyLive()) return "先停止投屏。要录的是原车本来的样子";
         if (done.getUsableSpace() < NEED_FREE) return "车机存储不够，至少要空出 400 MB";
         List<String> items = new ArrayList<String>();
         if (m.equals(EXTRA)) {
@@ -166,7 +170,7 @@ public final class Capture {
         }
         extra = items;
         mode = m;
-        phase = m.equals(PARK) ? STEPS : m.equals(DRIVE) ? DRIVE : READ;
+        phase = m.equals(PARK) || m.equals(CHECK) ? STEPS : m.equals(DRIVE) ? DRIVE : READ;
         stopping = noMore = false;
         save = true;
         step = 0;
@@ -176,6 +180,7 @@ public final class Capture {
         qnx = m.equals(EXTRA) ? "" : "正在登录 QNX";
         results.clear();
         marks.clear();
+        synchronized (answers) { answers.clear(); }
         startWall = c.pf.wall();
         startUp = c.pf.up();
         stepUp = startUp;
@@ -197,7 +202,11 @@ public final class Capture {
 
     private static String stamp(long wall) { return new SimpleDateFormat("MMdd_HHmmss", Locale.CHINA).format(new Date(wall)); }
 
-    public static String title(String m) { return m.equals(DRIVE) ? "行车采集" : m.equals(EXTRA) ? "补采" : "停车采集"; }
+    public static String title(String m) { return m.equals(DRIVE) ? "行车采集" : m.equals(EXTRA) ? "补采" : m.equals(CHECK) ? "核对数据" : "停车采集"; }
+
+    /** 现在照着哪一张单子做 */
+    private List<Steps.Step> plan() { return mode.equals(CHECK) ? Steps.check() : Steps.park(); }
+    public int steps() { return plan().size(); }
 
     /**
      * next 做完了，back 回上一步，skip 跳过，group 跳过这一组，read 剩下的动作都不做了，stop 停下并保存，cancel 不要了。
@@ -234,6 +243,15 @@ public final class Capture {
         t.put(Tape.FEED, s.key + " " + Math.round(v * 100) / 100.0 + " " + src);
     }
 
+    /** 适配服务答了一句。和上次一样的不记 */
+    public void answer(String key, String s) {
+        Tape t = tape;
+        if (t == null) return;
+        String now = s == null ? "没有" : s;
+        synchronized (answers) { if (now.equals(answers.get(key))) return; answers.put(key, now); }
+        t.put(Tape.KEY, key + " " + now);
+    }
+
     /** 应用要退了：停下来，录到的留在盘上，下次启动再打包 */
     public synchronized void kill() { dead = true; notifyAll(); }
 
@@ -260,7 +278,12 @@ public final class Capture {
         t.put(Tape.NOTE, "开始 " + mode + " " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.CHINA).format(new Date(c.pf.wall())));
         Closeable watch = null;
         Thread app = null;
+        // 总线的原文：核对数据时全录，行车时只录配置里写着的。车主关了总线就没有
+        boolean bus = mode.equals(CHECK) || mode.equals(DRIVE);
         try {
+            if (bus) c.bus.tape(new BusFeed.Tap() {
+                @Override public void frame(long up, int id, byte[] b, int len) { t.frame(up, id, b, len); }
+            }, mode.equals(CHECK));
             if (!mode.equals(EXTRA)) {
                 try { watch = c.pf.watch(t); } catch (Exception e) { t.put(Tape.NOTE, "盯不了安卓这边的变化：" + e); }
                 live = new Live();
@@ -272,9 +295,13 @@ public final class Capture {
                 app.start();
                 guide();
                 read(app);
+            } else if (mode.equals(CHECK)) {
+                guide();
+                last();
             } else if (mode.equals(DRIVE)) cruise();
             else more();
         } finally {
+            if (bus) c.bus.tape(null, false);
             Qnx q = live == null ? null : live.finish();
             if (q != null) q.close();
             if (watch != null) try { watch.close(); } catch (IOException e) { t.put(Tape.NOTE, "收尾时出错：" + e); }
@@ -295,7 +322,7 @@ public final class Capture {
 
     /** 带着用户一步一步做 */
     private void guide() {
-        List<Steps.Step> all = Steps.park();
+        List<Steps.Step> all = plan();
         int i = 0;
         while (i < all.size() && on()) {
             Steps.Step s = all.get(i);
@@ -318,7 +345,7 @@ public final class Capture {
                 }
                 settling = did != null && did.equals("next");
             }
-            if (settling) nap(TAIL);
+            if (settling) nap(mode.equals(CHECK) ? TAIL_CHECK : TAIL);
             if (did == null) did = "stop";
             tape.put(Tape.MARK, did + " " + s.id);
             synchronized (this) {
@@ -348,6 +375,15 @@ public final class Capture {
         long to = startUp + DRIVE_MAX;
         synchronized (this) { while (on() && c.pf.up() < to) pause(500); }
         if (on()) tape.put(Tape.NOTE, "录满 " + DRIVE_MAX / 60000 + " 分钟，自己停了");
+    }
+
+    /** 核对数据做完以后：只把 QNX 的全部日志倒一遍，开始以前写的也在里面 */
+    private void last() {
+        phase = READ;
+        Qnx q = live.finish();
+        if (on()) new QnxReader(q).log();
+        else if (q != null) q.close();
+        nowQnx = "";
     }
 
     /** 动作做完以后：读 QNX 的参数，再等安卓那边读完 */
@@ -385,7 +421,12 @@ public final class Capture {
                     wait = 2000;
                     qnx = "正在录 QNX 日志";
                     q.follow(new Qnx.Sink() {
-                        @Override public boolean line(String raw) { tape.raw(Tape.QNX, raw); return true; }
+                        @Override public boolean line(String raw) {
+                            tape.raw(Tape.QNX, raw);
+                            // 画面上的数照常走，几处说的还能互相对
+                            c.qnxFeed.lent(raw);
+                            return true;
+                        }
                     }, 10 * 60000L, 45000, k);
                 } catch (IOException e) {
                     if (q != null) q.close();
@@ -413,7 +454,7 @@ public final class Capture {
     }
 
     private Qnx connect(Qnx.Keep k) throws IOException {
-        String at = c.pf.qnx();
+        String at = c.qnxAt();
         int p = at.lastIndexOf(':');
         Qnx q = Qnx.open(at.substring(0, p), Integer.parseInt(at.substring(p + 1)), k);
         c.box.info("采集", "已登录 QNX");
@@ -586,14 +627,27 @@ public final class Capture {
             return q = connect(keep);
         }
 
-        void all() {
-            try {
-                link();
-            } catch (IOException e) {
+        private boolean linked() {
+            try { link(); return true; }
+            catch (IOException e) {
                 result(new Result("qnx/", "QNX 参数", false, why(e), 0, 0));
                 qnx = "QNX 没连上：" + why(e);
-                return;
+                return false;
             }
+        }
+
+        void log() {
+            if (!linked()) return;
+            try { cmd("qnx/slog2info.txt", "QNX 全部日志", "slog2info", 200, 60 << 20, null); }
+            finally {
+                if (q != null) q.close();
+                q = null;
+                settle();
+            }
+        }
+
+        void all() {
+            if (!linked()) return;
             qnx = "正在读 QNX 参数";
             try {
                 for (String l : BASIC) {
@@ -739,6 +793,10 @@ public final class Capture {
         }
         synchronized (this) { m.put("steps", new ArrayList<Object>(marks)); }
         m.put("items", items);
+        // 照哪一份配置读的，每条规则读到了什么，和别处的比过几次
+        m.put("track", c.track().facts(c.pf.up()));
+        Cockpit.Src s = c.sources().get(BusFeed.LABEL);
+        if (s != null) m.put("bus", Json.map("state", s.state, "facts", c.bus.facts()));
         if (!extra.isEmpty()) m.put("extra", extra);
         Tape t = tape;
         if (t != null) { m.put("lines", t.counts()); if (t.error() != null) m.put("tapeError", t.error()); }
@@ -853,7 +911,7 @@ public final class Capture {
         } catch (IOException e) { z.delete(); return "没有复制成：" + e.getMessage(); }
     }
 
-    public Steps.Step step() { return phase.equals(STEPS) ? Steps.park().get(step) : null; }
+    public Steps.Step step() { return phase.equals(STEPS) ? plan().get(step) : null; }
     public int stepIndex() { return step; }
     public boolean settling() { return settling; }
     /** 自动走的步骤还剩几秒 */
@@ -869,14 +927,32 @@ public final class Capture {
     public int lines(char type) { Tape t = tape; return t == null ? 0 : t.count(type); }
     public String lastLine() { Tape t = tape; return t == null ? "" : t.last(); }
 
+    /** 总线和适配服务各录到多少，没录到的写原因：要做十几分钟，缺了得一开始就知道。停车采集和补采不录它们 */
+    public List<String> others() {
+        List<String> l = new ArrayList<String>();
+        if (!mode.equals(CHECK) && !mode.equals(DRIVE) || tape == null) return l;
+        other(l, BusFeed.LABEL, lines(Tape.FRAME), " 条");
+        other(l, KeyFeed.LABEL, lines(Tape.KEY), " 句");
+        return l;
+    }
+
+    private void other(List<String> l, String name, int n, String unit) {
+        Cockpit.Src s = c.sources().get(name);
+        if (n > 0) l.add(name + "：已录 " + n + unit);
+        else if (s != null) l.add(name + NOT + (s.state.startsWith("正常") ? "正在接上" : s.state));
+    }
+
+    /** {@link #others} 里没录到的那些都带着它 */
+    public static final String NOT = "还没有录到：";
+
     public List<Result> results() { synchronized (results) { return new ArrayList<Result>(results); } }
 
     /** 给手机看的状态 */
     public Map<String, Object> state() {
         Map<String, Object> m = Json.map("phase", phase, "mode", mode, "title", mode.isEmpty() ? "" : title(mode), "elapsed", elapsed(), "said", said, "qnx", qnx, "adb", adb,
-                "nowApp", nowApp, "nowQnx", nowQnx, "qnxLines", lines(Tape.QNX), "last", lastLine(), "skipped", skipped(), "speed", c.truth.get(Sig.SPEED, c.pf.up()) != null);
+                "nowApp", nowApp, "nowQnx", nowQnx, "qnxLines", lines(Tape.QNX), "others", new ArrayList<Object>(others()), "last", lastLine(), "skipped", skipped(), "speed", c.truth.get(Sig.SPEED, c.pf.up()) != null, "tell", c.reports.state());
         Steps.Step s = step();
-        if (s != null) m.put("step", Json.map("i", step + 1, "n", Steps.park().size(), "id", s.id, "group", s.group, "text", s.text, "hint", s.hint, "auto", s.auto > 0, "left", left(), "settling", settling));
+        if (s != null) m.put("step", Json.map("i", step + 1, "n", steps(), "id", s.id, "group", s.group, "text", s.text, "hint", s.hint, "auto", s.auto > 0, "left", left(), "settling", settling));
         List<Object> r = new ArrayList<Object>(), p = new ArrayList<Object>();
         List<Result> all = results();
         int ok = 0;

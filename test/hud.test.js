@@ -114,6 +114,13 @@ function silent() {
   Live.demo(false); Live.fix = null; clock += 1e6; Live.apply({now: clock, link: 0, v: {}, clear: true, set: {}});
   for (let i = 0; i < 20; i++) { clock += 100; Live.frame(); }
 }
+test('读不到日志的车：总线和适配服务给的数照样显示，它们也断了就收掉', () => {
+  Live.demo(false); Live.fix = null; clock += 1e6;
+  Live.apply({now: clock, link: 0, beat: clock, clear: true, set: {}, v: {soc: [55, clock - 60000, 1], mode: ['标准', clock - 100], speed: [42, clock - 100, 1]}}); Live.frame();
+  assert.equal(Live.get('soc'), 55); assert.equal(Live.get('speed'), 42); assert.equal(Live.get('mode'), null); assert.ok(Live.D.live);
+  clock += 7000; Live.frame();
+  assert.equal(Live.get('soc'), null); assert.equal(Live.get('speed'), null); assert.ok(!Live.D.live);
+});
 const park = (use, fix) => drive(Object.assign({}, noNav, {speed: 0, gear: 'P', rpm: 0, eng: 0, use}, fix));
 const GO = {
   油电都在用: {rpm: 1850, eng: 2, output: 32, power: 18.4}, 发动机停着: {rpm: 0, eng: 0, output: 12, power: 26.3}, 转得慢: {rpm: 850, eng: 2, output: 5, power: 3}, 地板油: {rpm: 5200, eng: 2, output: 100, power: 118},
@@ -146,13 +153,13 @@ test('数在变时，每一位都在原地', () => {
   }
 });
 
-test('纯电只写两个数，没有空着的转速；车上没给转速的，不写推算的', () => {
+test('纯电只写两个数，没有空着的转速；车上没给转速的，不写', () => {
   for (const [w, h, s, skin] of sizes()) {
     drive({hyb: 1, rpm: 0, eng: 0, output: 9, power: 13});
     const t = all(power(w, h, s, skin)); assert.ok(/输出/.test(t) && /\b9\b/.test(t) && /13/.test(t) && !/rpm|转速/.test(t), t);
   }
   drive({rpm: null, eng: 2, output: 30, power: 5}); for (let i = 0; i < 40; i++) { clock += 100; Live.frame(); }
-  assert.ok(Live.D.rpmEst > 0, '这一条要在能推算时查'); assert.ok(!/rpm|转速/.test(all(power(380, 29, 'bar'))));
+  assert.equal(Live.D.rpm, null); assert.ok(!/rpm|转速/.test(all(power(380, 29, 'bar'))));
 });
 
 test('停在 P 挡看用电，充电时看充了多少', () => {

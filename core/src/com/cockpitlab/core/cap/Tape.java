@@ -13,8 +13,9 @@ import java.util.Map;
  * 每行是“类型 毫秒 内容”，毫秒从开始采集算起。直接写普通文本，每秒落一次文件、每五秒落一次盘，车机突然断电最多丢几秒。
  */
 public final class Tape implements Closeable {
-    /** Q=QNX 日志，M=步骤，P=车辆属性，S=设置，B=广播，D=显示屏，G=定位等应用自己的数据，L=安卓日志，N=采集自己的话 */
-    public static final char QNX = 'Q', MARK = 'M', PROP = 'P', SET = 'S', CAST = 'B', DISPLAY = 'D', FEED = 'G', LOGCAT = 'L', NOTE = 'N';
+    /** Q=QNX 日志，C=总线报文，K=适配服务的回答，M=步骤，P=车辆属性，S=设置，B=广播，D=显示屏，G=定位等应用自己的数据，L=安卓日志，N=采集自己的话 */
+    public static final char QNX = 'Q', FRAME = 'C', KEY = 'K', MARK = 'M', PROP = 'P', SET = 'S', CAST = 'B', DISPLAY = 'D', FEED = 'G', LOGCAT = 'L', NOTE = 'N';
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
     /** 一条时间线最多这么大。行车一小时约五六十兆 */
     private static final long MAX = 220L << 20;
 
@@ -42,10 +43,19 @@ public final class Tape implements Closeable {
     /** 从 QNX 按单字节读来的一行 */
     public void raw(char type, String line) { add(type, Mask.raw(line)); }
 
-    private synchronized void add(char type, String raw) {
+    /** 总线上的一条：“111 0a1b…”，编号和内容都是十六进制。up 是收到它的时刻。像车架号的字，读总线的那边已经涂掉了 */
+    public void frame(long up, int at, byte[] b, int n) {
+        StringBuilder s = new StringBuilder(4 + n * 2).append(Integer.toHexString(at)).append(' ');
+        for (int i = 0; i < n; i++) s.append(HEX[b[i] >> 4 & 15]).append(HEX[b[i] & 15]);
+        add(Math.max(0, up - zero), FRAME, s.toString());
+    }
+
+    private void add(char type, String raw) { add(ms(), type, raw); }
+
+    private synchronized void add(long ms, char type, String raw) {
         if (closed || error != null) return;
         if (raw.length() > 4000) raw = raw.substring(0, 4000);
-        byte[] b = (type + " " + ms() + " " + raw.replace('\n', ' ').replace('\r', ' ') + "\n").getBytes(Qnx.LATIN);
+        byte[] b = (type + " " + ms + " " + raw.replace('\n', ' ').replace('\r', ' ') + "\n").getBytes(Qnx.LATIN);
         try {
             if (size + b.length > MAX) { error = "时间线太长，后面的没有记"; return; }
             out.write(b);

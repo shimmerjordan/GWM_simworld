@@ -313,9 +313,9 @@ abstract class CamPane {
             web = Pages.make(app, new Object() {
                 private long told;
                 @JavascriptInterface public String pull(double after) {
-                    long link = c.live.link();
+                    long at = c.live.pulse();
                     String s = c.live.diff((long) after, SystemClock.elapsedRealtime(), told);
-                    if (!s.isEmpty()) told = link;
+                    if (!s.isEmpty()) told = at;
                     return s;
                 }
                 @JavascriptInterface public void log(String s) { c.box.warn("画面", "悬浮窗：" + s); }

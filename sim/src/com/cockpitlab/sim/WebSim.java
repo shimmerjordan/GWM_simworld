@@ -55,6 +55,7 @@ public final class WebSim implements HttpServer.Handler {
         this.caps = caps;
         car = new VirtualCar(qnx);
         if (sim.bus != null) sim.bus.car = car::bus;
+        if (sim.keys != null) sim.keys.car = car::key;
         sim.machine.a11yReady = true;
         sim.machine.onSteerHeat = finger -> { car.heat(); return null; };
     }
@@ -232,18 +233,18 @@ public final class WebSim implements HttpServer.Handler {
     /** 应用给画面的数据，有变化马上推。应用重启后自动接上新的 */
     private void live(long after, OutputStream out) throws IOException, InterruptedException {
         Live l = null;
-        long link = 0, beat = System.nanoTime();
+        long told = 0, beat = System.nanoTime();
         while (true) {
             Cockpit c = sim.app();
             if (c == null) { Thread.sleep(50); if (System.nanoTime() - beat > 1e9) { beat = System.nanoTime(); say(out, ":\n\n"); } continue; }
-            if (c.live != l) { if (l != null) after = 0; l = c.live; link = 0; }
+            if (c.live != l) { if (l != null) after = 0; l = c.live; told = 0; }
             l.await(after, 15);
             long now = c.pf.up();
-            String s = l.diff(after, now, link);
+            String s = l.diff(after, now, told);
             if (s.isEmpty()) { if (System.nanoTime() - beat > 1e9) { beat = System.nanoTime(); say(out, ":\n\n"); } continue; }
             Map<String, Object> m = Json.parseObj(s);
             after = (long) Json.num(m, "seq", 0);
-            link = (long) Json.num(m, "link", 0);
+            told = (long) Math.max(Json.num(m, "link", 0), Json.num(m, "beat", 0));
             beat = System.nanoTime();
             say(out, "data: " + s + "\n\n");
             Thread.sleep(6);
@@ -290,6 +291,8 @@ public final class WebSim implements HttpServer.Handler {
             case "crash" -> sim.crash("仿真：应用突然没了");
             case "reboot" -> sim.reboot("仿真：车机重启");
             case "jam" -> sim.machine.jam((int) Json.num(m, "display", -1));
+            // 适配服务的毛病，写法见 FakeKeys.fault
+            case "keys" -> keys(Json.str(m, "fault", ""));
             // 手指在小窗上拖、点
             case "paneMove" -> { if (sim.platform() != null) sim.platform().eyes.moved(Json.str(m, "where", ""), (int) Json.num(m, "x", 0), (int) Json.num(m, "y", 0)); }
             case "paneClose" -> { if (sim.platform() != null) sim.platform().eyes.closed(Json.str(m, "where", "")); }
@@ -315,6 +318,7 @@ public final class WebSim implements HttpServer.Handler {
                 if (f == null) throw new Halt(404, "没有这个采集");
                 // 定位、导航、音乐、总线上的数都是虚拟车编的，重放时不能混进来
                 bus("none");
+                keys("none");
                 synchronized (car) {
                     replay = new Replay(qnx, f, Json.num(m, "from", 0), (k, v, src) -> { Cockpit c = sim.app(); if (c != null) c.feed(k, v, src, 5); });
                     Cockpit c = sim.app();
@@ -344,11 +348,23 @@ public final class WebSim implements HttpServer.Handler {
         });
     }
 
-    private void stopReplay() { Replay r = replay; replay = null; if (r != null) { r.stop = true; bus(""); car.again(); } }
+    private void stopReplay() { Replay r = replay; replay = null; if (r != null) { r.stop = true; bus(""); keys(""); car.again(); } }
 
+    /** 换一种毛病，马上重新接，不用等它自己再试 */
     private void bus(String how) {
         FakeBus b = sim.bus;
-        if (b != null) b.frames = b.signals = how;
+        Cockpit c = sim.app();
+        if (b == null || b.frames.equals(how)) return;
+        b.frames = b.signals = how;
+        if (c != null) c.pf.runUi(() -> { if (c.busOn()) { c.bus.stop(); c.bus.start(); } });
+    }
+
+    private void keys(String fault) {
+        FakeKeys k = sim.keys;
+        Cockpit c = sim.app();
+        if (k == null || k.fault.equals(fault)) return;
+        k.fault = fault;
+        if (c != null) c.pf.runUi(() -> { if (Boolean.TRUE.equals(c.keysOn())) { c.keys.stop(); c.keys.start(); } });
     }
 
     private List<Object> caps() {

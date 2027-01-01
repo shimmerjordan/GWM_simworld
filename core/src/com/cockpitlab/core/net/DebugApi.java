@@ -120,6 +120,9 @@ public final class DebugApi implements HttpServer.Handler {
         else if (what.equals("delete")) {
             File f = c.files.resolve("captures", Json.str(m, "name", ""), false);
             bad = f.isFile() && c.cap.delete(f) ? null : "没有这个包";
+        } else if (what.equals("tell")) {
+            c.reports.act(Json.map("what", "采集", "text", Json.str(m, "text", ""), "pack", Json.str(m, "name", "")));
+            bad = null;
         } else bad = c.cap.act(what);
         if (bad != null) throw new Halt(409, bad);
         r.json(c.cap.state());

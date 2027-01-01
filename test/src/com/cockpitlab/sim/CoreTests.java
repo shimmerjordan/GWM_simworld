@@ -200,17 +200,17 @@ final class CoreTests {
             });
             g.test("原厂动力表的指针：出力、回收、无效、没动时保持", () -> {
                 Map<Sig, Double> got = new java.util.EnumMap<>(Sig.class);
-                QnxParser p = new QnxParser();
-                QnxParser.Sink sink = new QnxParser.Sink() {
+                Logs p = new Logs();
+                Logs.Sink sink = new Logs.Sink() {
                     @Override public void num(Sig sig, double v) { got.put(sig, v); }
                     @Override public void text(Sig sig, String v) { }
                 };
                 String a = "Dec 29 18:32:27.612 GAUGE.684106 GAUGE 0 ProcessNewEnergy energyPre.PowerPointer ", b = " energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent 94 energyPre.DriveHabit 100";
                 // 缓冲里的旧值先记着，连上以后再报
                 p.feed(a + 105 + b, 1000, true, sink);
-                yes(!got.containsKey(Sig.OUTPUT), "把缓冲里的旧值当成刚来的");
+                yes(got.isEmpty(), "还没看完就报了");
+                p.caughtUp(1000, sink);
                 eq(94.0, got.get(Sig.SOC));
-                p.keepAlive(sink);
                 eq(5.0, got.get(Sig.OUTPUT));
                 for (int[] q : new int[][]{{111, 11}, {28, -72}, {100, 0}, {200, 100}, {0, -100}}) {
                     p.feed(a + q[0] + b, 1000, false, sink);
@@ -219,19 +219,19 @@ final class CoreTests {
                 // 充电时写 61438，是无效
                 got.clear();
                 p.feed(a + 61438 + b, 1000, false, sink);
-                p.keepAlive(sink);
+                p.keepAlive(1000, sink);
                 yes(!got.containsKey(Sig.OUTPUT), "无效的也报了");
                 eq(94.0, got.get(Sig.SOC));
                 p.feed(a + 103 + b, 1000, false, sink);
-                p.reset();
+                p.reset(sink);
                 got.clear();
-                p.keepAlive(sink);
+                p.keepAlive(1000, sink);
                 yes(got.isEmpty(), "重连后还留着旧值");
             });
             g.test("QNX 实车日志解析：油量、电量、车速、功率、9AT挡位、续航、里程", () -> {
                 SignalStore s = new SignalStore();
-                QnxParser p = new QnxParser();
-                QnxParser.Sink sink = new QnxParser.Sink() {
+                Logs p = new Logs();
+                Logs.Sink sink = new Logs.Sink() {
                     @Override public void num(Sig sig, double v) { s.put(sig, v, QnxParser.SRC, QnxParser.PRIO, 5000); }
                     @Override public void text(Sig sig, String v) { s.putText(sig, v, QnxParser.SRC, QnxParser.PRIO, 5000); }
                 };
@@ -242,6 +242,8 @@ final class CoreTests {
                 p.feed("Dec 29 18:31:11.537 GAUGE.684106 GAUGE 0 ProcessNewEnergy energyPre.PowerPointer 100 energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent 94", 5000, true, sink);
                 p.feed("Dec 29 18:30:43.255 HMI.471110 HMI 0 [AlwaysOnCtrl.cpp][1216] TC dte 533", 5000, true, sink);
                 p.feed("Dec 29 18:31:29.267 PRO.1654907 PRO 0 broadcast 7012373,0 12680.700000 ;", 5000, true, sink);
+                p.caughtUp(5000, sink);
+                yes(s.last(Sig.SPEED) == null, "看完了也不能算");
                 near(73.3, s.num(Sig.FUEL, 5000), 0.01);
                 near(94.0, s.num(Sig.SOC, 5000), 0.01);
                 near(533.0, s.num(Sig.RANGE, 5000), 0.01);
@@ -267,11 +269,11 @@ final class CoreTests {
                 near(363.75 * -4.8 / 1000.0, s.num(Sig.POWER, 5000), 0.05);
 
                 // 安全红线：keepAlive 绝不给行驶中的非零车速续命
-                QnxParser.Sink late = new QnxParser.Sink() {
+                Logs.Sink late = new Logs.Sink() {
                     @Override public void num(Sig sig, double v) { s.put(sig, v, QnxParser.SRC, QnxParser.PRIO, 9000); }
                     @Override public void text(Sig sig, String v) { s.putText(sig, v, QnxParser.SRC, QnxParser.PRIO, 9000); }
                 };
-                p.keepAlive(late);
+                p.keepAlive(1000, late);
                 yes(Double.isNaN(s.num(Sig.SPEED, 9000)), "行驶中非零车速不该被 keepAlive 续命");
                 near(73.3, s.num(Sig.FUEL, 9000), 0.01);
                 near(94.0, s.num(Sig.SOC, 9000), 0.01);

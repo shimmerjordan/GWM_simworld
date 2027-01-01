@@ -34,20 +34,22 @@ import static com.cockpitlab.sim.T.*;
 /** 实时数据这一路：日志的时刻、解析、给网页的数据表、页面接口、浏览器仿真器。日志样本都是实车上的原话。 */
 final class LiveTests {
     /** 收下解析结果，值和时刻都记 */
-    static class Got implements QnxParser.Sink {
+    static class Got implements Logs.Sink {
         final Map<String, Object> v = new TreeMap<>();
         final List<String> all = new ArrayList<>();
         @Override public void num(Sig s, double x) { live(s.key, x); }
         @Override public void text(Sig s, String x) { json(s.key, x); }
         @Override public void live(String k, double x) { json(k, x); }
         @Override public void json(String k, Object x) { v.put(k, x); all.add(k + "=" + x); }
+        @Override public void drop(String k) { v.remove(k); }
+        @Override public void none(String k) { v.remove(k); }
     }
 
     private static String avas(String s) { return "Dec 29 18:31:15.557                avasSvr.1757312                 slog      0  [signalAdapter][243]" + s; }
     private static String pro(String s) { return "Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast " + s + " ;  "; }
     private static String clst(String s) { return "Dec 29 18:31:07.283                    CLST.471108                 CLST      0  [ADASCANSignalLogHandle][5427]ADAS CAN signale name: " + s; }
     private static String avm(String s) { return "Dec 29 18:31:06.120               vt_avm.380992..0                 slog      0  " + s; }
-    private static final String LESS = "slog2info -b PRO,CLST,GAUGE,HUD,SAFETY,vt_avm", MORE = LESS + ",avasSvr",
+    private static final String LESS = "slog2info -b PRO,CLST,GAUGE,HUD,SAFETY,vt_avm", MORE = LESS + ",avasSvr", AGAIN = "slog2info -b PRO",
             STOOD = "[writeData][358][AVAS-OTHER]receive mode:2, gear:0, speed:0.000, speedValid:1, engineRuning:1, power mode:2, powermodValid:1";
     private static double speed(Sim s) { return s.app().truth.num(Sig.SPEED, s.app().pf.up()); }
     private static String door(int fl, int fr, int rl, int rr, int t) {
@@ -63,7 +65,7 @@ final class LiveTests {
             "Dec 29 19:44:24.082                    CLST.471108                 CLST      0  [BroadcastDriveMode4L][378]ClusterBaseServer: nDriveMode = 12",
             "Dec 29 18:30:43.246                    CLST.471108                 CLST      0  [BroadcastTripComputer][769]TC data: 0, 77056, 65535, 58, 0, 1, 65535, 44, 533, 1, 1, 74, 8, 103, 65535, 65535",
             "Dec 29 18:31:09.376                    CLST.471108                 CLST      0  [onTurnLampBroadcast][196]TurnLamp left:0, right:1",
-            "Dec 29 18:31:08.976                     HUD.684108                  HUD*     0  ADAS pilot data received. LeftColor:0, RightColor:0, AccStatus:3, AccSpeedStatus:1, AccSpeed:30, TjaIcaStatus:0, TjaIcaAngle:0, Tjaicaicu3state:0, BSDRightRearWarning:0, BSDLeftRearWarning:1",
+            "Dec 29 18:31:08.976                     HUD.684108                  HUD*     0  ADAS pilot data received. LeftColor:0, RightColor:0, AccStatus:2, AccSpeedStatus:2, AccSpeed:87, TjaIcaStatus:1, TjaIcaAngle:0, Tjaicaicu3state:0, BSDRightRearWarning:0, BSDLeftRearWarning:1",
             "Dec 29 19:44:01.622                     HUD.684108                  HUD      0  Broadcast settings to HMI. DisplaySwitch:1, DriverDisplaySwitch:0, NaviDisplaySwitch:1, PhoneDisplaySwitch:0, RotationLevel:9, HeightLevel:9",
             "Dec 29 18:31:10.069                   GAUGE.684106                GAUGE*     0  ProcessSpeedo speedo.VehSpdCalculated 19 speedo.VehSpdMax 2600 speedo.VehSpdUnit 0 speedo.VehRunningSts 0 speedo.RedDispaly 0 speedo.VehSpdReal 62 speedo.VehSpdAnalog 19",
             "Dec 29 18:33:02.400                    CLST.471108                 CLST      0  [BroadcastODO][443]ClusterBaseServer: ODO value = 12681, uints = 0, valid = 0, hev_value = 10824",
@@ -138,64 +140,66 @@ final class LiveTests {
             });
             g.test("日志解析：每扇门各认各的，不报机盖", () -> {
                 String[] key = {"dFL", "dFR", "dRL", "dRR", "dT"}, avas = {"BCM1_DrvDoorSts", "BCM1_PassengerDoorSts", "BCM1_LRDoorSts", "BCM1_RRDoorSts", "BCM1_TrunkSts"};
-                // 总线那一行：四个门隔一个数排一个，尾门不在里面
+                // PRO 那一行：四个门隔一个数排一个，尾门不在里面。车上只开过左前门，别的三扇先不给画面
                 for (int i = 0; i < 4; i++) {
-                    QnxParser p = new QnxParser();
+                    Logs p = new Logs();
                     Got o = new Got();
                     int[] d = new int[8];
                     d[i * 2] = 1;
                     StringBuilder b = new StringBuilder("65578,0");
                     for (int x : d) b.append(' ').append(x);
                     yes(p.feed(pro(b + " -1"), 2000, false, o), "没认出第 " + i + " 扇门");
-                    for (int k = 0; k < 4; k++) eq(k == i ? 1.0 : 0.0, o.v.get(key[k]));
-                    yes(!o.v.containsKey("dT"), "这一行里没有尾门");
-                    p.feed(avas("EPB value:0"), 9000, false, o);
-                    yes(!o.v.containsKey("dH"), "报了机盖");
+                    eq("{dFL=" + (i == 0 ? 1.0 : 0.0) + "}", o.v.toString());
                 }
-                // 环视、低速提示音两个程序也各写一遍，三处说的要一样
+                // 环视的程序五扇都写。低速提示音的程序一扇一行，也只对过左前门
                 for (int i = 0; i < 5; i++) {
-                    QnxParser p = new QnxParser();
+                    Logs p = new Logs();
                     Got o = new Got();
                     p.feed(door(i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0, i == 3 ? 1 : 0, i == 4 ? 1 : 0), 2000, false, o);
                     for (int k = 0; k < 5; k++) eq(k == i ? 1.0 : 0.0, o.v.get(key[k]));
                     Got one = new Got();
-                    yes(new QnxParser().feed(avas(avas[i] + " value:1"), 2000, false, one), avas[i] + " 没认出来");
-                    eq("{" + key[i] + "=1.0}", one.v.toString());
-                    p.feed(avas(avas[i] + " value:0"), 2100, false, o);
+                    yes(new Logs().feed(avas(avas[i] + " value:1"), 2000, false, one), avas[i] + " 没认出来");
+                    eq(i == 0 ? "{dFL=1.0}" : "{}", one.v.toString());
+                    p.feed(door(0, 0, 0, 0, 0), 2100, false, o);
                     eq(0.0, o.v.get(key[i]));
                     yes(!o.v.containsKey("dH"), "报了机盖");
                 }
                 // 日志断在半行：一个都不改
                 Got o = new Got();
-                yes(!new QnxParser().feed("Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast 65578,0 1 0 0", 2000, false, o), "半行也认了");
+                yes(!new Logs().feed("Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast 65578,0 1 0 0", 2000, false, o), "半行也认了");
                 eq("{}", o.v.toString());
             });
             g.test("行车电脑：本次的里程、用时、油耗、均速，长期的和眼下的油耗，没有数的不报", () -> {
                 Got o = new Got();
+                Logs p = new Logs();
                 String t = "Dec 29 18:30:43.246                    CLST.471108                 CLST      0  [BroadcastTripComputer][769]TC data: ";
-                new QnxParser().feed(t + "0, 77060, 65535, 58, 28, 1, 65535, 44, 533, 0, 13, 75, 43, 101, 65535, 65535", 1000, false, o);
-                eq("{ev=101.0, fuelAvg=5.8, fuelIdle=1.0, fuelNow=2.8, range=533.0, speedAvg=44.0, tripFuel=-1.0, tripKm=0.0, tripMin=13.0, tripV=-1.0}", o.v.toString());
-                o = new Got();
-                new QnxParser().feed(t + "426, 77486, 68, 58, 142, 0, 52, 44, 490, 2, 7, 76, 1, 88, 65535, 65535", 1000, false, o);
+                p.feed(t + "0, 77060, 65535, 58, 28, 1, 65535, 44, 533, 0, 13, 75, 43, 101, 65535, 65535", 1000, false, o);
+                eq("{ev=101.0, fuelAvg=5.8, fuelIdle=1.0, fuelNow=2.8, range=533.0, speedAvg=44.0, tripKm=0.0, tripMin=13.0}", o.v.toString());
+                p.feed(t + "426, 77486, 68, 58, 142, 0, 52, 44, 490, 2, 7, 76, 1, 88, 65535, 65535", 3000, false, o);
                 eq("{ev=88.0, fuelAvg=5.8, fuelIdle=0.0, fuelNow=14.2, range=490.0, speedAvg=44.0, tripFuel=6.8, tripKm=42.6, tripMin=127.0, tripV=52.0}", o.v.toString());
-                o = new Got();
-                new QnxParser().feed(t + "0, 77060, 65535, 65535, 65535, 0, 65535, 65535, 533, 0, 13, 75, 43, 101, 65535, 65535", 1000, false, o);
-                eq("{ev=101.0, range=533.0, tripFuel=-1.0, tripKm=0.0, tripMin=13.0, tripV=-1.0}", o.v.toString());
-                // 断在半行的不要
-                o = new Got();
-                new QnxParser().feed(t + "426, 77486, 68, 58, 142, 0, 52, 44, 490, 2, 1", 1000, false, o);
-                eq("{range=490.0}", o.v.toString());
+                // 又没有数了：原来的收回，不留着
+                p.feed(t + "0, 77060, 65535, 65535, 65535, 0, 65535, 65535, 533, 0, 13, 75, 43, 101, 65535, 65535", 5000, false, o);
+                eq("{ev=101.0, fuelIdle=0.0, range=533.0, tripKm=0.0, tripMin=13.0}", o.v.toString());
+                // 断在半行：后面还有数的才是完整的，断口上那个不要
+                for (String[] s : new String[][]{{"426, 77486, 68, 58, 142, 0, 52, 44, 490, 2, 1", "{fuelAvg=5.8, fuelIdle=0.0, fuelNow=14.2, range=490.0, speedAvg=44.0, tripFuel=6.8, tripKm=42.6, tripV=52.0}"},
+                        {"426, 77486, 68, 58, 142, 0, 52, 44, 49", "{fuelAvg=5.8, fuelIdle=0.0, fuelNow=14.2, speedAvg=44.0, tripFuel=6.8, tripKm=42.6, tripV=52.0}"}, {"42", "{}"}}) {
+                    o = new Got();
+                    new Logs().feed(t + s[0], 1000, false, o);
+                    eq(s[1], o.v.toString());
+                }
             });
-            g.test("四个轮子的轮速：两个程序都写，历史和离谱的不要", () -> {
+            g.test("四个轮子的轮速：先听 PRO 的，它停了再听另一个；历史和离谱的不要", () -> {
                 String[] name = {"ABS1_FLWheelSpd", "ABS1_FRWheelSpd", "ABS2_RLWheelSpd", "ABS2_RRWheelSpd"};
                 for (int i = 0; i < 4; i++) {
                     Got o = new Got();
-                    QnxParser p = new QnxParser();
+                    Logs p = new Logs();
                     yes(p.feed(pro((65544 + i) + ",133 10.462500 133 0"), 1000, false, o), "轮速没认出来");
                     eq("{w" + i + "=10.4625}", o.v.toString());
                     yes(p.feed(avas(name[i] + " value:9.900000"), 1100, false, o), name[i] + " 没认出来");
+                    eq("{w" + i + "=10.4625}", o.v.toString());
+                    p.feed(avas(name[i] + " value:9.900000"), 2300, false, o);
                     eq("{w" + i + "=9.9}", o.v.toString());
-                    p.feed(pro((65544 + i) + ",133 0.056250 133 0"), 1200, false, o);
+                    p.feed(pro((65544 + i) + ",133 0.056250 133 0"), 2400, false, o);
                     eq("{w" + i + "=0.0}", o.v.toString());
                     o = new Got();
                     p.feed(pro((65544 + i) + ",133 10.462500 133 0"), 1000, true, o);
@@ -204,18 +208,16 @@ final class LiveTests {
                     eq("{}", o.v.toString());
                 }
             });
-            g.test("转速只认实时全局数值，不收历史、无效值和状态位", () -> {
-                QnxParser p = new QnxParser();
+            g.test("日志里没有转速：看着像的那个编号和仪表对不上，不收", () -> {
+                Logs p = new Logs();
                 Got o = new Got();
                 p.feed(pro("65566,0 959.25"), 1000, true, o);
-                for (String line : new String[]{"65566,0 -1", "65566,0 8192", "65566,0 123 bad", "65566,1 800", "4915229,0 2"})
-                    p.feed(pro(line), 1001, false, o);
-                eq(null, o.v.get("rpm"));
+                p.caughtUp(1000, o);
                 p.feed(pro("65566,0 959.25"), 1002, false, o);
-                eq(959.25, o.v.get("rpm"));
+                eq("{}", o.v.toString());
             });
             g.test("日志解析：方向、胎压、模式、HUD 开关", () -> {
-                QnxParser p = new QnxParser();
+                Logs p = new Logs();
                 Got o = new Got();
                 p.feed(pro("4194329,0 7.500000"), 1000, false, o);
                 p.feed(avas("CSA2_SteerWheelAngSign value:1"), 1010, false, o);
@@ -224,7 +226,7 @@ final class LiveTests {
                 eq(7.5, o.v.get("steer"));
                 for (String s : SAMPLES) p.feed(s, 9000, false, o);
                 eq(222.0, o.v.get("tp0"));
-                eq(17.0, o.v.get("tt0"));
+                eq(7.0, o.v.get("tt0"));
                 eq("4h", o.v.get("mode"));
                 eq(103.0, o.v.get("ev"));
                 eq(533.0, o.v.get("range"));
@@ -244,24 +246,25 @@ final class LiveTests {
                 eq(0.0, o.v.get("evLamp"));
             });
             g.test("日志解析：1230实车驾驶模式全表、加热空调与环视、安全指示灯", () -> {
-                QnxParser p = new QnxParser();
+                Logs p = new Logs();
                 Got o = new Got();
-                // 4H / 2H / 雪地 / 泥地 / 沙地 / 4L 四路来源一致
+                // 4H / 2H / 雪地 / 泥地 / 沙地 / 4L。头尾两列是按下去要换的，中间是换好了的
                 int[][] modes = {{10, 28, 6, 23}, {15, 29, 8, 24}, {12, 2, 12, 5}, {11, 3, 5, 6}, {13, 4, 7, 7}, {0, 5, 9, 8}};
                 String[] names = {"std", "4h", "snow", "mud", "sand", "low"};
                 for (int i = 0; i < names.length; i++) {
+                    long at = 1000 + i * 5000;
                     o.v.clear();
-                    p.feed(pro("3866646,0 " + modes[i][0]), 1000, false, o);
-                    eq(names[i], o.v.get("mode"));
+                    p.feed(pro("3866646,0 " + modes[i][0]), at, false, o);
+                    eq("{modeAsk=" + names[i] + "}", o.v.toString());
                     o.v.clear();
-                    p.feed(pro("5505045,0 " + modes[i][1]), 1010, false, o);
+                    p.feed("Dec 30 16:36:05.159                    CLST.467011                 CLST      0  [BroadcastDriveMode4L][378]ClusterBaseServer: nDriveMode = " + modes[i][2], at + 10, false, o);
+                    yes(!o.v.containsKey("mode"), "还没换好就报了 " + o.v);
+                    p.feed(pro("5505045,0 " + modes[i][1]), at + 200, false, o);
                     eq(names[i], o.v.get("mode"));
-                    o.v.clear();
-                    p.feed("Dec 30 16:36:05.159                    CLST.467011                 CLST      0  [BroadcastDriveMode4L][378]ClusterBaseServer: nDriveMode = " + modes[i][2], 1020, false, o);
-                    eq(names[i], o.v.get("mode"));
-                    o.v.clear();
-                    p.feed("Dec 30 16:36:05.350                     HUD.655435                  HUD      0  Drive mode received. DriveMode, before:23, current:" + modes[i][3], 1030, false, o);
-                    eq(names[i], o.v.get("mode"));
+                    // 抬头显示也写一遍，没有 PRO 的时候听它的
+                    Got hud = new Got();
+                    new Logs().feed("Dec 30 16:36:05.350                     HUD.655435                  HUD      0  Drive mode received. DriveMode, before:23, current:" + modes[i][3], at, false, hud);
+                    eq("{mode=" + names[i] + "}", hud.v.toString());
                 }
                 // 方向盘加热与前后空调
                 p.feed(pro("4194331,0 1"), 2000, false, o);
@@ -306,7 +309,7 @@ final class LiveTests {
                 eq(3.0, o.v.get("turn"));
             });
             g.test("转向灯：灯泡一亮一灭，还原成开着没有", () -> {
-                QnxParser p = new QnxParser();
+                Logs p = new Logs();
                 Got o = new Got();
                 long t = 10000;
                 for (int i = 0; i < 6; i++, t += 710) {
@@ -321,9 +324,9 @@ final class LiveTests {
                 eq(0.0, o.v.get("turn"));
             });
             g.test("只读几份日志：方向盘往哪边、刹车、挡位、电源都还有；不知道往哪边就不报", () -> {
-                QnxParser p = new QnxParser();
+                Logs p = new Logs();
                 Got o = new Got();
-                p.forget();
+                p.again();
                 p.feed(pro("4194329,0 37.500000"), 1000, false, o);
                 yes(!o.v.containsKey("steer"), "不知道左右就报了 " + o.v);
                 p.feed(clst("SteerWheelAngSign, value: 1"), 1010, false, o);
@@ -342,56 +345,61 @@ final class LiveTests {
                 yes(!o.v.containsKey("tgt") && !o.v.containsKey("lane"), "还在报周围的车");
             });
             g.test("刚接上：旧日志里最后是 0 才算停着，没有挡位不报 0，P 挡在跑就重新认", () -> {
-                QnxParser p = new QnxParser();
+                Logs p = new Logs();
                 Got o = new Got();
-                p.forget();
                 // 一份接一份来的，写得最晚的才算
-                p.feed(pro("65537,0 0.000000"), 1000, true, o);
-                p.feed("Dec 29 18:31:05.557                avasSvr.1757312                 slog      0  [signalAdapter][243]ESP_FD2_VehSpd value:12.5", 1000, true, o);
-                p.caughtUp(1000, o);
-                yes(!o.v.containsKey("speed") && !p.settled(), "没有挡位也报了 0 " + o.v);
-                p.feed(avm("[VTHMI_SetVehclGearSts][3618]5"), 1000, true, o);
-                p.caughtUp(1000, o);
-                eq(0.0, o.v.get("speed"));
-                yes(!p.settled(), "还不知道电源");
-                p.feed(avm("[signalAdapter][1032]PEPS2_SysPowerMod value:2"), 1000, true, o);
-                p.caughtUp(1000, o);
-                yes(p.settled() && !p.calm(2000) && p.calm(4500), "该有准信了");
+                String[] was = {pro("65537,0 0.000000"), "Dec 29 18:31:05.557                avasSvr.1757312                 slog      0  [signalAdapter][243]ESP_FD2_VehSpd value:12.5",
+                        avm("[VTHMI_SetVehclGearSts][3618]5"), avm("[signalAdapter][1032]PEPS2_SysPowerMod value:2")};
+                for (int n = 2; n <= 4; n++) {
+                    p.again();
+                    o.v.clear();
+                    for (int i = 0; i < n; i++) p.feed(was[i], 1000, true, o);
+                    eq("{}", o.v.toString());
+                    p.caughtUp(1000, o);
+                    eq(n == 2 ? null : 0.0, o.v.get("speed"));
+                    yes(p.hub.settled() == (n == 4), "挡位、车速、电源知道了 " + n + " 样");
+                }
+                yes(!p.hub.calm(2000) && p.hub.calm(4500), "刚换过挡");
                 // 断了再接：挡位重新听，没有挡位的 0 不报，跑起来的照报
-                p.forget();
+                p.again();
                 o.v.clear();
                 p.feed(pro("65537,0 0.000000"), 9000, false, o);
-                p.keepAlive(o);
+                p.keepAlive(1000, o);
                 yes(!o.v.containsKey("speed") && !o.v.containsKey("gear"), "没有准信就报了 " + o.v);
                 p.feed(pro("65537,0 2.400000"), 9500, false, o);
                 eq(2.4, o.v.get("speed"));
                 // 实在等不到挡位，有什么算什么
-                p.settled(true);
+                p.hub.settled(true);
                 p.feed(pro("65537,0 0.000000"), 9900, false, o);
                 eq(0.0, o.v.get("speed"));
                 // P 挡跑到 20：换挡那一行漏了，等它再说一遍
                 p.feed(pro("4259857,0 0"), 10000, false, o);
-                p.feed(pro("65537,0 20.000000"), 10500, false, o);
+                p.feed(pro("65537,0 20.000000"), 11000, false, o);
+                eq("P", o.v.get("gear"));
+                p.feed(pro("65537,0 20.000000"), 12000, false, o);
                 o.v.clear();
-                p.keepAlive(o);
-                yes(!p.settled() && !o.v.containsKey("gear"), "还当它是 P 挡 " + o.v);
-                p.feed("Dec 29 18:30:20.257                avasSvr.1757312                 slog      0  [writeData][358][AVAS-OTHER]receive mode:2, gear:5, speed:20.000, speedValid:1, engineRuning:1, power mode:2, powermodValid:1", 10600, false, o);
-                yes(p.settled() && "D".equals(o.v.get("gear")), "说过一遍还不认 " + o.v);
+                p.keepAlive(12100, o);
+                yes(!p.hub.settled() && !o.v.containsKey("gear"), "还当它是 P 挡 " + o.v);
+                p.feed("Dec 29 18:30:20.257                avasSvr.1757312                 slog      0  [writeData][358][AVAS-OTHER]receive mode:2, gear:5, speed:20.000, speedValid:1, engineRuning:1, power mode:2, powermodValid:1", 12200, false, o);
+                yes(p.hub.settled() && "D".equals(o.v.get("gear")), "说过一遍还不认 " + o.v);
             });
-            g.test("车速：先到的那路优先，断了换另一路，历史的不算", () -> {
-                QnxParser p = new QnxParser();
+            g.test("车速：先听 PRO 的，它停了 0.4 秒换另一个程序，又说了就换回来；历史的不算", () -> {
+                Logs p = new Logs();
                 Got o = new Got();
-                yes(!p.feed(avas("ESP_FD2_VehSpd value:23.4"), 1000, true, o) && !o.v.containsKey("speed"), "历史里的车速不能用");
-                p.feed(avas("ESP_FD2_VehSpd value:23.4"), 2000, false, o);
-                p.feed(pro("3342356,0 22.0"), 2030, false, o);
-                eq(23.4, o.v.get("speed"));
-                p.feed(pro("3342356,0 25.5"), 2500, false, o);
+                p.feed(pro("4259857,0 5"), 1000, true, o);
+                p.feed(avas("ESP_FD2_VehSpd value:23.4"), 1000, true, o);
+                p.caughtUp(1000, o);
+                eq("{gear=D}", o.v.toString());
+                p.feed(pro("3342356,0 22.0"), 2000, false, o);
+                p.feed(avas("ESP_FD2_VehSpd value:23.4"), 2030, false, o);
+                eq(22.0, o.v.get("speed"));
+                p.feed(avas("ESP_FD2_VehSpd value:25.5"), 2500, false, o);
                 eq(25.5, o.v.get("speed"));
-                p.feed(avas("ESP_FD2_VehSpd value:0.1"), 2600, false, o);
+                p.feed(pro("3342356,0 0.1"), 2600, false, o);
                 eq(0.0, o.v.get("speed"));
             });
             g.test("残缺、乱七八糟的日志不出错", () -> {
-                QnxParser p = new QnxParser();
+                Logs p = new Logs();
                 LogClock c = new LogClock();
                 Live l = new Live("x");
                 Got o = new Got() {
@@ -414,6 +422,12 @@ final class LiveTests {
                 l.put("a", Double.NaN, 1);
                 l.put("a", Double.POSITIVE_INFINITY, 1);
                 eq(null, l.get("a"));
+            });
+            g.test("只有编号不一样的几行：头一次见到的用不上，后面的照样各认各的", () -> {
+                Logs p = new Logs();
+                Got o = new Got();
+                for (int id : new int[]{99, 61, 38, 84, 99, 62}) p.feed("Dec 30 16:36:40.500                  SAFETY.340023               SAFETY      0  [setTTStatus][3460]SafetyApplication::setTTStatus, TT id = " + id + ", StatusPre = 0, StatusCurr = 1", 1000, false, o);
+                eq("{blink=1.0, evLamp=1.0, lockR=1.0, ready=1.0, turn=2.0}", new TreeMap<>(o.v).toString());
             });
             g.test("积压的旧车速不能盖掉新的定位车速", () -> {
                 com.cockpitlab.core.sig.SignalStore t = new com.cockpitlab.core.sig.SignalStore();
@@ -453,6 +467,14 @@ final class LiveTests {
                 l.alive(5000);
                 eq("", l.diff(seq, 5000, 4500));
                 yes(!l.diff(seq, 5000, 3000).isEmpty(), "心跳没送出去");
+                // 日志断了，总线或者适配服务还在说话：心跳照样送，由它们管的数还算数，日志来的不算
+                l.give("steer", 30.0, 5000, true);
+                l.put("range", 400, 5000);
+                l.beat(20000);
+                m = Json.parseObj(l.diff((long) Json.num(Json.parseObj(l.diff(0, 5000, 0)), "seq", 0), 20000, 5000));
+                eq("5000 20000", (long) Json.num(m, "link", 0) + " " + (long) Json.num(m, "beat", 0));
+                eq(20000L, l.pulse());
+                yes(l.holds("steer", 21000, 3000) && !l.holds("range", 21000, 3000) && !l.holds("steer", 24000, 3000), "还算不算数弄错了");
                 l.settings(Json.map("theme", "cat"));
                 m = Json.parseObj(l.diff(seq, 5000, 5000));
                 eq("cat", Json.obj(m.get("set")).get("theme"));
@@ -622,7 +644,7 @@ final class LiveTests {
                     Sim s = linked(f);
                     await("油量、电量、挡杆都有了", 4000, () -> s.app().live.get("soc") != null && s.app().live.get("gear") != null);
                     await("跟着读", 3000, () -> f.ran.contains(MORE + " -W"));
-                    eq(List.of("uname -a", MORE, MORE + " -W"), f.ran);
+                    eq(List.of("uname -a", MORE, AGAIN, MORE + " -W"), f.ran);
                     // 每 30 秒那一行来了，挡位、车速、电源都有了准信：不再看话最多的那一份
                     Thread.sleep(3200);
                     f.log("avasSvr.1753217", "slog", STOOD);
@@ -642,15 +664,16 @@ final class LiveTests {
                     File dir = tmp();
                     f.log("avasSvr.1753217", "slog", STOOD);
                     Sim s = linked(f, dir, "1600");
-                    await("跟着读", 4000, () -> f.ran.size() > 2);
+                    await("跟着读", 4000, () -> f.ran.contains(MORE + " -W"));
                     f.log("PRO.1654907", "PRO", "broadcast 4259857,0 5 ;  ");
                     for (int i = 0; i < 80; i++) { f.log("avasSvr.1753217", "slog", "[signalAdapter][222]ESP_FD2_VehSpd value:40.500000"); f.log("CLST.471108", "CLST", "SIM_ONLY alive"); Thread.sleep(50); }
                     eq(40.5, speed(s));
-                    eq(List.of("uname -a", MORE, MORE + " -W"), f.ran);
+                    eq(List.of("uname -a", MORE, AGAIN, MORE + " -W"), f.ran);
+                    eq("正常，这台车机的系统版本还没核对过", s.app().sources().get(QnxFeed.LABEL).state);
                     f.log("PRO.1654907", "PRO", "broadcast 65537,0 41.000000 ;  ");
                     f.log("CLST.471108", "CLST", "SIM_ONLY alive");
                     await("换成少的几份", 3000, () -> f.ran.contains(LESS + " -W"));
-                    await("记下了", 2000, () -> "1600".equals(s.app().prefs.str("logSpeed", "")));
+                    await("记下了", 2000, () -> "1600 tank400-hi4t-2024".equals(s.app().prefs.str("logSpeed", "")));
                     s.quit();
                     f.wipe();
                     f.ran.clear();
@@ -692,7 +715,7 @@ final class LiveTests {
                     f.replay(ago + "                    PRO.1654907                  PRO      0  broadcast 65537,0 44.500000 ;  ", false);
                     Sim s = linked(f);
                     boolean old = how.equals("old");
-                    await("跟着读", 3000, () -> f.ran.size() > 2);
+                    await("跟着读", 3000, () -> f.ran.contains(MORE + " -W"));
                     List<Double> seen = new ArrayList<>();
                     for (long to = System.nanoTime() + 11_000_000_000L * SLOW; System.nanoTime() < to && (old ? seen.size() < 20 : speed(s) != 21.5 || !f.ran.contains("slog2info -W")); Thread.sleep(50)) {
                         f.log("PRO.1654907", "PRO", "broadcast 65537,0 21.500000 ;  ");
@@ -719,7 +742,7 @@ final class LiveTests {
                     if (boot) f.replay("Jan 01 08:00:02.367                 vt_avm.380992               vt_avm      0  vt_avm slog register SUCCESS", false);
                     f.log("PRO.1654907", "PRO", "broadcast 65537,0 0.000000 ;  ");
                     Sim s = linked(f);
-                    await("跟着读", 4000, () -> f.ran.size() > 2);
+                    await("跟着读", 4000, () -> f.ran.contains(MORE + " -W"));
                     f.skew = now;
                     long from = System.nanoTime();
                     List<String> seen = new ArrayList<>();
@@ -780,6 +803,118 @@ final class LiveTests {
                     await("接着挑", 3000, () -> f.ran.size() > n && f.ran.get(f.ran.size() - 1).equals(LESS + " -W"));
                     eq("", says(s, "这次改成跟全部的日志"));
                     eq("", says(s, "断了"));
+                    eq(1, f.logins());
+                    s.quit();
+                }
+            });
+            g.test("采集的时候日志照常读：采集读到一行借一行；它断了就收起来，采完自己再接", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    f.log("avasSvr.1753217", "slog", STOOD);
+                    f.log("vt_avm.380992..0", "slog", "[VTHMI_SetVehclDoorSts][3178]DriverDoorSts:1,LHRDoorSts:0,PsngrDoorSts:0,RHRDoorSts:0,TrunkDoorSts:0");
+                    Sim s = linked(f);
+                    Cockpit c = s.app();
+                    await("连上了", 5000, () -> "正常".equals(c.sources().get(QnxFeed.LABEL).state) && Long.valueOf(1).equals(c.live.get("dFL")));
+                    c.qnxFeed.pause(true);
+                    eq("正在采集，采完再连", c.sources().get(QnxFeed.LABEL).state);
+                    await("让出登录", 4000, () -> f.logins() == 0);
+                    // 采集自己登录，跟着读全部的
+                    boolean[] go = {true};
+                    Qnx q = Qnx.open("127.0.0.1", f.port(), on);
+                    Thread cap = new Thread(() -> {
+                        try { q.follow(l -> { c.qnxFeed.lent(l); return true; }, 60000, 45000, () -> go[0]); } catch (IOException e) { /* 下面看得出来 */ }
+                    });
+                    cap.start();
+                    await("跟着读", 3000, () -> f.ran.get(f.ran.size() - 1).equals("slog2info -W"));
+                    Thread.sleep(300);
+                    f.log("eth.1", "slog", "SIM_ONLY other");
+                    Thread.sleep(200);
+                    eq("正在采集，采完再连", c.sources().get(QnxFeed.LABEL).state);
+                    f.log("PRO.1654907", "PRO", "broadcast 4259857,0 5 ;  ");
+                    f.log("PRO.1654907", "PRO", "broadcast 65537,0 21.500000 ;  ");
+                    await("车速照常", 2000, () -> speed(s) == 21.5 && "D".equals(c.truth.text(Sig.GEAR, c.pf.up())));
+                    eq("正在采集，日志照常读", c.sources().get(QnxFeed.LABEL).state);
+                    eq(1L, c.live.get("dFL"));
+                    // 叫停的那一下断在半截的一行，数不全
+                    c.qnxFeed.lent("Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast 65537,0 2^C");
+                    eq(21.5, speed(s));
+                    f.log("PRO.1654907", "PRO", "broadcast 65537,0 0.000000 ;  ");
+                    long from = System.nanoTime(), link = c.live.link();
+                    while (System.nanoTime() - from < 2_600_000_000L) { f.log("PRO.1654907", "PRO", "broadcast 3276821,133 0.010000 ;  "); Thread.sleep(200); }
+                    yes(speed(s) == 0 && c.live.link() > link + 2000, "停着没有续 " + speed(s));
+                    eq(1, f.logins());
+                    // 采集那边断了
+                    go[0] = false;
+                    cap.join(8000);
+                    q.close();
+                    s.machine.advance(6000);
+                    await("收起来", 3000, () -> "正在采集，采完再连".equals(c.sources().get(QnxFeed.LABEL).state));
+                    // 这时候关的门，采完重新接，旧日志里有
+                    f.log("vt_avm.380992..0", "slog", "[VTHMI_SetVehclDoorSts][3178]DriverDoorSts:0,LHRDoorSts:0,PsngrDoorSts:0,RHRDoorSts:0,TrunkDoorSts:0");
+                    Thread.sleep(300);
+                    eq(1L, c.live.get("dFL"));
+                    eq(0, f.logins());
+                    c.qnxFeed.pause(false);
+                    await("自己接上", 5000, () -> Long.valueOf(0).equals(c.live.get("dFL")) && "正常".equals(c.sources().get(QnxFeed.LABEL).state));
+                    eq("D", c.truth.text(Sig.GEAR, c.pf.up()));
+                    c.qnxFeed.lent("Dec 29 18:31:07.260                    PRO.1654907                  PRO      0  broadcast 65537,0 77.000000 ;  ");
+                    yes(speed(s) != 77, "没在采集也收");
+                    s.quit();
+                }
+            });
+            g.test("PRO 重起过：跟着读的看不到它，二十秒听不见就重看一遍旧日志，登录不断", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    f.late = true;
+                    f.log("avasSvr.1753217", "slog", STOOD);
+                    f.log("CLST.471108", "CLST", "SIM_ONLY alive");
+                    f.log("vt_avm.380992..0", "slog", "[signalAdapter][1032]PEPS2_SysPowerMod value:2");
+                    Sim s = linked(f);
+                    Cockpit c = s.app();
+                    await("连上了", 5000, () -> f.ran.contains(LESS + " -W") && "P".equals(c.truth.text(Sig.GEAR, c.pf.up())));
+                    f.log("PRO.77", "PRO", "broadcast 4259857,0 5 ;  ");
+                    for (int i = 0; i < 10; i++) { f.log("CLST.471108", "CLST", "SIM_ONLY alive"); Thread.sleep(50); }
+                    eq("P", c.truth.text(Sig.GEAR, c.pf.up()));
+                    int ran = f.ran.size();
+                    // 两边的钟一起拨快
+                    f.skew += 21000;
+                    s.machine.advance(21000);
+                    await("重新听到挡位", 4000, () -> { f.log("CLST.471108", "CLST", "SIM_ONLY alive"); return "D".equals(c.truth.text(Sig.GEAR, c.pf.up())); });
+                    eq(List.of(MORE, AGAIN), f.ran.subList(ran, ran + 2));
+                    eq("", says(s, "断了"));
+                    eq(1, f.logins());
+                    s.quit();
+                }
+            });
+            g.test("换车型配置：马上照新的读。没写平时跟哪几个程序，就跟全部的；没有挡位可听，等够四十秒也算数", () -> {
+                try (FakeQnx f = new FakeQnx(0, false)) {
+                    File dir = tmp(), cars = new File(dir, "app/cars");
+                    yes(cars.mkdirs(), "建不了 " + cars);
+                    Files.writeString(new File(cars, "my-car.json").toPath(), Json.write(Json.map("format", 1, "id", "my-car", "name", "试车", "lines",
+                            List.of(Json.map("what", "speed", "prog", "DASH", "line", "speed now {v}"), Json.map("what", "epb", "prog", "DASH", "line", "hand brake {v}")))));
+                    Sim s = linked(f, dir);
+                    Cockpit c = s.app();
+                    await("连上了", 5000, () -> "P".equals(c.truth.text(Sig.GEAR, c.pf.up())) && f.ran.contains(MORE + " -W"));
+                    f.log("DASH.1", "DASH", "hand brake 1");
+                    int ran = f.ran.size();
+                    c.onUi(() -> { c.useCar("my-car"); return null; });
+                    yes(c.truth.text(Sig.GEAR, c.pf.up()) == null && c.live.get("soc") == null, "上一份读到的还在");
+                    await("跟全部的", 6000, () -> f.ran.get(f.ran.size() - 1).equals("slog2info -W"));
+                    eq(List.of("uname -a", "slog2info", "slog2info -W"), f.ran.subList(ran, f.ran.size()));
+                    eq(1L, c.live.get("epb"));
+                    eq("正常，这台车机的系统版本还没核对过", c.sources().get(QnxFeed.LABEL).state);
+                    f.log("PRO.1654907", "PRO", "broadcast 4259857,0 5 ;  ");
+                    f.log("DASH.1", "DASH", "speed now 33");
+                    await("车速", 2000, () -> speed(s) == 33);
+                    yes(c.truth.text(Sig.GEAR, c.pf.up()) == null, "还在照上一份读");
+                    f.log("DASH.1", "DASH", "speed now 0");
+                    Thread.sleep(300);
+                    eq(33.0, speed(s));
+                    f.skew += 41000;
+                    s.machine.advance(41000);
+                    await("等够了", 3000, () -> { f.log("DASH.1", "DASH", "speed now 0"); return speed(s) == 0; });
+                    // 换回来
+                    c.onUi(() -> { c.useCar("tank400-hi4t-2024"); return null; });
+                    await("又照原来的读", 6000, () -> "D".equals(c.truth.text(Sig.GEAR, c.pf.up())));
+                    eq(null, c.live.get("epb"));
                     eq(1, f.logins());
                     s.quit();
                 }
@@ -926,7 +1061,7 @@ final class LiveTests {
             });
             g.test("后起的程序看不到：听不见就重新接，越等越久", () -> {
                 String p = pro("4194329,0 7.500000"), a = clst("EPB, value: 0"), x = "Dec 29 18:31:10.197                     HMI.471110                  HMI      0  x";
-                QnxFeed.Ears e = new QnxFeed.Ears(0);
+                QnxFeed.Ears e = new QnxFeed.Ears(0, List.of("PRO", "CLST"));
                 for (int t = 100; t < 100000; t += 100) yes(!e.deaf(t % 200 == 0 ? p : a, t), "都在说话也重接 " + t);
                 // PRO 不说了：20 秒后重接一次，再过 40 秒、80 秒
                 List<Integer> at = new ArrayList<>();
@@ -1013,9 +1148,10 @@ final class LiveTests {
                     }
                 }
             });
-            g.test("日志卡住：车速改用定位的，积压的旧车速不顶替；放开后接回来", () -> {
+            g.test("日志卡住：车速先用定位的，几秒后改听总线，积压的旧车速不顶替；放开后接回来", () -> {
                 doit(at, "{\"do\":\"cut\",\"on\":true}");
-                T.await("换成定位的车速", 6000, () -> "定位".equals(from(s)));
+                T.await("不用日志的车速", 6000, () -> List.of("定位", "总线").contains(from(s)));
+                T.await("换成总线的车速", 12000, () -> "总线".equals(from(s)));
                 doit(at, "{\"do\":\"cut\",\"on\":false}");
                 T.await("日志接回来", 15000, () -> QnxParser.SRC.equals(from(s)));
             });

@@ -301,7 +301,7 @@ def navi(c, q, me):
 
 def can(c, q, me):
     """车内总线：停好车才头一次去读，读到转速和油门；关了开关就断开"""
-    src = lambda: c.get('/api/state')['sources'].get('内部总线', '')
+    src = lambda: c.get('/api/state')['sources'].get('车内总线', '')
     page = cluster(c)
     q.gear('P')
     q.say('rpm', 1500)

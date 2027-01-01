@@ -51,7 +51,7 @@ test('动力表自己选：混动看转速和电功率，纯电看电功率，�
   // 混动：发动机停了又转，两样的位置都不换。转速五十一格
   d = on(Object.assign({}, run, {hyb: 2, rpm: 1310}), 3);
   assert.equal(both(d), 'rpm+power');
-  assert.deepEqual([d.rp.text, d.el.text, d.ot.text, d.rp.real], ['1300', '22', '35', true]);
+  assert.deepEqual([d.rp.text, d.el.text, d.ot.text], ['1300', '22', '35']);
   d = on(Object.assign({}, run, {hyb: 2, rpm: 0, eng: 0, power: -12, output: -18}), 8);
   assert.equal(both(d), 'rpm+power');
   assert.deepEqual([d.rp.text, d.el.text, d.ot.text], ['0', '-12', '-18']);
@@ -63,12 +63,68 @@ test('动力表自己选：混动看转速和电功率，纯电看电功率，�
   const other = signals(), blind = (v, n) => { let q; for (let i = 0; i < n; i++) q = other(v, {}, 50); return both(q); };
   assert.equal(blind(Object.assign({}, run, {rpm: 0, eng: 0}), 60), 'output');
   assert.equal(blind(Object.assign({}, run, {rpm: 1400}), 60), 'rpm+power');
-  // 固定看转速：没有实测就按车速和挡位算，写明是估算；停着算不出来
-  const est = on(Object.assign({}, run, {hyb: 2}), 3, {meter: 'rpm'});
-  assert.equal(est.rpmReal, false);
-  assert.ok(est.rpmEst > 0);
-  assert.equal(est.pw.name, '估算转速');
-  assert.equal(on({gear: 'N', speed: 0, eng: 2}, 3, {meter: 'rpm'}).pw.text, '--');
+  // 固定看转速：车上没给就是 --，不拿车速和挡位去算
+  const none = on(Object.assign({}, run, {hyb: 2}), 3, {meter: 'rpm'});
+  assert.deepEqual([none.rpm, none.pw.name, none.pw.text, none.pw.on], [null, '转速', '--', false]);
+  // 发动机停了，车上就不再发转速：给过转速的当成 0，从来没给过的还是 --
+  assert.equal(on(Object.assign({}, run, {hyb: 2, eng: 0}), 3, {meter: 'rpm'}).pw.text, '0');
+  const mute = signals(); let q; for (let i = 0; i < 60; i++) q = mute(Object.assign({}, run, {hyb: 2, eng: 0}), {}, 50);
+  assert.deepEqual([both(q), q.rp.text], ['output', '--']);
+});
+
+test('这款车的几个数从车型配置来：仪表车速、前轮角度、胎压上下限', () => {
+  const at = spec => { const feed = signals(); let d; for (let i = 0; i < 60; i++) d = feed({gear: 'D1', speed: 50, steer: 173, tp0: 180}, spec ? {spec} : {}, 50); return d; };
+  const a = at(null), b = at({shown: [1, 0], steer: 10, base: 3, tyre: [1.5, 3]});
+  assert.deepEqual([a.kmh, Math.round(a.wheelDeg), a.tyre[0].bad], ['53', 10, true]);
+  assert.deepEqual([b.kmh, Math.round(b.wheelDeg), b.tyre[0].bad], ['50', 17, false]);
+});
+
+test('前后的 g 用车上报的，车身点头抬头只看车速变没变；前桥锁没报过就不画', () => {
+  const feed = signals(), on = (v, sec) => { let d; for (let i = 0; i < sec * 20; i++) d = feed(v, {}, 50); return d; };
+  // 停在坡上：车上报的带着坡度，车身不该抬头
+  let d = on({gear: 'P', speed: 0, accel: 1.96, four: 3}, 3);
+  assert.ok(Math.abs(d.g[0] - .2) < .01 && Math.abs(d.push) < .001 && Math.abs(d.sway.p) < .01, [d.g[0], d.push, d.sway.p].join());
+  assert.deepEqual([d.locks.length, d.lockF, d.lockR, d.all4], [0, null, null, true]);
+  d = on({gear: 'P', speed: 0, four: 2, lockF: 0, lockR: 1}, 1);
+  assert.equal(JSON.stringify(d.locks), JSON.stringify([['前桥锁', false], ['后桥锁', true]]));
+});
+
+test('第三格是 1 的由车机那边管：不动也一直算数，撤了才没有', () => {
+  let now = 1e6; const c = vm.createContext({performance: {now: () => now}}); load(c, 'js/live.js'); const live = vm.runInContext('Live', c);
+  const tell = v => { now += 1000; live.apply({now, link: now, v}); return live.frame(); };
+  tell({pedal: [20, now, 1], throttle: [9, now]});
+  for (let i = 0; i < 5; i++) tell({});
+  assert.deepEqual([live.get('pedal'), live.get('throttle')], [20, null]);
+  tell({pedal: null});
+  assert.equal(live.get('pedal'), null);
+  // 车机那边整个没了声音，它管着的也不算
+  tell({pedal: [20, now, 1]}); now += 7000; live.frame();
+  assert.equal(live.get('pedal'), null);
+});
+
+test('地图应用没了：车又走出两百米，离路口的米数还不变，导航的数全收掉；再来新的就回来', () => {
+  const feed = signals(), nav = d => ({gear: 'D5', speed: 72, navIcon: 3, navDist: d, limit: 80, navRoad: '学院路'}), on = (v, sec) => { let d; for (let i = 0; i < sec * 20; i++) d = feed(v, {}, 50); return d; };
+  let d; for (let i = 0; i < 300; i++) d = feed(nav(900 - i), {}, 50);
+  assert.deepEqual([d.nav.on, d.nav.dist, d.limit], [true, 601, 80]);
+  d = on(nav(601), 8);
+  assert.deepEqual([d.nav.on, d.limit], [true, 80]);
+  d = on(nav(601), 4);
+  assert.deepEqual([d.nav.on, d.limit, d.nav.road], [false, null, null]);
+  d = feed(nav(350));
+  assert.deepEqual([d.nav.on, d.nav.dist, d.limit], [true, 350, 80]);
+  // 停着等灯，多久都不收
+  d = on(Object.assign(nav(350), {speed: 0}), 60);
+  assert.ok(d.nav.on);
+});
+
+test('合起来的 G 值：左右那一份是算的，不知道方向盘就不写', () => {
+  const feed = signals(), on = (v, sec) => { let d; for (let i = 0; i < sec * 20; i++) d = feed(v, {}, 50); return d; };
+  assert.equal(feed({}).gs, null);
+  assert.equal(on({gear: 'D3', speed: 40, accel: 1}, 2).gs, null);
+  const d = on({gear: 'D3', speed: 40, accel: 1, steer: 173}, 3);
+  assert.ok(Math.abs(d.gs - Math.hypot(1 / 9.81, d.g[1])) < .01 && d.g[1] > .5, [d.gs, d.g].join());
+  // 停着不用看方向盘
+  assert.ok(Math.abs(on({gear: 'P', speed: 0, accel: 0}, 3).gs) < .01);
 });
 
 test('挂进 P 看用电，充电看充了多少，一离开 P 就换回来', () => {
@@ -106,8 +162,8 @@ test('往电池里充时写明是回收还是充电，稳住半秒多才换，�
   const e = go(22, 35, 1);
   assert.equal(e.word, '');
   assert.ok(e.text[0] !== '-');
-  // 没有能量输出时算回收，没有电功率就什么都不写
-  assert.equal(go(-12, undefined, 9).word, '回收');
+  // 没有能量输出时分不清，只说在充电；没有电功率就什么都不写
+  assert.equal(go(-12, undefined, 9).word, '充电');
   assert.equal(go(undefined, 30, 9).word, '');
 });
 

@@ -271,6 +271,15 @@ public final class FakeQnx implements Closeable {
 
     private double get(String k) { Double v = car.get(k); return v == null ? 0 : v; }
 
+    /** 总线上的数，给 FakeBus 用。没说过的是 NaN */
+    private double bus(String k) {
+        double x = car.getOrDefault(k, Double.NaN);
+        if (k.equals("steer")) return 5.3;
+        if (!k.equals("lever")) return x;
+        // 总线上挡杆是 P R N D M 排下来的，gear 也是；日志里的是 0 7 6 5 8
+        return x != x ? car.getOrDefault("gear", x) : x == 0 ? 0 : x == 8 ? 4 : 8 - x;
+    }
+
     /** 虚拟车上有东西变了。写法照实车日志；实车上还没见过的写成 SIM_ONLY */
     public void put(String k, double v) {
         Double old = car.put(k, v);
@@ -624,7 +633,7 @@ public final class FakeQnx implements Closeable {
         q.screens(List.of(new com.cockpitlab.core.Platform.Screen(0, "cluster", 1920, 720, 160, false, true), new com.cockpitlab.core.Platform.Screen(1, "hud", 480, 240, 160, false, true)));
         q.put("soc", 71);
         FakeBus bus = new FakeBus(18401);
-        bus.car = k -> k.equals("steer") ? 5.3 : q.get(k);
+        bus.car = q::bus;
         Gate.open(46001);
         System.out.println("假的 QNX 在 " + q.port() + " 端口" + (a.length > 1 ? "，重放 " + a[1] : ""));
         if (a.length > 1) {

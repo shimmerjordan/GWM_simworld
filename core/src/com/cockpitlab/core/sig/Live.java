@@ -30,11 +30,13 @@ public final class Live {
     private static final class V {
         Object v;
         long at, seq;
+        /** 有没有效由给数的那边管，画面不看日志还在不在走 */
+        boolean own;
     }
 
     private final Map<String, V> vals = new LinkedHashMap<String, V>();
     private final String run;
-    private long seq = 1, cleared, link, setSeq;
+    private long seq = 1, cleared, link, beat, setSeq;
     private Map<String, Object> set = new LinkedHashMap<String, Object>();
     private boolean dirty;
     private double tripOdo = Double.NaN;
@@ -47,10 +49,42 @@ public final class Live {
 
     public synchronized long link() { return link; }
 
-    public synchronized void put(String k, double v, long now) {
-        if (Double.isNaN(v) || Double.isInfinite(v)) return;
-        double r = Math.round(v * 10000) / 10000.0;
-        set(k, r == Math.rint(r) && Math.abs(r) < 1e15 ? (Object) (long) r : (Object) r, now);
+    /** 总线或者适配服务还在说话。日志读不到的车，页面靠它知道连着车 */
+    public synchronized void beat(long now) { beat = now; }
+
+    /** 哪一处都算，最近一次说话是什么时候。{@link #link} 只算日志 */
+    public synchronized long pulse() { return Math.max(link, beat); }
+
+    /** k 现在还算不算数：由给数的那边管的，哪一处还在说话都行；别的只看日志 */
+    public synchronized boolean holds(String k, long now, long ms) {
+        V x = vals.get(k);
+        return x != null && x.v != null && now - (x.own ? pulse() : link) < ms;
+    }
+
+    public synchronized void put(String k, double v, long now) { give(k, v, now, false); }
+
+    /** own：它不算数的时候给数的那边会来收回，画面不用看日志还在不在走 */
+    public synchronized void give(String k, Object v, long now, boolean own) {
+        if (v instanceof Double) {
+            double d = (Double) v, r = Math.round(d * 10000) / 10000.0;
+            if (Double.isNaN(d) || Double.isInfinite(d)) return;
+            v = r == Math.rint(r) && Math.abs(r) < 1e15 ? (Object) (long) r : (Object) r;
+        }
+        V x = vals.get(k);
+        if (x != null && x.own != own) x.at = 0;
+        set(k, v, now);
+        vals.get(k).own = own;
+    }
+
+    /** 车上说没有这个数。停车也要看的那几个，旧的也不留 */
+    public synchronized void none(String k, long now) {
+        V x = vals.get(k);
+        if (x == null || x.v == null) return;
+        if (KEEP.contains(k)) dirty = true;
+        x.v = null;
+        x.at = now;
+        x.seq = ++seq;
+        notifyAll();
     }
 
     public synchronized void text(String k, String v, long now) { if (v != null) set(k, v.length() > 80 ? v.substring(0, 80) : v, now); }
@@ -80,6 +114,15 @@ public final class Live {
         notifyAll();
     }
 
+    /** 换了一款车：以前读到的都不是它的 */
+    public synchronized void wipe() {
+        vals.clear();
+        cleared = ++seq;
+        tripOdo = Double.NaN;
+        dirty = true;
+        notifyAll();
+    }
+
     /** 设置变了，让页面马上换 */
     public synchronized void settings(Map<String, Object> m) {
         set = new LinkedHashMap<String, Object>(m);
@@ -87,16 +130,16 @@ public final class Live {
         notifyAll();
     }
 
-    /** after 之后变了的东西；什么都没变返回空串。日志心跳单独变时，每秒带一次就够 */
-    public synchronized String diff(long after, long now, long toldLink) {
+    /** after 之后变了的东西；什么都没变返回空串。心跳单独变时，每秒带一次就够，told 是上次带的 {@link #pulse} */
+    public synchronized String diff(long after, long now, long told) {
         boolean all = after <= 0 || after > seq || after < cleared;
-        if (!all && after == seq && link - toldLink < 1000) return "";
+        if (!all && after == seq && pulse() - told < 1000) return "";
         Map<String, Object> v = new LinkedHashMap<String, Object>();
         for (Map.Entry<String, V> e : vals.entrySet()) {
             V x = e.getValue();
-            if (all || x.seq > after) v.put(e.getKey(), Arrays.asList(x.v, x.at));
+            if (all || x.seq > after) v.put(e.getKey(), x.own ? Arrays.asList(x.v, x.at, 1) : Arrays.asList(x.v, x.at));
         }
-        Map<String, Object> m = Json.map("now", now, "seq", seq, "run", run, "link", link);
+        Map<String, Object> m = Json.map("now", now, "seq", seq, "run", run, "link", link, "beat", beat);
         if (all) m.put("clear", true);
         if (all || setSeq > after) m.put("set", set);
         m.put("v", v);
@@ -106,7 +149,7 @@ public final class Live {
     /** 同上，顺便把这一份到了第几号、心跳是几点记进 at */
     public synchronized String diff(long after, long now, long[] at) {
         String s = diff(after, now, at[1]);
-        if (!s.isEmpty()) { at[0] = seq; at[1] = link; }
+        if (!s.isEmpty()) { at[0] = seq; at[1] = pulse(); }
         return s;
     }
 
@@ -160,7 +203,7 @@ public final class Live {
             if (!dirty) return;
             dirty = false;
             Map<String, Object> v = new LinkedHashMap<String, Object>();
-            for (Map.Entry<String, V> e : vals.entrySet()) if (KEEP.contains(e.getKey())) v.put(e.getKey(), e.getValue().v);
+            for (Map.Entry<String, V> e : vals.entrySet()) if (KEEP.contains(e.getKey()) && e.getValue().v != null) v.put(e.getKey(), e.getValue().v);
             Map<String, Object> m = Json.map("v", v, "tripWall", tripWall, "seenWall", seenWall);
             if (!Double.isNaN(tripOdo)) m.put("tripOdo", tripOdo);
             b = Json.write(m).getBytes("UTF-8");

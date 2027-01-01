@@ -9,6 +9,7 @@ import com.cockpitlab.core.cap.Peers;
 import com.cockpitlab.core.cap.Qnx;
 import com.cockpitlab.core.cap.Steps;
 import com.cockpitlab.core.json.Json;
+import com.cockpitlab.core.sig.KeyFeed;
 import com.cockpitlab.core.sig.Sig;
 
 import java.io.File;
@@ -39,21 +40,36 @@ final class CapTests {
 
         Rig() throws Exception { this(true); }
 
-        Rig(boolean spam) throws Exception {
+        Rig(boolean spam) throws Exception { this(spam, null); }
+
+        /** keys：这台车的适配服务，没有就是 null */
+        Rig(boolean spam, FakeKeys keys) throws Exception { this(spam, keys, null); }
+
+        /** bus：这台车的总线，没有就是 null */
+        Rig(boolean spam, FakeKeys keys, FakeBus bus) throws Exception {
             q = new FakeQnx(0, spam);
             s = new Sim(tmp(), UiTests.SCREENS);
             s.qnx(q);
+            if (keys != null) s.keys(keys);
+            if (bus != null) s.machine.bus = List.of(bus.address());
             s.start();
             c = s.app();
         }
 
         Capture cap() { return s.app().cap; }
 
+        /** 和车上一样：停着，P 挡，日志已经接上 */
+        void parked() throws Exception {
+            q.log("avasSvr.1753217", "slog", "[writeData][358][AVAS-OTHER]receive mode:2, gear:0, speed:0.000, speedValid:1, engineRuning:3, power mode:2, powermodValid:1");
+            c.onUi(() -> { c.qnxLink(true); return null; });
+            T.await("连上了", 6000, () -> "正常".equals(c.sources().get(com.cockpitlab.core.sig.QnxFeed.LABEL).state));
+        }
+
         void start(String mode, String... list) throws Exception {
             String why = s.app().onUi(() -> s.app().cap.start(mode, List.of(list)));
             yes(why == null, "没开始：" + why);
             // 等后台真的动起来，再去拨时钟、点按钮
-            T.await("动起来", 5000, () -> cap().lines(mode.equals(Capture.PARK) ? 'M' : 'N') > 0 || !cap().busy());
+            T.await("动起来", 5000, () -> cap().lines(mode.equals(Capture.PARK) || mode.equals(Capture.CHECK) ? 'M' : 'N') > 0 || !cap().busy());
         }
 
         void idle(long ms) throws Exception { T.await("采集结束，现在 " + cap().phase() + " " + cap().nowQnx(), ms, () -> !cap().busy()); }
@@ -119,6 +135,14 @@ final class CapTests {
             for (ZipEntry e : java.util.Collections.list(z.entries())) m.put(e.getName(), new String(z.getInputStream(e).readAllBytes(), StandardCharsets.UTF_8));
         }
         return m;
+    }
+
+    /** 时间线里总线的那些：[毫秒, 编号, 内容] */
+    private static List<String[]> frames(String timeline) { return timeline.lines().filter(x -> x.startsWith("C ")).map(x -> x.substring(2).split(" ")).toList(); }
+    /** 某个动作从哪一毫秒到哪一毫秒 */
+    private static long[] span(Map<String, Object> info, String id) {
+        for (Object o : Json.arr(info.get("steps"))) { Map<String, Object> m = Json.obj(o); if (id.equals(m.get("id"))) return new long[]{(long) Json.num(m, "from", 0), (long) Json.num(m, "to", 0)}; }
+        throw new AssertionError("没有这一步 " + id);
     }
 
     static List<String> run(Qnx q, String cmd) throws IOException {
@@ -198,6 +222,19 @@ final class CapTests {
                 for (Steps.Step s : Steps.park()) { yes(ids.add(s.id), "编号重复 " + s.id); order.add(s.id); if (s.id.startsWith("gear.")) yes(s.text.contains("踩着刹车"), s.text); }
                 yes(order.indexOf("brake.on") < order.indexOf("gear.r") && order.indexOf("gear.p") < order.indexOf("brake.off"), "刹车和挡位的先后不对");
                 eq(order.indexOf("gear.d") + 1, order.indexOf("gear.p"));
+            });
+            g.test("核对数据的清单：编号不重复，打开过的都有关上的一步，同一组挨在一起", () -> {
+                Set<String> ids = new HashSet<>(), groups = new HashSet<>();
+                String at = "";
+                for (Steps.Step s : Steps.check()) {
+                    yes(ids.add(s.id), "编号重复 " + s.id);
+                    if (!s.group.equals(at) && !s.group.equals("静止")) yes(groups.add(s.group), "一组分成了两处 " + s.group);
+                    at = s.group;
+                }
+                for (String k : ids) {
+                    if (k.endsWith(".open")) yes(ids.contains(k.replace(".open", ".close")), "没有关上 " + k);
+                    if (k.endsWith(".on")) yes(ids.contains(k.replace(".on", ".off")), "没有关掉 " + k);
+                }
             });
         });
 
@@ -426,15 +463,27 @@ final class CapTests {
             }
         });
         flow("行车采集：录日志和车速，停下就打包", () -> {
-            try (Rig r = new Rig()) {
+            try (FakeBus b = new FakeBus(); Rig r = new Rig(true, null, b)) {
+                Map<String, Double> car = Map.of("rpm", 1500.0, "pedal", 14.0, "throttle", 9.0, "torque", 60.0);
+                b.car = k -> car.getOrDefault(k, Double.NaN);
+                r.parked();
                 r.start(Capture.DRIVE);
                 T.await("开始录", 8000, () -> r.cap().lines('Q') > 5);
+                T.await("总线也在录", 9000, () -> r.cap().lines('C') > 40);
+                // 录着的时候，画面上的数照常走
+                r.q.log("PRO.1654907", "PRO", "broadcast 65537,0 21.500000 ;  ");
+                T.await("车速照常", 3000, () -> r.c.truth.num(Sig.SPEED, r.c.pf.up()) == 21.5);
+                eq("正在采集，日志照常读", r.c.sources().get(com.cockpitlab.core.sig.QnxFeed.LABEL).state);
                 r.c.feed(Sig.SPEED, 43.2, "定位", 5);
                 eq(null, r.cap().note("过了一个路口"));
                 r.press("stop");
                 r.idle(15000);
                 String t = unzip(r.pack()).get("timeline.txt");
                 yes(t.contains("speed 43.2 定位") && t.contains("note 过了一个路口"), "没有录到车速或备注");
+                // 行车时只录配置里写着的那几条
+                Set<String> ids = new HashSet<>();
+                for (String[] x : frames(t)) ids.add(x[1]);
+                yes(ids.contains("111") && ids.contains("60") && !ids.contains("109") && !ids.contains("3f1"), "总线录得不对 " + ids);
                 T.await("退出登录", 3000, () -> r.q.logins() == 0);
             }
         });
@@ -466,8 +515,8 @@ final class CapTests {
             try (Rig r = new Rig()) {
                 Cockpit c = r.c;
                 UiTests.tap(r.s, "采集");
-                page(r, "采集_初始", "停车采集", "行车采集");
-                UiTests.tap(r.s, "开始");
+                page(r, "采集_初始", "核对数据", "停车采集", "行车采集");
+                UiTests.tap(r.s, "开始", 1);
                 T.await("动起来", 5000, () -> r.cap().lines('M') > 0);
                 page(r, "采集_自动步骤", "先别动任何东西", "不用按，还有");
                 r.s.machine.advance(9000);
@@ -497,7 +546,7 @@ final class CapTests {
                 page(r, "采集_完成", "已存好 采集_", "存到下载目录");
                 UiTests.tap(r.s, "存到下载目录");
                 T.await("复制好", 4000, () -> new File(r.s.platform().shared(), r.pack().getName()).length() == r.pack().length());
-                UiTests.tap(r.s, "开始", 1);
+                UiTests.tap(r.s, "开始", 2);
                 T.await("动起来", 5000, () -> r.cap().lines('N') > 0);
                 page(r, "采集_行车", "正在录，放心开车", "停下并保存");
                 UiTests.tap(r.s, "不要了");
@@ -508,6 +557,74 @@ final class CapTests {
                 UiTests.tap(r.s, "删除");
                 UiTests.tap(r.s, "再点一次删除");
                 eq(0, r.cap().packs().size());
+            }
+        });
+        flow("核对数据：投着屏也能做，每一步都排得下，做完只倒一遍日志，包能直接发给作者", () -> {
+            FakeKeys keys = new FakeKeys();
+            keys.car = k -> k.equals("car.basic.window_status") ? "{1,9,1,26}" : k.equals(KeyFeed.HELLO) ? "2" : "<null>";
+            Map<String, Double> car = new java.util.concurrent.ConcurrentHashMap<>(Map.of("rpm", 812.5, "dH", 0.0));
+            try (FakeBus b = new FakeBus(); Rig r = new Rig(true, keys, b); TellTests.Post post = new TellTests.Post(TellTests::taken)) {
+                b.car = k -> car.getOrDefault(k, Double.NaN);
+                r.s.machine.tell = new com.cockpitlab.core.net.Tell(post.at, "k");
+                r.parked();
+                UiTests.tap(r.s, "采集");
+                UiTests.tap(r.s, "开始");
+                T.await("动起来", 5000, () -> r.cap().lines('M') > 0);
+                eq(Capture.CHECK, r.cap().mode());
+                T.await("开始录 QNX", 8000, () -> r.cap().lines('Q') > 5);
+                T.await("总线也在录", 9000, () -> r.cap().lines('C') > 20);
+                r.s.machine.advance(11000);
+                T.await("第二步", 4000, () -> r.cap().stepIndex() == 1);
+                T.await("适配服务也在录", 9000, () -> r.cap().lines('K') > 0);
+                page(r, "采集_核对", "主驾车窗开到底", "做完了", "跳过这一组", "剩下的不做了", "车内总线：已录", "车机适配服务：已录");
+                for (int i = 1; i < Steps.check().size() - 1; i++) {
+                    int n = i;
+                    String text = Steps.check().get(i).text;
+                    page(r, null, text.substring(0, Math.min(4, text.length())));
+                    String id = Steps.check().get(i).id;
+                    if (id.startsWith("hood.")) {
+                        int had = r.cap().lines('C');
+                        car.put("dH", id.equals("hood.open") ? 1.0 : 0.0);
+                        T.await("机盖那一条", 3000, () -> r.cap().lines('C') > had + 20);
+                    }
+                    r.s.machine.advance(400);
+                    UiTests.tap(r.s, "跳过");
+                    T.await("下一步", 4000, () -> r.cap().stepIndex() == n + 1);
+                }
+                r.s.machine.advance(9000);
+                r.idle(25000);
+                Map<String, String> z = unzip(r.pack());
+                Map<String, Object> info = Json.parseObj(z.get("info.json"));
+                eq(Steps.check().size(), Json.arr(info.get("steps")).size());
+                // 总线的原文：不认识的也录，车架号涂掉；机盖是哪一步开的、哪一步关的，看得出来
+                List<String[]> bus = frames(z.get("timeline.txt"));
+                Set<String> ids = new HashSet<>();
+                for (String[] x : bus) ids.add(x[1]);
+                yes(ids.containsAll(List.of("111", "109", "245", "19b")) && bus.stream().noneMatch(x -> x[1].equals("3f1") && !x[2].equals("2a2a2a2a2a2a2a2a")), "总线录得不对 " + ids);
+                for (String id : new String[]{"hood.open", "hood.close"}) {
+                    long[] w = span(info, id);
+                    List<String> l = bus.stream().filter(x -> x[1].equals("19b") && Long.parseLong(x[0]) >= w[0] && Long.parseLong(x[0]) <= w[1]).map(x -> x[2]).toList();
+                    eq(List.of(id.equals("hood.open") ? "0000200000000000" : "0000000000000000"), l);
+                }
+                yes(Json.str(Json.obj(info.get("bus")), "state", "").length() > 0 && Json.obj(Json.obj(info.get("bus")).get("facts")).containsKey("way"), "没写总线怎么样 " + info.get("bus"));
+                yes(z.containsKey("qnx/slog2info.txt") && !z.containsKey("qnx/pidin-ar.txt") && z.keySet().stream().noneMatch(x -> x.startsWith("adb/") || x.startsWith("android/")), "读多了或者读少了：" + z.keySet());
+                yes(z.get("timeline.txt").contains("begin win.fl.open 主驾车窗开到底"), "时间线里没有步骤");
+                // 适配服务答过的也在里面，同样的回答只记一次
+                List<String> said = z.get("timeline.txt").lines().filter(x -> x.startsWith("K ")).toList();
+                eq(1L, said.stream().filter(x -> x.endsWith(" car.basic.window_status {1,9,1,26}")).count());
+                yes(said.stream().anyMatch(x -> x.endsWith(" car.basic.sunroof_status <null>")), "没有答案的键也要记：" + said);
+                // 发给作者：日志在外面，采集包原样在里面
+                r.s.machine.advance(2000);
+                page(r, "采集_发送", "发给作者", "存到下载目录", "删除");
+                UiTests.tap(r.s, "发给作者");
+                UiTests.tap(r.s, "再点一次");
+                T.await("发出去", 8000, () -> !Json.str(r.c.reports.state(), "id", "").isEmpty());
+                page(r, null, "已发给作者，编号 R");
+                Map<String, byte[]> sent = new TreeMap<>();
+                try (java.util.zip.ZipInputStream y = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(post.got.get(0).get("file")))) { for (ZipEntry e; (e = y.getNextEntry()) != null; ) sent.put(e.getName(), y.readAllBytes()); }
+                yes(java.util.Arrays.equals(java.nio.file.Files.readAllBytes(r.pack().toPath()), sent.get("采集/" + r.pack().getName())), "采集包走了样 " + sent.keySet());
+                eq("【座舱工坊】采集\n", new String(sent.get(com.cockpitlab.core.net.Reports.SAY), StandardCharsets.UTF_8));
+                yes(sent.containsKey("report.json"), "没有诊断报告");
             }
         });
         flow("刚录完就点“存到下载目录”，存的是新包，不是上一个", () -> {

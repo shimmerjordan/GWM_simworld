@@ -1,4 +1,4 @@
-<!doctype html><html lang=zh><meta charset=utf-8><title>车型模板</title><link rel=stylesheet href=fonts/fonts.css>
+<!doctype html><html lang=zh><meta charset=utf-8><title>做车模</title><link rel=stylesheet href=fonts/fonts.css>
 <style>
 :root{--bg:#121416;--pan:#1a1d20;--pan2:#23272b;--ln:#2f3439;--tx:#e8eaec;--dm:#8f979f;--ac:#f0a23a;--ok:#5fc98a;--no:#ef6a5a}
 *{box-sizing:border-box}html,body{margin:0;height:100%}
@@ -16,7 +16,7 @@ section{padding:12px 0 14px;border-bottom:1px solid var(--ln)}section:last-child
 #parts{display:grid;grid-template-columns:1fr 1fr;gap:5px}#parts button{display:flex;justify-content:space-between;text-align:left}#parts small{color:var(--dm)}#parts button.on small{color:#4a3410}#parts button.miss small{color:var(--no)}
 .lb{color:var(--dm);margin:10px 0 4px}#bar{height:3px;background:var(--ac);width:0;transition:width .2s}
 </style>
-<header><b>车型模板</b><button id=open class=go>打开车模</button><button id=undo disabled>撤销</button><button id=reset disabled>恢复自动识别</button><span id=say></span><span class=sp></span><a href=sim.html>回到仿真器</a></header>
+<header><b>做车模</b><button id=open class=go>打开车模</button><button id=undo disabled>撤销</button><button id=reset disabled>恢复自动识别</button><span id=say></span><span class=sp></span><a href=sim.html>回到仿真器</a></header>
 <main id=m><canvas id=c></canvas><div class=bar id=view></div><div class=bar id=test></div><div id=empty><b>把 GLB 车模拖到这里</b>车模要自己下载：在 Sketchfab 搜车名，选可以下载的，格式选 GLB。<br>打开后会自动认出车门、车轮和车灯，认错的点一下就能改。</div></main>
 <aside id=side></aside>
 <script src=js/gl.js></script><script src=js/car3d.js></script><script src=js/glb.js></script><script src=js/garage.js></script></html>

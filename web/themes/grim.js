@@ -23,7 +23,7 @@
       for (const x of [331, 395, 459]) { g.save(); g.translate(x - 21, 326); g.scale(.75, .92); g.lineWidth = 2.2; g.strokeStyle = 'rgba(255,170,90,.085)'; for (const d of ['8', '0', '4', '7']) g.stroke(new Path2D(DIG[d])); g.restore(); }
       /* 荧光屏 */
       g.save(); g.beginPath(); g.arc(R.x, R.y, 111, 0, TAU); g.clip(); g.fillStyle = P2.rg(g, R.x, R.y, 10, 130, ['rgba(24,120,66,.60)', 'rgba(8,56,30,.45)', 'rgba(2,20,10,.5)']); g.fillRect(R.x - 112, R.y - 112, 224, 224); g.strokeStyle = 'rgba(109,255,164,.20)'; g.lineWidth = 1.3; for (const r of [98, 72]) { g.beginPath(); g.arc(R.x, R.y, r, 0, TAU); g.stroke(); } P2.ticks(g, R.x, R.y, 92, 98, 0, 360, 60, 1.3, 'rgba(109,255,164,.34)'); P2.ticks(g, R.x, R.y, 84, 98, 0, 360, 12, 1.8, 'rgba(109,255,164,.45)'); g.fillStyle = 'rgba(0,10,4,.20)'; for (let y = -112; y < 112; y += 3) g.fillRect(R.x - 112, R.y + y, 224, 1); g.restore(); if (D.split) { P2.t(g, '转速 rpm', R.x - 51, R.y + 9, 17, LB); g.fillStyle = 'rgba(109,255,164,.4)'; g.fillRect(R.x - 1, R.y - 50, 1.5, 68); }
-      ['P', 'R', 'N', 'D', 'M'].forEach((s, i) => P2.t(g, s, 619, 264 + i * 54.5, 26, 'rgba(36,21,9,.86)', IV)); ['2H', '4H', '4L'].forEach((s, i) => P2.t(g, s, 1301, 262 + i * 46, 22, 'rgba(36,21,9,.86)')); ['前', '中', '后'].forEach((s, i) => P2.t(g, s, 1301, 408 + i * 42, 18, 'rgba(36,21,9,.86)'));
+      ['P', 'R', 'N', 'D', 'M'].forEach((s, i) => P2.t(g, s, 619, 264 + i * 54.5, 26, 'rgba(36,21,9,.86)', IV)); ['2H', '4H', '4L'].forEach((s, i) => P2.t(g, s, 1301, 262 + i * 46, 22, 'rgba(36,21,9,.86)'));
       P2.icon(g, 'batt', 272, 612, 23, '#e8c98a'); P2.icon(g, 'fuel', 1648, 612, 23, '#e8c98a');
     },
     slow(g, D, S) {
@@ -35,11 +35,11 @@
       tube(326, e, low(e) ? '#ff3a26' : '#34e6a0'); tube(1422, f, low(f) ? '#ff3a26' : '#ff9a2c', 1); P2.t(g, P2.n(e) + '%', 587, 602, 22, low(e) ? RD : INK); P2.t(g, P2.n(D.ev) + ' km', 587, 621, 18, INK); 
       /* 方向盘加热的小牌子盖住油量牌的上半截，开着时两行并成一行 */
       if (D.steerHeat) P2.t(g, P2.n(f) + '%  ' + P2.n(D.dte) + ' km', 1333, 618, 19, low(f) ? RD : INK, {max: 122}); else { P2.t(g, P2.n(f) + '%', 1333, 602, 22, low(f) ? RD : INK); P2.t(g, P2.n(D.dte) + ' km', 1333, 621, 18, INK); }
-      /* 四驱和三把锁 */
-      const on = (y, h) => { P2.rr(g, 1285, y - h / 2, 32, h, 4); g.fillStyle = '#1a0d05'; g.fill(); g.strokeStyle = AM; g.lineWidth = 1.6; g.stroke(); }; const i4 = ['2H', '4H', '4L'].indexOf(D.four); if (i4 >= 0) { on(262 + i4 * 46, 32); P2.t(g, D.four, 1301, 263 + i4 * 46, 23, AM, {glow: ['#ff7a10', 10]}); } [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((q, i) => { if (q[1]) { on(408 + i * 42, 28); P2.t(g, q[0], 1301, 409 + i * 42, 19, AM, {glow: ['#ff7a10', 10]}); } });
+      /* 四驱，下面是车报过的桥锁，两个字竖着写 */
+      const on = (y, h) => { P2.rr(g, 1285, y - h / 2, 32, h, 4); g.fillStyle = '#1a0d05'; g.fill(); g.strokeStyle = AM; g.lineWidth = 1.6; g.stroke(); }; const i4 = ['2H', '4H', '4L'].indexOf(D.four); if (i4 >= 0) { on(262 + i4 * 46, 32); P2.t(g, D.four, 1301, 263 + i4 * 46, 23, AM, {glow: ['#ff7a10', 10]}); } D.locks.forEach((q, i) => { const y = 430 + i * 54; if (q[1]) on(y, 50); [q[0][0], '锁'].forEach((c, j) => P2.t(g, c, 1301, y - 10 + j * 22, 19, q[1] ? AM : 'rgba(36,21,9,.86)', q[1] ? {glow: ['#ff7a10', 10]} : null)); });
       /* 底下的荧光屏：左边怎么走（没有就写歌），右边模式和钟 */
       const Y = 611, bad = S.mapped && w.length; let x = 702; if (bad) { g.fillStyle = P2.flash('grim', w.join(), D.t) ? GR : '#38c878'; g.fillRect(692, 594, 316, 34); P2.t(g, w.slice(0, 3).join(' '), 850, Y, 23, '#03180b', {max: 304}); }
-      else if (n) { P2.arrow(g, n.icon, x + 16, Y, 34, GR, {glow: [GR, 8]}); x += 42; x += P2.t(g, n.icon === 'rear' ? n.dist.toFixed(1) + ' m' : P2.dist(n.dist), x, Y, 34, GR, CR({a: 'l', glow: [GR, 8], max: 116})) + 12; P2.t(g, n.road, x, Y, 22, GR, {a: 'l', max: 1012 - x}); }
+      else if (n) { P2.arrow(g, n.icon, x + 16, Y, 34, GR, {glow: [GR, 8]}); x += 42; x += P2.t(g, P2.far(n), x, Y, 34, GR, CR({a: 'l', glow: [GR, 8], max: 116})) + 12; P2.t(g, n.road, x, Y, 22, GR, {a: 'l', max: 1012 - x}); }
       else if (D.title) { P2.icon(g, 'note', x + 10, Y, 24, GR); P2.t(g, D.title, x + 32, 601, 21, GR, {a: 'l', max: 276, glow: [GR, 6]}); P2.t(g, D.artist, x + 32, 623, 17, DIM, {a: 'l', max: 276}); }
       else P2.t(g, '总续航 ' + P2.n(D.range) + ' km', x, Y, 23, GR, {a: 'l', max: 300, glow: [GR, 6]});
       P2.t(g, D.clock, 1222, Y, 40, GR, CR({a: 'r', glow: [GR, 8], max: 92})); if (other(D, n)) { P2.t(g, D.title, 1120, 601, 19, GR, {a: 'r', max: 200}); P2.t(g, D.artist, 1120, 623, 17, DIM, {a: 'r', max: 200}); } else { P2.t(g, (D.mode || '--') + ' ' + (D.hyb || '--'), 1120, 601, 21, GR, {a: 'r', max: 200}); P2.t(g, '本次 ' + P2.n(D.trip, 1) + '  ' + D.air, 1120, 623, 17, DIM, {a: 'r', max: 210}); }

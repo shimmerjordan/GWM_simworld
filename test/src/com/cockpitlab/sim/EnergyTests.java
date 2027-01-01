@@ -417,9 +417,9 @@ final class EnergyTests {
                 r.go(60).is("park");
             });
             g.test("旧日志里的几跳带着时刻：一接上就算得出，不当成刚跳的", () -> {
-                QnxParser p = new QnxParser();
+                Logs p = new Logs();
                 LiveTests.Got o = new LiveTests.Got();
-                p.forget();
+                p.again();
                 // 空调 14.4 秒跳一下是 2.5 千瓦；低压电器只有一跳
                 for (String s : new String[]{"18:30:10.000 9306201 0.210000", "18:30:20.000 9306202 0.350000", "18:30:24.400 9306201 0.220000", "18:30:38.800 9306201 0.230000"}) {
                     String[] x = s.split(" ");
@@ -434,8 +434,8 @@ final class EnergyTests {
                 // 只报一次
                 o.v.clear();
                 p.feed(line("18:30:46.800", "3276821,133 0.020000"), 51000, false, o);
-                p.feed(line("18:30:47.000", "9306203,0 0.020000"), 51200, false, o);
-                eq("{accel=0.02, outKwh=0.02}", o.v.toString());
+                p.feed(line("18:30:47.000", "9306202,0 0.360000"), 51200, false, o);
+                eq("{accel=0.02, lowKwh=0.36}", o.v.toString());
 
                 Rig r = new Rig();
                 r.gone = true;
@@ -475,13 +475,16 @@ final class EnergyTests {
                 near(.605, n.n("kwh"), .006);
             });
             g.test("日志解析：车自己记的三样用电，眼下油耗的第二个来源", () -> {
-                QnxParser p = new QnxParser();
+                Logs p = new Logs();
                 LiveTests.Got o = new LiveTests.Got();
                 p.feed(line("18:30:00.000", "9306201,0 0.010000"), 1000, false, o);
                 p.feed(line("18:30:00.000", "9306202,0 0.350000"), 1000, false, o);
                 p.feed(line("18:30:00.000", "9306203,0 1.200000"), 1000, false, o);
+                // 对外放电那一条还没在车上见过，不给画面
+                eq("{acKwh=0.01, lowKwh=0.35}", o.v.toString());
+                // 不可能的数：原来那个也不能再信
                 p.feed(line("18:30:00.000", "9306202,0 -1.000000"), 1000, false, o);
-                eq("{acKwh=0.01, lowKwh=0.35, outKwh=1.2}", o.v.toString());
+                eq("{acKwh=0.01}", o.v.toString());
                 o.v.clear();
                 p.feed(line("18:30:00.000", "7012366,0 2.600000"), 1000, true, o);
                 eq("{}", o.v.toString());

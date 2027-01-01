@@ -28,12 +28,12 @@ window.onerror=function(m,s,l,c){if(window.Bridge&&Bridge.log)Bridge.log(m+' '+S
 const $ = s => document.getElementById(s), D = Live.D, Q = new URLSearchParams(location.search), R = Math.PI / 180, CX = 158, CY = 166, RR = 124, A0 = -128, A1 = 128;
 /* 每套主题的颜色和背景图，跟着仪表走 */
 const LOOK = {titan: ['#7fe9ff', 'titan/wall', '50% 42%'], rouge: ['#ff4d6a', 'rouge/wall', '46% 40%'], rider: ['#25d8ff', 'rider/wall', '72% 50%'], coast: ['#ff9a6c', 'coast/wall', '34% 50%'], suit: ['#7fe8d0', 'suit/wall', '50% 40%'], grim: ['#f0a030', 'grim/wall', '50% 45%'], kart: ['#ffc928', 'kart/wall', '50% 50%'], block: ['#8fd14f', 'block/wall', '50% 50%'], photo: ['#7cd4ff', ''], offroad: ['#ff9a2e', 'offroad/scene', '50% 30%'], cat: ['#ff9fb6', 'cat/scene', '50% 40%'], race: ['#ff5a4c', 'race/scene', '50% 40%'],
-  jade: ['#6fd9ae', 'jade/scene', '60% 30%'], stock: ['#5fb4ff', '']};
+  jade: ['#6fd9ae', 'jade/scene', '60% 30%']};
 const at = (a, r) => (CX + r * Math.sin(a * R)).toFixed(1) + ' ' + (CY - r * Math.cos(a * R)).toFixed(1), arc = (a, b) => { const x = Math.min(a, b), y = Math.max(a, b); return 'M' + at(x, RR) + 'A' + RR + ' ' + RR + ' 0 ' + (y - x > 180 ? 1 : 0) + ' 1 ' + at(y, RR); }, pos = p => A0 + (A1 - A0) * (Math.max(-60, Math.min(150, p)) + 60) / 210;
 const was = {}, put = (k, v, f) => { if (was[k] !== v) { was[k] = v; f(v); } }, txt = (e, v) => put(e.id || e.k, v, x => { e.textContent = x; }), show = (e, v) => put(e.id + '.o', v ? 1 : 0, x => { e.style.opacity = x; }), esc = s => String(s).replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
 $('tr').setAttribute('d', arc(A0, A1)); { let s = ''; for (let i = 0; i < 8; i++) { const a = pos(-60 + i * 30); s += 'M' + at(a, RR - 14) + 'L' + at(a, RR - (i === 2 ? 27 : 21)); } $('tk').setAttribute('d', s); }
 /* 转向箭头，编号用高德的：朝右画，左边的翻过来 */
-const TURN = {3: 'M-6 17V-1Q-6-7 0-7H9M4-14L12-7 4 0', 5: 'M-5 17V6L7-7M-2-9L9-10 9 1', 7: 'M-5 17V-12L7 2M8-9L8 5-5 5', 8: 'M8 17V-3A7 7 0 0 0-6-3V8M-13 2L-6 10 1 2', 9: 'M0 17V-13M-8-6L0-14 8-6'}, FLIP = {2: 3, 4: 5, 6: 7};
+const TURN = {3: 'M-6 17V-1Q-6-7 0-7H9M4-14L12-7 4 0', 5: 'M-5 17V6L7-7M-2-9L9-10 9 1', 7: 'M-5 17V-12L7 2M8-9L8 5-5 5', 8: 'M8 17V-3A7 7 0 0 0-6-3V8M-13 2L-6 10 1 2', 9: 'M0 17V-13M-8-6L0-14 8-6', ring: 'M0 17V9A9 9 0 1 1 .1 9', spot: 'M0 8A8 8 0 1 1 .1 8'}, FLIP = {2: 3, 4: 5, 6: 7, 19: 8, 65: 5}, SAME = {1: 9, 20: 9, 66: 5, 11: 'ring', 12: 'ring', 17: 'ring', 18: 'ring', 21: 'ring', 22: 'ring', 23: 'ring', 24: 'ring', 25: 'ring', 26: 'ring', 27: 'ring', 28: 'ring'};
 function wear(s) {
   const l = LOOK[s.theme] || LOOK.offroad, own = s.theme === 'photo', pic = own ? s.photo && s.photoSrc !== 'list' ? '/photo?v=' + encodeURIComponent(s.photo) : 'art/titan/wall.webp' : l[1] ? 'art/' + l[1] + '.webp' : '';
   put('look', l[0] + pic, () => { document.documentElement.style.setProperty('--ac', l[0]); was.arc = null; $('bg').style.backgroundImage = pic ? 'url(' + pic + ')' : 'linear-gradient(135deg,#25303a,#0d1115)'; $('bg').style.backgroundPosition = l[2] || '50% 50%'; });
@@ -57,7 +57,7 @@ function draw() {
   energy('soc', D.soc, D.ev); energy('fuel', D.fuel, D.dte);
   const dist = N.dist == null ? '' : N.dist >= 1000 ? (N.dist / 1000).toFixed(1) + ' km' : (N.dist >= 100 ? Math.round(N.dist / 10) * 10 : Math.round(N.dist)) + ' m';
   put('ft', N.on ? 'n' + N.icon + dist + N.road : 'r' + D.range + D.clock, () => {
-    const f = FLIP[N.icon], g = $('nav'); g.innerHTML = N.on ? '<path stroke="' + (LOOK[(Live.set || {}).theme] || LOOK.offroad)[0] + '" d="' + (TURN[f || N.icon] || TURN[9]) + '"' + (f ? ' transform="scale(-1 1)"' : '') + '/>' : '';
+    const f = FLIP[N.icon], g = $('nav'); g.innerHTML = N.on ? '<path stroke="' + (LOOK[(Live.set || {}).theme] || LOOK.offroad)[0] + '" d="' + (TURN[f || SAME[N.icon] || N.icon] || TURN.spot) + '"' + (f ? ' transform="scale(-1 1)"' : '') + '/>' : '';
     $('ft').innerHTML = N.on ? '<span class=n>' + dist + '</span> <small>' + esc(N.road || '') + '</small>' : '<small>总续航</small>' + (D.range == null ? '--' : Math.round(D.range)) + ' km <small style="margin-left:14px">' + D.clock + '</small>';
   });
   const on = D.blink > 0; show($('tl'), on && D.turnL); show($('tt'), on && D.turnR); show($('gl'), on && D.turnL); show($('gr'), on && D.turnR);

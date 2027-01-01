@@ -35,7 +35,7 @@
 .back{display:flex;align-items:center;height:.72rem;margin:-.04rem 0 .1rem;font-weight:700;cursor:pointer}.back:before{content:"";width:.17rem;height:.17rem;border:solid var(--tx);border-width:0 0 .035rem .035rem;transform:rotate(45deg);margin:0 .18rem 0 .1rem}
 
 /* 车上读到的数据 */
-.vals{display:grid;grid-template-columns:1fr 1fr;grid-gap:0 .5rem}.phone .vals{grid-template-columns:1fr}.val{display:flex;align-items:center;min-height:.62rem;border-bottom:1px solid var(--line);white-space:nowrap}.val label{flex:none;width:1.7rem;color:var(--t2);font-size:.25rem}.val b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:500}.val small{flex:none;margin-left:.16rem;color:var(--t3);font-size:.21rem}.val.off b{color:var(--t3)}
+.vals{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-gap:0 .4rem}.phone .vals{grid-template-columns:minmax(0,1fr)}.val{display:flex;align-items:center;min-height:.62rem;border-bottom:1px solid var(--line);white-space:nowrap}.val label{flex:none;width:1.62rem;color:var(--t2);font-size:.25rem}.val b{flex:1 0 auto;padding-right:.1rem;font-weight:500}.val{cursor:pointer}.val small{flex:0 1 auto;min-width:0;overflow:hidden;color:var(--t3);font-size:.21rem}.val.off b{color:var(--t3)}.val.hot small,.src .hot{color:var(--ac)!important}.src small{display:block}
 
 /* 图片和视频、车衣 */
 .mp{width:1.02rem;height:.6rem;border-radius:.08rem;object-fit:cover;background:#0a0d12;flex:none;margin-right:.18rem}.vid{width:1.02rem;height:.6rem;border-radius:.08rem;background:#162332;color:var(--blue);display:flex;align-items:center;justify-content:center;font-size:.21rem;font-weight:700;flex:none;margin-right:.18rem}.row .x b.cutoff{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

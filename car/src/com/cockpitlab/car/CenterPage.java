@@ -89,9 +89,9 @@ final class CenterPage extends FrameLayout {
 
     private final class Bridge {
         @JavascriptInterface public String pull(double after) {
-            long link = c.live.link();
+            long at = c.live.pulse();
             String s = c.live.diff((long) after, SystemClock.elapsedRealtime(), told);
-            if (!s.isEmpty()) told = link;
+            if (!s.isEmpty()) told = at;
             return s;
         }
         @JavascriptInterface public void ready() { post(() -> Self.shown(a)); }

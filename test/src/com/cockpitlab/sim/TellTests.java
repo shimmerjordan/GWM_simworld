@@ -81,7 +81,7 @@ final class TellTests {
 
     private static Map<String, Object> page(PageApi p, Object... kv) { return Json.parseObj(p.call(Json.write(Json.map(kv)))); }
     private static Map<String, Object> tell(PageApi p) { return Json.obj(page(p, "act", "state").get("tell")); }
-    private static Object[] taken(Map<String, byte[]> m) { return new Object[]{200, "{\"hash\":\"x\",\"key\":\"" + s(m.get("key")) + "\"}"}; }
+    static Object[] taken(Map<String, byte[]> m) { return new Object[]{200, "{\"hash\":\"x\",\"key\":\"" + s(m.get("key")) + "\"}"}; }
 
     static void add() {
         SUITES.put("上报", g -> {

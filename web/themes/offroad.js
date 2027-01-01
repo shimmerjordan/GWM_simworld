@@ -1,4 +1,4 @@
-/* 越野：铸铝表圈、戈壁黄昏。带坡度、侧倾、三把锁 */
+/* 越野：铸铝表圈、戈壁黄昏。带坡度、侧倾、桥锁 */
 'use strict';
 (function () {
   const L = [383, 356], R = [1531, 356], A0 = -135, A1 = 135, Z = P2.pwA(0), T1 = P2.rpA(1), T2 = P2.elA(1), OR = '#ff9a2e', GR = '#4fd08a', RD = '#ff4b36', TX = '#eef2f4', LT = '#cfd8de', DM = '#8f9aa3';
@@ -9,7 +9,7 @@
   const locks = D => D.off || D.four === '4H' || D.four === '4L';
   const WIN = [[700, 122], [1214, 122], [1312, 214], [1312, 470], [1232, 572], [682, 572], [602, 470], [602, 214]];
   Theme('offroad', {
-    name: '越野', tip: '铸铝表圈、戈壁黄昏，带坡度和三把锁', color: '#ff9a2e', frame: 'frame.webp', scene: {x: 507, y: 60, w: 900, h: 560}, window: {x: 602, y: 122, w: 712, h: 450},
+    name: '越野', tip: '铸铝表圈、戈壁黄昏，带坡度和桥锁', color: '#ff9a2e', frame: 'frame.webp', scene: {x: 507, y: 60, w: 900, h: 560}, window: {x: 602, y: 122, w: 712, h: 450},
     need: ['tilt', 'gps'],
     car: {box: [766, 270, 384, 302], look: {sky: '#7b88a8', hor: '#e9cfae', gnd: '#6b4a34', key: '#ffe0bd', keyDir: [-.75, .45, .35], box: .8}, cam: {yaw: .42, pitch: .15, away: 3.4, fov: .291, hor: .1805}},
     base(g, D) {
@@ -20,17 +20,17 @@
     },
     slow(g, D, S) {
       const dim = D.live ? 1 : .55, m = S.mapped;
-      P2.t(g, D.gear ? D.gear + (D.gearN || '') : '--', 383, 317, 58, TX, {max: 150}); P2.t(g, [D.mode, D.four, D.hyb].filter(Boolean).join(' · ') || '--', 383, 504, 18, D.off ? OR : LT, {max: 124}); if (D.engOn) P2.icon(g, 'eng', 383, 270, 23, OR); else P2.icon(g, 'bolt', 383, 270, 21, GR);
+      P2.t(g, D.gear ? D.gear + (D.gearN || '') : '--', 383, 317, 58, TX, {max: 150}); P2.t(g, [D.mode, D.four, D.hyb].filter(Boolean).join(' · ') || '--', 383, 504, 18, D.off ? OR : LT, {max: 124}); if (D.engOn) P2.icon(g, 'eng', 383, 270, 23, OR); else if (D.engOn === false) P2.icon(g, 'bolt', 383, 270, 21, GR);
       P2.t(g, 'km/h', 1531, 385, 18, DM); P2.t(g, P2.n(D.odo) + ' km', 1531, 411, 18, TX, {max: 150}); P2.t(g, '本次 ' + P2.n(D.trip, 1), 1531, 432, 15, DM, {max: 130}); if (D.limit) P2.limit(g, D.limit, 1531, 276, 21);
       /* 窗口上沿：导航 */
-      const n = S.nav(); g.save(); P2.poly(g, WIN); g.clip(); if (n && !m) { g.fillStyle = P2.lg(g, 0, 122, 0, 208, ['rgba(8,11,14,.82)', 'rgba(8,11,14,.6)', 'rgba(8,11,14,0)']); g.fillRect(602, 122, 712, 86); P2.arrow(g, n.icon, 806, 157, 42, OR); P2.t(g, P2.dist(n.dist), 840, 157, 32, TX, {a: 'l'}); P2.t(g, n.road, 952, 158, 25, TX, {a: 'l', max: 230}); }
-      /* 窗口下沿：三把锁和模式，或者胎压 */
+      const n = S.nav(); g.save(); P2.poly(g, WIN); g.clip(); if (n && !m) { g.fillStyle = P2.lg(g, 0, 122, 0, 208, ['rgba(8,11,14,.82)', 'rgba(8,11,14,.6)', 'rgba(8,11,14,0)']); g.fillRect(602, 122, 712, 86); P2.arrow(g, n.icon, 806, 157, 42, OR); P2.t(g, P2.far(n), 840, 157, 32, TX, {a: 'l'}); P2.t(g, n.road, 952, 158, 25, TX, {a: 'l', max: 230}); }
+      /* 窗口下沿：桥锁和模式，或者胎压 */
       if (!m) { g.fillStyle = P2.lg(g, 0, 490, 0, 572, ['rgba(8,11,14,0)', 'rgba(8,11,14,.55)']); g.fillRect(602, 490, 712, 82); } g.restore();
       const on = (x, t, v) => { P2.rr(g, x, 524, 104, 34, 8); g.fillStyle = 'rgba(9,13,16,.74)'; g.fill(); g.strokeStyle = v ? OR : 'rgba(255,255,255,.18)'; g.lineWidth = 1.4; g.stroke(); P2.t(g, t, x + 34, 542, 17, v ? OR : DM); P2.t(g, v ? '锁止' : '放开', x + 76, 542, 17, v ? OR : TX); };
-      if (!m) { if (locks(D)) { on(730, '前桥', D.lockF); on(842, '中央', D.lockC); on(954, '后桥', D.lockR); P2.rr(g, 1066, 524, 118, 34, 8); g.fillStyle = 'rgba(9,13,16,.74)'; g.fill(); P2.t(g, (D.mode || '--') + ' ' + (D.four || ''), 1125, 542, 18, GR, {max: 108}); } else P2.tyres(g, D, 1206, 512, {col: '#ffffff', size: 18, h: 34, line: 'rgba(255,255,255,.55)'}); }
+      if (!m) { if (locks(D)) { D.locks.forEach((q, i) => on(730 + i * 112, q[0].slice(0, 2), q[1])); P2.rr(g, 1066, 524, 118, 34, 8); g.fillStyle = 'rgba(9,13,16,.74)'; g.fill(); P2.t(g, (D.mode || '--') + ' ' + (D.four || ''), 1125, 542, 18, GR, {max: 108}); } else P2.tyres(g, D, 1206, 512, {col: '#ffffff', size: 18, h: 34, line: 'rgba(255,255,255,.55)'}); }
       /* 下面三格 */
-      const f = D.fuel, e = D.soc; g.globalAlpha = dim; P2.icon(g, 'fuel', 338, 617, 24, f != null && f <= 10 ? RD : OR); P2.bar(g, 358, 610, 150, 14, f / 100, f <= 10 ? RD : OR, 'rgba(255,255,255,.12)', {segs: 15, gap: 3, skew: 4}); P2.t(g, P2.n(f) + '%', 548, 617, 20, TX); P2.t(g, P2.n(D.dte) + ' km', 598, 617, 20, TX, {max: 62});
-      P2.icon(g, 'batt', 1308, 617, 26, e != null && e <= 10 ? RD : GR); P2.bar(g, 1330, 610, 150, 14, e / 100, e <= 10 ? RD : GR, 'rgba(255,255,255,.12)', {segs: 15, gap: 3, skew: 4}); P2.t(g, P2.n(e) + '%', 1512, 617, 20, TX); P2.t(g, P2.n(D.ev) + ' km', 1562, 617, 20, TX, {max: 62}); g.globalAlpha = 1;
+      const f = D.fuel, e = D.soc; g.globalAlpha = dim; P2.icon(g, 'fuel', 338, 617, 24, f != null && f <= 10 ? RD : OR); P2.bar(g, 358, 610, 150, 14, f / 100, f != null && f <= 10 ? RD : OR, 'rgba(255,255,255,.12)', {segs: 15, gap: 3, skew: 4}); P2.t(g, P2.n(f) + '%', 548, 617, 20, TX); P2.t(g, P2.n(D.dte) + ' km', 598, 617, 20, TX, {max: 62});
+      P2.icon(g, 'batt', 1308, 617, 26, e != null && e <= 10 ? RD : GR); P2.bar(g, 1330, 610, 150, 14, e / 100, e != null && e <= 10 ? RD : GR, 'rgba(255,255,255,.12)', {segs: 15, gap: 3, skew: 4}); P2.t(g, P2.n(e) + '%', 1512, 617, 20, TX); P2.t(g, P2.n(D.ev) + ' km', 1562, 617, 20, TX, {max: 62}); g.globalAlpha = 1;
       if (D.warn.length) { P2.icon(g, 'warn', 700, 619, 22, RD); P2.t(g, D.warn.slice(0, 3).join('   '), 957, 620, 22, '#ffd9d2', {max: 470}); }
       else { P2.t(g, D.clock, 726, 620, 23, TX); P2.t(g, D.air, 806, 620, 19, DM, {max: 86}); P2.t(g, '总续航 ' + P2.n(D.range) + ' km', 957, 620, 22, TX); P2.t(g, D.acc.on ? '巡航 ' + P2.n(D.acc.set) : '海拔 ' + P2.n(D.alt) + ' m', 1150, 620, 20, D.acc.on ? GR : DM); }
     },

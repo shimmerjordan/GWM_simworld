@@ -38,6 +38,7 @@ import com.cockpitlab.core.json.Json;
 import com.cockpitlab.core.net.HttpServer;
 import com.cockpitlab.core.theme.Theme;
 import com.cockpitlab.core.net.Tell;
+import com.cockpitlab.core.up.Fetch;
 import com.cockpitlab.core.up.Updater;
 import com.cockpitlab.droid.Pack;
 import com.cockpitlab.droid.Mail;
@@ -320,6 +321,11 @@ final class AndroidPlatform implements Platform {
                 "patch", Build.VERSION.SECURITY_PATCH, "build", Build.DISPLAY, "type", Build.TYPE,
                 "automotive", app.getPackageManager().hasSystemFeature("android.hardware.type.automotive"),
                 "overlay", Settings.canDrawOverlays(app), "uptimeSec", SystemClock.elapsedRealtime() / 1000);
+        // 没进工程模式的普通车机读不读得到数，看这几样
+        m.put("developer", Settings.Global.getInt(app.getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, -1));
+        m.put("usbDebug", Settings.Global.getInt(app.getContentResolver(), Settings.Global.ADB_ENABLED, -1));
+        m.put("usb", prop("sys.usb.state"));
+        m.put("factory", prop("persist.gwm.factory_mode"));
         ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
         ((ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mi);
         m.put("memoryMB", mi.totalMem / 1048576);
@@ -350,6 +356,12 @@ final class AndroidPlatform implements Platform {
         m.put("webview", wv == null ? "没有" : wv.packageName + " " + wv.versionName);
         m.put("running", Self.story(app));
         return m;
+    }
+
+    /** 系统属性，只读。不让看的是空的，没有这个办法是 null */
+    private static String prop(String key) {
+        try { return (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, key); }
+        catch (Exception e) { return null; }
     }
 
     private boolean go(Intent i) {
@@ -441,9 +453,12 @@ final class AndroidPlatform implements Platform {
     /** 在安卓模拟器里跑时，车外的 QNX 由电脑上的假 QNX 顶替 */
     private static final boolean EMULATOR = Build.HARDWARE.contains("ranchu") || Build.HARDWARE.contains("goldfish");
 
-    @Override public String qnx() { return EMULATOR ? "10.0.2.2:18323" : "193.18.1.200:23"; }
-    // 车机自己连的是前一个地址；后一个是同一台机器，日志走的就是它
-    @Override public List<String> bus() { return Arrays.asList(EMULATOR ? new String[]{"10.0.2.2:18401"} : new String[]{"193.18.2.100:60001", "193.18.1.200:60001"}); }
+    @Override public String qnx() { return EMULATOR ? "10.0.2.2:18323" : null; }
+    @Override public List<String> bus() { return EMULATOR ? Arrays.asList("10.0.2.2:18401") : null; }
+    @Override public String model() { return Build.MODEL; }
+    @Override public String build() { return Build.DISPLAY; }
+    @Override public Fetch net() { return Self.net(); }
+    @Override public Keys keys() { return new CarKeys(app.getPackageName()); }
     @Override public int adbPort() { return 5555; }
     @Override public void collect(Capture.Shelf s) { new Collect(app, this).all(s); }
     @Override public Closeable watch(Tape t) { return new Watch(app, t); }

@@ -9,8 +9,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.ConnectException;
 import java.net.HttpURLConnection;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -72,12 +76,31 @@ public final class Fetch {
             c.disconnect();
             if (code / 100 == 3 && to != null) { u = new URL(u, to); continue; }
             String who = u.getHost().endsWith("cnb.cool") ? "国内镜像" : "GitHub ";
-            throw new IOException(code == 403 || code == 429 ? who + "说查得太勤，过一小时再试" : code == 404 ? "发布页上没有找到" : who + "回了 " + code);
+            throw new IOException(code == 403 || code == 429 ? who + "说查得太勤，过一小时再试" : code == 404 ? "网上没有找到" : who + "回了 " + code);
         }
         throw new IOException("网址转来转去，停下了");
     }
 
     private Map<String, Object> json(String url, String accept) throws IOException {
+        try { return Json.parseObj(text(url, accept)); }
+        catch (Json.ParseError e) { throw new IOException("回答看不懂"); }
+    }
+
+    /** 仓库里的一个文本文件，比如 cars/index.json。镜像打不开才去 GitHub */
+    public String text(String path) throws IOException {
+        try { return text(cdn + "/git/raw/main/" + path, "text/plain, */*"); }
+        catch (IOException e) {
+            try { return text(web + "/raw/main/" + path, "text/plain, */*"); } catch (IOException x) { throw new IOException(say(e), e); }
+        }
+    }
+
+    /** 出了什么事，给人看的一句话 */
+    static String say(Throwable e) {
+        return e instanceof UnknownHostException ? "没有连上外网" : e instanceof SocketTimeoutException || e instanceof ConnectException || e instanceof NoRouteToHostException ? "连不上更新的网站，换个网络再试"
+                : e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+    }
+
+    private String text(String url, String accept) throws IOException {
         HttpURLConnection c = open(url, accept, 0);
         try {
             InputStream in = c.getInputStream();
@@ -87,9 +110,8 @@ public final class Fetch {
                 o.write(b, 0, n);
                 if (o.size() > 1 << 20) throw new IOException("回答太长");
             }
-            return Json.parseObj(o.toString("UTF-8"));
-        } catch (Json.ParseError e) { throw new IOException("回答看不懂"); }
-        finally { c.disconnect(); }
+            return o.toString("UTF-8");
+        } finally { c.disconnect(); }
     }
 
     /** 去一处问最新是哪一版 */

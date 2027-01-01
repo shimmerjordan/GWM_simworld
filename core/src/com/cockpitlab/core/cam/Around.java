@@ -465,7 +465,7 @@ final class Around implements AroundFeed.News {
 
     private Qnx in() throws IOException {
         if (q != null) return q;
-        String at = c.pf.qnx();
+        String at = c.qnxAt();
         int k = at == null ? -1 : at.lastIndexOf(':');
         if (k < 0) throw new IOException("这里没有仪表系统");
         q = Qnx.open(at.substring(0, k), Integer.parseInt(at.substring(k + 1)), "cam", keep);
@@ -498,7 +498,7 @@ final class Around implements AroundFeed.News {
         q.run(CamCmd.clean(cam), 3000, keep);
         int port = feeds[i].listen(home, PORT + i);
         // 模拟器里的应用要自己先往外发一个包，外面的才进得来。车上不发
-        if (c.pf.qnx().startsWith(PC + ":")) knock(i, port);
+        if (String.valueOf(c.qnxAt()).startsWith(PC + ":")) knock(i, port);
         for (CamCmd x : CamCmd.write(cam, me, port, frames)) q.run(x, 3000, keep);
         if (!read("cat " + CamCmd.config(cam), 5000, 4096).equals(CamCmd.expect(cam, me, port, frames))) throw new IOException("录像设置没写进去");
         Run r = new Run();

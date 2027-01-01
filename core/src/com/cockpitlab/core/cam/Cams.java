@@ -201,7 +201,7 @@ public final class Cams implements Eyes.Back, Around.Host {
         }
         w.addAll(viewers());
         return Json.map("list", l, "trouble", trouble(), "hold", hold(), "good", c.prefs.num(tally(), 0), "locked", !lock.isEmpty(), "set", set(), "who", w, "bad", new LinkedHashMap<String, Object>(bad),
-                "need", eyes == null ? null : eyes.missing(false), "ring", eyes == null || c.pf.qnx() == null ? null
+                "need", eyes == null ? null : eyes.missing(false), "ring", eyes == null || c.qnxAt() == null ? null
                         : Json.map("on", ring(), "busy", around.checking(), "why", ringWhy, "about", ABOUT, "sure", c.prefs.bool("ringSure", false)));
     }
 
@@ -301,7 +301,7 @@ public final class Cams implements Eyes.Back, Around.Host {
 
     /** 打开环视之前先查这台车能不能用。登录要几秒，在后台查 */
     private void ask() throws Halt {
-        if (eyes == null || c.pf.qnx() == null) throw new Halt(409, "这里没有环视摄像头");
+        if (eyes == null || c.qnxAt() == null) throw new Halt(409, "这里没有环视摄像头");
         if (c.guard.safeMode()) throw new Halt(409, "安全模式下不开摄像头");
         ringWhy = null;
         around.check();

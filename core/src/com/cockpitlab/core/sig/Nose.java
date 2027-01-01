@@ -4,12 +4,14 @@ package com.cockpitlab.core.sig;
  * 车头朝哪边。定位说的是车往哪边走：开起来才准，停下就没有，倒车时正好反着。
  *
  * 所以以准的定位为准，两次之间是推算的：方向盘的角度加走过的路。离上次准的超过 300 米就不推了，当作不知道；停着不动就一直是原来的。
- * 前轮角度 = 方向盘 ÷ 17.3，前后轮隔 2.85 米。17.3 是从行车采集里拿左右后轮的速度差算的，方向盘 500 度以内都对得上。
+ * 前轮角度 = 方向盘 ÷ ratio，前后轮隔 base 米，两个数都写在车型文件里，见 {@link #car}。
+ * 坦克 400 的 17.3 是从行车采集里拿左右后轮的速度差算的，方向盘 500 度以内都对得上。
  * 开得越快，同样的角度转得越少（STIFF）。采集里最快才 23 公里每小时，量不出来，用的是同类车常见的数。
  * 不用车机的陀螺仪：它写着量程 4000，像是用“度每秒”报的，安卓按“弧度每秒”合成的朝向就不能信。
  */
 public final class Nose {
-    private static final double RATIO = 17.3, BASE = 2.85, STIFF = 0.002;
+    private static final double STIFF = 0.002;
+    private double ratio = 17.3, base = 2.85;
     /** 时速过了这么多，定位的方向才算数。不知道挡位时分不出是不是在倒车，要更快 */
     private static final double FAST = 5, SURE = 20;
     /** 离上次准的方向走了这么多米，就不知道朝哪边了。不知道方向盘角度时，挪一点就不算 */
@@ -35,6 +37,9 @@ public final class Nose {
     private final double[] spun = new double[64];
     private double spin;
     private int n;
+
+    /** 这款车方向盘转多少度，前轮转一度；前后轮隔几米 */
+    public synchronized void car(double ratio, double base) { this.ratio = ratio; this.base = base; }
 
     /** 定位说车正往 to 走，没有就是 NaN。gear 是挡位，不知道就是 null */
     public synchronized void fix(double kmh, double to, String gear, long now) {
@@ -67,7 +72,7 @@ public final class Nose {
         double m = kmh / 3.6 * Math.max(0, Math.min(now - last, 1500)) / 1000;
         last = Math.max(last, now);
         v = kmh / 3.6;
-        bend = -Math.toDegrees(Math.tan(Math.toRadians(steer / RATIO)) / BASE) / (1 + STIFF * v * v) + skew;
+        bend = -Math.toDegrees(Math.tan(Math.toRadians(steer / ratio)) / base) / (1 + STIFF * v * v) + skew;
         if (!Double.isNaN(v)) known = last;
         if (last - known > LOST) nose = Double.NaN;
         if (!(m > 0)) return;

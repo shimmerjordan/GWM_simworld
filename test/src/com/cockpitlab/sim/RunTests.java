@@ -119,7 +119,7 @@ final class RunTests {
                     s.qnx(f);
                     s.onStart = c -> c.qnxLink(true);
                     show(s.start());
-                    await("连上了", 4000, () -> f.ran.size() == 3);
+                    await("连上了", 4000, () -> f.ran.stream().anyMatch(x -> x.endsWith(" -W")));
                     yes(!f.ran.contains(LastRun.LIFE), "没出事也去看");
                     await("记了一次还活着", 4000, () -> alive(s).matches(".*\"show\":\\d+.*"));
                     s.reboot("测试");

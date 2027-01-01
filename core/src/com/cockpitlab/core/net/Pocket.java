@@ -48,7 +48,7 @@ public final class Pocket {
 
     private static final String LATER = "unsent", SET = "set", LAYOUT = "layouts", MEDIA = "media";
     /** 这几样不是人改的，不用送 */
-    private static final List<String> AUTO = Arrays.asList("mediaVer", "demo", "mapOk", "mapNone", "mapMessage", "mediaList", "bench");
+    private static final List<String> AUTO = Arrays.asList("mediaVer", "demo", "mapOk", "mapNone", "mapMessage", "mediaList", "bench", "spec");
     private static final int CHUNK = 192 * 1024;
 
     public final Cockpit home;
@@ -386,9 +386,9 @@ public final class Pocket {
         CarClient c = car();
         if (c == null) {
             if (feed != null) { feed.quit(); feed = null; }
-            long link = home.live.link();
+            long at = home.live.pulse();
             String s = home.live.diff(after, home.pf.up(), told);
-            if (!s.isEmpty()) told = link;
+            if (!s.isEmpty()) told = at;
             return s;
         }
         // 换了车、断过、页面重新打开，都重新要一份全的

@@ -26,7 +26,7 @@ import java.util.zip.ZipOutputStream;
 /** 诊断包，和车机这边的“上报日志”。 */
 public final class Reports {
     /** 作者先看这一份 */
-    public static final String SAY = "哪里不对.txt", CAR = "车机/检查结果.txt", PHONE = "手机/手机情况.txt";
+    public static final String SAY = "哪里不对.txt", CAR = "车机/检查结果.txt", PHONE = "手机/手机情况.txt", PACK = "采集/";
 
     private final Cockpit c;
     private volatile boolean busy;
@@ -46,8 +46,10 @@ public final class Reports {
         z.closeEntry();
     }
 
-    /** 诊断包：报告加全部黑匣子日志，去掉文件名和地址。say 是用户写的话，没有就是 null */
-    public byte[] zip(String say) throws Exception {
+    public byte[] zip(String say) throws Exception { return zip(say, null); }
+
+    /** 诊断包：报告加全部黑匣子日志，去掉文件名和地址。say 是用户写的话，pack 是一起发的采集包，没有就是 null */
+    private byte[] zip(String say, File pack) throws Exception {
         Map<String, Object> m = c.onUi(new Callable<Map<String, Object>>() { @Override public Map<String, Object> call() { return c.report(); } });
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         ZipOutputStream z = new ZipOutputStream(b);
@@ -56,6 +58,17 @@ public final class Reports {
         entry(z, "report.json", BlackBox.clean(Json.pretty(m)).getBytes("UTF-8"));
         c.box.flush();
         for (File f : c.box.files()) entry(z, "logs/" + f.getName(), BlackBox.clean(read(f)).getBytes("UTF-8"));
+        // 包里的个人信息录的时候就涂掉了，已经压过，原样放进去
+        if (pack != null) {
+            z.setLevel(0);
+            InputStream in = new FileInputStream(pack);
+            try {
+                z.putNextEntry(new ZipEntry(PACK + pack.getName()));
+                byte[] k = new byte[65536];
+                for (int n; (n = in.read(k)) > 0; ) z.write(k, 0, n);
+                z.closeEntry();
+            } finally { in.close(); }
+        }
         z.close();
         return b.toByteArray();
     }
@@ -122,8 +135,19 @@ public final class Reports {
     /** on 是这个安装包能不能直接发给作者 */
     public Map<String, Object> state() { return Json.map("on", c.pf.tell() != null, "busy", busy, "id", id, "why", why); }
 
+    /** 一起发的采集包，没说要带就是 null。日志自己还要占一点地方 */
+    private File pack(String name) throws Halt {
+        if (name.isEmpty()) return null;
+        for (File f : c.cap.packs()) if (f.getName().equals(name)) {
+            if (f.length() > Tell.MOST - (1 << 20)) throw new Halt(409, "这个包有 " + DebugApi.size(f.length()) + "，太大了发不出去。存到下载目录，用 U 盘拷走");
+            return f;
+        }
+        throw new Halt(409, "没有这个包");
+    }
+
     /** 在后台线程上调用 */
     public Object act(Map<String, Object> m) throws Exception {
+        final File pack = pack(Json.str(m, "pack", ""));
         final String say = said(Json.str(m, "what", ""), Json.str(m, "text", ""));
         if (Json.str(m, "do", "").equals("save")) {
             File d = c.pf.shared() == null ? c.pf.inbox() : c.pf.shared();
@@ -145,7 +169,7 @@ public final class Reports {
         Thread x = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    id = t.send(zip(say));
+                    id = t.send(zip(say, pack));
                     c.box.step("上报", "已发给作者，编号 " + id);
                 } catch (Exception e) {
                     why = e instanceof IOException || e instanceof Halt ? e.getMessage() : "日志包没有打好";

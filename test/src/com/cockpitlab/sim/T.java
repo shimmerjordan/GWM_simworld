@@ -85,12 +85,15 @@ final class T {
         UiTests.add();
         CapTests.add();
         TellTests.add();
+        HubTests.add();
         LiveTests.add();
         EnergyTests.add();
+        CarTests.add();
         PoseTests.add();
         RunTests.add();
         BenchTests.add();
         BusTests.add();
+        KeyTests.add();
         BoardTests.add();
         UpTests.add();
         CamTests.add();

@@ -47,7 +47,7 @@
     /* 刚停下的一两秒，记的还是这次行驶的电，先不写 */
     if (WHEN.park(D)) return u.kind === 'charge' ? [one('充电', u.now, 'kW', ok, '8.8', 0, {cut: 1}), one('充进', u.sum, 'kWh', ok, '8.88', 2, {t: '充'}), one('电量', num(D.soc), '%', tx, '88', 1)]
       : [one(u.in ? '充电' : '现在', u.now, 'kW', u.in ? ok : tx, '8.8', 0, {cut: !u.in}), one('空调', u.ac, 'kW', tx, '8.8', 2), one('用了', u.kind === 'drive' ? null : u.sum, 'kWh', tx, '8.88', 1, {t: '用'})];
-    const real = r.on && r.real, spin = real && r.text !== '0', three = D.split || (D.hyb === '纯电' ? spin : real), back = minus(o.text), into = !!e.word || minus(e.text), t = back ? '' : e.word;
+    const real = r.on, spin = real && r.text !== '0', three = D.split || (D.hyb === '纯电' ? spin : real), back = minus(o.text), into = !!e.word || minus(e.text), t = back ? '' : e.word;
     const l = [one(back ? '回收' : '输出', plain(o.text), '%', back ? ok : tx, '88', three ? 2 : 1), one(t || '电', plain(e.text), 'kW', into ? ok : tx, '88', 0, three ? {s: t, p: '', t: t && '充'} : {p: '电', t: t ? '充' : '电'})];
     return three ? [one('转速', real ? r.text : null, 'rpm', tx, '8888', 1, {s: ''})].concat(l) : l;
   }
@@ -81,7 +81,7 @@
   /* 横条。混动是两条，各占一半，位置固定：左边转速，右边电功率，零点左边是往回充。别的时候一条占满，照自动选的那块表画 */
   function bars(g, L, D, y, w, h) {
     const r = D.rp, e = D.el, M = D.pw, W = (w - 14) / 2, run = (w, k, hot) => cells(g, L, 0, y, w, h, 0, k, k > hot ? L.bad : L.ac), both = (x, w, z, k, back) => cells(g, L, x, y, w, h, Math.min(z, k), Math.max(z, k), back ? green(L) : L.ac, z);
-    if (D.split) { if (r.on && r.real) run(W, r.k, .83); if (e.on) both(w - W, W, e.z, e.z + e.k * (e.k < 0 ? e.z : 1 - e.z), e.k < 0); return; }
+    if (D.split) { if (r.on) run(W, r.k, .83); if (e.on) both(w - W, W, e.z, e.z + e.k * (e.k < 0 ? e.z : 1 - e.z), e.k < 0); return; }
     if (M.on) { if (M.id === 'rpm') run(w, M.k, .8); else both(0, w, K2.pos(0), K2.pos(M.p), M.p < 0); }
   }
   const q40 = v => Math.round(v * 40);
@@ -89,10 +89,10 @@
     const s = sty(this, p), use = WHEN.park(D), l = trio(D, L); if (s !== 'bar' && s !== 'num' && !use) return this.draw(g, w, h, D, L, p, S); if (w < 200 && h >= 60) return column(g, w, h, L, l);
     /* 停车时不画横条，地方还留着，免得数上下挪 */
     const bh = s === 'bar' && h >= 25 ? cl(h * .17, 4, 11) : 0; across(g, w, bh ? h - bh - 3 : h, L, l); if (bh && !use) bars(g, L, D, h - bh, w, bh);
-  }, D => { const u = D.us, r = D.rp, o = D.ot, e = D.el; return WHEN.park(D) ? [u.kind, u.in, u.now, u.ac, u.sum, num(D.soc)].join() : [r.real && r.text, q40(r.k), o.text, e.text, e.word, q40(e.k), D.hyb, D.split || D.pw.id + q40(D.pw.p / 210)].join(); });
+  }, D => { const u = D.us, r = D.rp, o = D.ot, e = D.el; return WHEN.park(D) ? [u.kind, u.in, u.now, u.ac, u.sum, num(D.soc)].join() : [r.on && r.text, q40(r.k), o.text, e.text, e.word, q40(e.k), D.hyb, D.split || D.pw.id + q40(D.pw.p / 210)].join(); });
   on('speed', D => D.spd != null, function (g, w, h, D, L, p, S) { this.draw(g, w, h, D, L, p, S); });
   /* 用电（parts.js 里有了这个组件才用得上）：停着、充电、行车各写自己的几样，要紧的在前，放不下的不写 */
-  const spent = (D, L) => { const u = D.us, t = (n, v, o) => one(n, v, '', L.tx, '', 9, o), e = (n, v, go, c) => one(n, v, 'kWh', c || L.tx, '8.88', go); return (WHEN.park(D) ? trio(D, L).concat(u.kind === 'charge' ? t('充了', u.time) : [t('停了', u.time), t('还能用', u.left, {t: '还能'})]) : [e('用了', u.sum, 1), e('百公里', u.per, 2), e('回收', u.back, 3, green(L))]).filter(q => known(q.v)); };
+  const spent = (D, L) => { const u = D.us, t = (n, v, o) => one(n, v, '', L.tx, '', 9, o), e = (n, v, go, c) => one(n, v, 'kWh', c || L.tx, '8.88', go); return (WHEN.park(D) ? trio(D, L).concat(u.kind === 'charge' ? t('充了', u.time) : [t('测了', u.time), t('还能用', u.left, {t: '还能'})]) : [e('用了', u.sum, 1), e('百公里', u.per, 2), e('回收', u.back, 3, green(L))]).filter(q => known(q.v)); };
   if (A.use) on('use', D => spent(D, {}).length > 0, (g, w, h, D, L) => { const l = spent(D, L); if (h < 60) across(g, w, h, L, l.slice(0, 3)); else column(g, w, h, L, l.slice(0, Math.floor(h / 22))); }, D => spent(D, {}).map(q => q.n + q.v).join());
   on('gear', D => !!D.gear, function (g, w, h, D, L, p, S) {
     const s = sty(this, p), t = D.gear + (D.gearN || ''), c = D.gear === 'R' ? L.bad : L.ac, l = [D.mode, [D.four, D.hyb].filter(Boolean).join(' ')].filter(Boolean), big = (x, W, H) => { const z = fit(g, L, 'D8', L.it ? W * .84 : W, H); T(g, L, t, x - (L.it ? z * .05 : 0), H / 2 + H * .03, z, c, glow(L, c, 10)); }; if (s === 'row') return this.draw(g, w, h, D, L, p, S); if (s === 'big' || !l.length) return big(w / 2, w * .94, h * .98);
@@ -105,12 +105,12 @@
     if (sty(this, p) !== 'bar') return this.draw(g, w, h, D, L, p, S); const q = o(D, L), two = h >= 34, z = two ? cl(h * .6, 18, 34) : Math.max(18, h * .86), m = room(g, L, q, z).sum, bh = two ? Math.max(5, h * .22) : h * .5, bw = two ? w : w - m - 8;
     cells(g, L, 0, two ? h - bh : (h - bh) / 2, bw, bh, 0, q.k, q.k > .86 ? L.bad : L.ac); cell(g, L, q, w, (two ? h - bh - 3 : h) / 2 + z * .35, z); if (two && w - m > 60) Z(g, L, q.n, 0, (h - bh - 3) / 2, 16, L.tx, {a: 'l', max: w - m - 8});
   }];
-  on('rpm', ...meter(D => D.rpmEst != null, (D, L) => one(D.rpmReal ? '转速' : '估算转速', '' + D.rpmEst, 'rpm', L.tx, '8888', 0, {k: D.rpmEst / 6500})));
+  on('rpm', ...meter(D => D.rp.on, (D, L) => one('转速', D.rp.text, 'rpm', L.tx, '8888', 0, {k: D.rp.k})));
   on('pedal', ...meter(D => D.pedal != null, (D, L) => one('油门', num(D.pedalF), '%', L.tx, '888', 0, {k: D.pedalF / 100})));
 
   /* ---------------------------------------------------------------- 导航 */
   on('nav', (D, p, S) => S.nav(), function (g, w, h, D, L, p, S) {
-    const n = S.nav(), s = sty(this, p), near = n.dist < 100 ? L.a2 : L.ac, dist = P2.dist(n.dist), road = (n.exit && n.exit.n ? n.exit.n + ' ' : '') + (n.road || ''), arrow = (x, y, a) => P2.arrow(g, n.icon, x, y, a, near, Object.assign({n: n.round}, glow(L, near, 8))), q = p.then && n.then;
+    const n = S.nav(), s = sty(this, p), near = n.dist < 100 ? L.a2 : L.ac, dist = P2.far(n), road = (n.exit && n.exit.n ? n.exit.n + ' ' : '') + (n.road || ''), arrow = (x, y, a) => P2.arrow(g, n.icon, x, y, a, near, Object.assign({n: n.round}, glow(L, near, 8))), q = p.then && n.then;
     if (q) { const a = Math.max(22, Math.min(w, h) * .2); P2.arrow(g, q.i, w - a / 2, a / 2, a, L.tx); Z(g, L, '再', w - a - 10, a / 2, 16, L.tx); }
     if (s === 'line' || h < 46) { const a = h * .94, z = cl(h * .7, 18, 34), x = a * 1.12; arrow(a / 2, h / 2, a); const dw = T(g, L, dist, x, h / 2 + 1, z, L.tx, {a: 'l', max: w - x}), m = w - x - dw - 10; if (road && m > 44) Z(g, L, road, x + dw + 10, h / 2 + 1, Math.max(16, z * .8), L.tx, {a: 'l', max: m}); return; }
     if (w > h * 1.3) {
@@ -163,12 +163,12 @@
   }
   on('tyre', D => D.tyre.some(t => t.p != null), function (g, w, h, D, L, p) { quad(g, w, h, L, sty(this, p) === 'car', D.tyre.map(t => [t.p == null ? '' : t.p.toFixed(1), p.temp && t.t != null ? t.t + '°' : '', t.bad, t.hot])); });
   on('wheels', D => D.wheel.some(v => v != null), function (g, w, h, D, L, p) { quad(g, w, h, L, sty(this, p) === 'car', D.wheel.map(v => [v == null ? '' : num(v)])); });
-  /* 三把锁：圈里写前、中、后，锁上的是实心 */
-  const locks = (g, L, D, x, y, r) => [['前', D.lockF], ['中', D.lockC], ['后', D.lockR]].forEach((q, i) => { const X = x + (i - 1) * r * 2.3; g.beginPath(); g.arc(X, y, r, 0, TAU); if (q[1]) { g.fillStyle = L.ac; g.fill(); } g.lineWidth = 1.5; g.strokeStyle = q[1] ? L.ac : L.dm; g.stroke(); Z(g, L, q[0], X, y + 1, 16, q[1] ? '#141008' : L.tx, {line: null}); });
+  /* 桥锁：车报过哪把就写哪把，锁上的是实心。LW 是一把占多宽 */
+  const LW = 64, locks = (g, L, D, x, y, r) => D.locks.forEach((q, i, l) => { const X = x + (i - (l.length - 1) / 2) * LW; P2.rr(g, X - LW / 2 + 3, y - r, LW - 6, r * 2, r * .5); if (q[1]) { g.fillStyle = L.ac; g.fill(); } g.lineWidth = 1.5; g.strokeStyle = q[1] ? L.ac : L.dm; g.stroke(); Z(g, L, q[0], X, y + 1, 16, q[1] ? '#141008' : L.tx, {line: null}); });
   on('offroad', D => D.pitch != null || D.lockF || D.lockR, function (g, w, h, D, L, p, S) {
-    const s = sty(this, p), ok = D.pitch != null, tx = v => (Math.round(v) > 0 ? '+' : '') + Math.round(v) + '°', col = v => Math.abs(v) > 25 ? L.bad : Math.abs(v) > 15 ? L.a2 : L.tx, l = ok ? [['坡度', D.pitchF, SIDE, [-29, 27]], ['侧倾', D.rollF, BACK, [-17, 17]]] : [], lock = p.locks || s === 'num', r = 11.5; if (s === 'ball') return ok ? this.draw(g, w, h, D, L, p, S) : 0;
+    const s = sty(this, p), ok = D.pitch != null, tx = v => (Math.round(v) > 0 ? '+' : '') + Math.round(v) + '°', col = v => Math.abs(v) > 25 ? L.bad : Math.abs(v) > 15 ? L.a2 : L.tx, l = ok ? [['坡度', D.pitchF, SIDE, [-29, 27]], ['侧倾', D.rollF, BACK, [-17, 17]]] : [], lock = D.locks.length && (p.locks || s === 'num'), r = 11.5; if (s === 'ball') return ok ? this.draw(g, w, h, D, L, p, S) : 0;
     if (!ok) return lock ? locks(g, L, D, w / 2, h / 2, r) : 0;
-    if (s === 'num' && w > h * 4) { const lw = r * 2.3 * 3, cw = (w - lw - 6) / 2, z = cl(Math.min(h * .72, cw * .34), 18, 32); l.forEach((q, i) => { line(g, L, [[q[0], 16], [tx(q[1]), z, col(q[1]), 6]], cw * (i + .5), h / 2 + z * .35, 'c'); }); locks(g, L, D, w - lw / 2, h / 2, r); return; }
+    if (s === 'num' && w > h * 4) { const lw = LW * D.locks.length, cw = (w - lw - 6) / 2, z = cl(Math.min(h * .72, cw * .34), 18, 32); l.forEach((q, i) => { line(g, L, [[q[0], 16], [tx(q[1]), z, col(q[1]), 6]], cw * (i + .5), h / 2 + z * .35, 'c'); }); locks(g, L, D, w - lw / 2, h / 2, r); return; }
     const H = lock ? h - r * 2 - 5 : h, z = cl(Math.min(H * .4, w * .2), 18, 40); l.forEach((q, i) => { const x = w * (i ? .75 : .25); if (s === 'num') { const k = cl(H * .2, 16, 22), y = (H - k - z) / 2; Z(g, L, q[0], x, y + k * .5, k, L.tx); T(g, L, tx(q[1]), x, y + k * 1.1 + z * .5, z, col(q[1])); return; } const a = Math.min(w * .44, (H - z) * 1.5); g.fillStyle = L.off; g.fillRect(x - a / 2, (H - z) * .48 + a * .21, a, 1.5); lean(g, q[2], q[3], x, (H - z) * .48, a, i ? q[1] : -q[1], L, col(q[1]) === L.tx ? L.ac : col(q[1]), i); T(g, L, tx(q[1]), x, H - z * .5, z, col(q[1])); }); if (lock) locks(g, L, D, w / 2, h - r - 1, r);
   });
   on('compass', D => D.heading != null, function (g, w, h, D, L, p) {
@@ -177,8 +177,8 @@
     const k = w / 120, a = Math.max(16, Math.min(h * .42, w * .07)), t = a * 1.12, q0 = h - t; for (let q = Math.floor((v - 64) / 5) * 5; q <= v + 64; q += 5) { const x = w / 2 + (q - v) * k, m = q % 45 === 0; g.globalAlpha = Math.max(0, Math.min(1, 2.6 - 2.6 * Math.pow((x - w / 2) / (w / 2), 2))); g.fillStyle = L.tx; g.fillRect(x - .8, t, 1.6, q0 * (m ? .5 : .28)); if (!m) continue; /* 字快到边上就淡掉，不切一半，也不留暗影 */ const n = P2.dir((q + 360) % 360), e = cl((Math.min(x, w - x) - wide(g, L, n, a) / 2) / 12, 0, 1); if (e > .4) { g.globalAlpha = e; Z(g, L, n, x, a * .55, a, L.tx); } } g.globalAlpha = 1; P2.poly(g, [[w / 2, t + q0 * .5], [w / 2 - q0 * .3, h], [w / 2 + q0 * .3, h]]); g.fillStyle = L.ac; g.fill();
   });
   /* 球画在上面，数写在下面，不叠在一起；矮了就只画球 */
-  on('gball', yes, (g, w, h, D, L) => {
-    const G = Math.sqrt(D.g[0] * D.g[0] + D.g[1] * D.g[1]), low = h >= 76, z = cl(h * .2, 18, 26), H = low ? h - z * 1.05 : h, r = Math.min(w, H) * .47, x = w / 2, y = H / 2; g.lineWidth = 1.5; for (const k of [1, .62, .28]) { g.beginPath(); g.arc(x, y, r * k, 0, TAU); g.strokeStyle = k === 1 ? L.dm : L.off; g.stroke(); } g.fillStyle = L.off; g.fillRect(x - r, y - .7, r * 2, 1.4); g.fillRect(x - .7, y - r, 1.4, r * 2); const a = D.g[1] / .6, b = D.g[0] / .6, m = Math.max(1, Math.sqrt(a * a + b * b)), X = x - a / m * r * .86, Y = y + b / m * r * .86; g.beginPath(); g.moveTo(x, y); g.lineTo(X, Y); g.strokeStyle = P2.rgba(L.ac, .5); g.lineWidth = r * .07; g.stroke(); g.beginPath(); g.arc(X, Y, Math.max(4, r * .14), 0, TAU); g.fillStyle = L.ac; g.fill(); if (low) { const q = one('', G.toFixed(2), 'G', L.tx, '8.88'); cell(g, L, q, x + room(g, L, q, z).sum / 2, h - 2, z); }
+  on('gball', D => D.gs != null, (g, w, h, D, L) => {
+    const G = D.gs, low = h >= 76, z = cl(h * .2, 18, 26), H = low ? h - z * 1.05 : h, r = Math.min(w, H) * .47, x = w / 2, y = H / 2; g.lineWidth = 1.5; for (const k of [1, .62, .28]) { g.beginPath(); g.arc(x, y, r * k, 0, TAU); g.strokeStyle = k === 1 ? L.dm : L.off; g.stroke(); } g.fillStyle = L.off; g.fillRect(x - r, y - .7, r * 2, 1.4); g.fillRect(x - .7, y - r, 1.4, r * 2); const a = D.g[1] / .6, b = D.g[0] / .6, m = Math.max(1, Math.sqrt(a * a + b * b)), X = x - a / m * r * .86, Y = y + b / m * r * .86; g.beginPath(); g.moveTo(x, y); g.lineTo(X, Y); g.strokeStyle = P2.rgba(L.ac, .5); g.lineWidth = r * .07; g.stroke(); g.beginPath(); g.arc(X, Y, Math.max(4, r * .14), 0, TAU); g.fillStyle = L.ac; g.fill(); if (low) { const q = one('', G.toFixed(2), 'G', L.tx, '8.88'); cell(g, L, q, x + room(g, L, q, z).sum / 2, h - 2, z); }
   });
   /* 只写开着的 */
   on('heat', D => D.steerHeat || D.acOn || D.acRearOn, (g, w, h, D, L) => { const a = D.steerHeat ? Math.min(h * .9, 26) : 0, z = cl(h * .7, 16, 24), l = trim([D.acOn && '空调 ' + (D.acAuto ? '自动' : D.acFan > 0 ? D.acFan + ' 挡' : '开'), D.acRearOn && '后排 ' + (D.acRearFan > 0 ? D.acRearFan + ' 挡' : '开')], l => wide(g, L, l.join('  '), z) <= w - a * 1.3); if (a) P2.icon(g, 'steerHeat', a / 2, h / 2, a, '#ff9a2e'); Z(g, L, l.join('  '), a * 1.3, h / 2 + 1, z, L.tx, {a: 'l', max: w - a * 1.3}); });

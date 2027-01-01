@@ -214,9 +214,9 @@ final class WebOut extends Binder implements Shown, ServiceConnection {
             case Wire.PULL: {
                 seen = SystemClock.uptimeMillis();
                 frames++;
-                long at = d.readLong(), link = c.live.link();
+                long at = d.readLong(), pulse = c.live.pulse();
                 String s = c.live.diff(at, SystemClock.elapsedRealtime(), told);
-                if (!s.isEmpty()) told = link;
+                if (!s.isEmpty()) told = pulse;
                 r.writeNoException();
                 r.writeString(s);
                 return true;

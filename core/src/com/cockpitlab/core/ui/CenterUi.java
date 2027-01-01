@@ -793,8 +793,9 @@ public final class CenterUi {
             return;
         }
         t("采集", x, 92, 44, Gfx.BOLD, 0, INK);
-        para("把仪表、HUD 的屏幕参数和车辆信号录下来，回家做仿真用。只读，不改车上任何东西。", x, 150, w, 30, SUB, 2);
-        float y = 232;
+        para("把车上的数录下来，弄清哪个是什么，回家做仿真也用它。只读，不改车上任何东西。", x, 150, w, 30, SUB, 2);
+        float y = 210;
+        y = captureCard(Capture.CHECK, "照着提示把车窗、车门、空调一样样开一次关一次，" + Steps.check().size() + " 步，约 15 分钟，没有的跳过。停在空地，P 挡，手刹拉好。", x, y, w);
         y = captureCard(Capture.PARK, "照着提示做 " + Steps.park().size() + " 个小动作，约 10 分钟。停在空地，P 挡，手刹拉好，车前车后不站人。开着 USB 调试能多读一批，没开也行。", x, y, w);
         Cockpit.Src gps = c.sources().get("定位");
         final boolean ask = gps != null && gps.action != null;
@@ -810,16 +811,29 @@ public final class CenterUi {
         t("采集包", sx, 92, 44, Gfx.BOLD, 0, INK);
         // 每次都现读，不留旧的：刚录完就点，存走的得是新包
         final List<File> a = c.cap.packs();
-        para(a.isEmpty() ? "录好的包会出现在这里。" : "手机上的座舱助手连着时，会自己把包下载过去。没有手机就存到车机下载目录，再用文件管理拷到 U 盘。", sx, 150, side, 28, SUB, 3);
+        final Map<String, Object> tell = c.reports.state();
+        final boolean on = Boolean.TRUE.equals(tell.get("on")), sending = Boolean.TRUE.equals(tell.get("busy"));
+        String sent = Json.str(tell, "id", ""), why = Json.str(tell, "why", "");
+        para(a.isEmpty() ? "录好的包会出现在这里。" : sending ? "正在发给作者。" : !sent.isEmpty() ? "已发给作者，编号 " + sent : !why.isEmpty() ? "没有发出去：" + why
+                : on ? "车架号、位置、电话这些都涂掉了，可以直接发给作者。" : "手机上的座舱助手连着时，会自己把包下载过去。没有手机就存到车机下载目录，再用文件管理拷到 U 盘。", sx, 150, side, 28, SUB, 3);
         beginPane("packs", sx, 270, side, lh - 300, a.size() * 208);
         for (int i = 0; i < a.size(); i++) {
             final File f = a.get(i);
             float by = 270 + i * 208;
             t(Painter.fit(g, f.getName(), 32, Gfx.BOLD, side - 200), sx, by + 48, 32, Gfx.BOLD, 0, INK);
             t(DebugApi.size(f.length()), sx + side - 24, by + 48, 28, Gfx.REGULAR, 2, SUB);
-            btn("存到下载目录", sx, by + 80, 400, 88, PLAIN, true, new Runnable() { @Override public void run() { sharePack(f); } });
+            float at = sx;
+            if (on) {
+                final String go = "send" + f.getName();
+                btn(armed(go) ? "再点一次" : "发给作者", at, by + 80, 232, 88, MAIN, !sending, new Runnable() {
+                    @Override public void run() { if (armed(go)) sendPack(f); else arm(go); }
+                });
+                at += 248;
+            }
+            btn("存到下载目录", at, by + 80, 272, 88, PLAIN, true, new Runnable() { @Override public void run() { sharePack(f); } });
+            at += 288;
             final String id = "pack" + f.getName();
-            btn(armed(id) ? "再点一次删除" : "删除", sx + 416, by + 80, side - 416 - 24, 88, BAD, true, new Runnable() {
+            btn(armed(id) ? on ? "再点一次" : "再点一次删除" : "删除", at, by + 80, sx + side - 24 - at, 88, BAD, true, new Runnable() {
                 @Override public void run() { if (!armed(id)) { arm(id); return; } toast(c.cap.delete(f) ? "已删除" : "删不掉"); }
             });
             g.rect(sx, by + 192, side - 14, 2, 0, LINE);
@@ -836,6 +850,11 @@ public final class CenterUi {
             @Override public void run() { String bad = c.cap.start(mode, Collections.<String>emptyList()); if (bad != null) toast(bad); }
         });
         return y + h + 24;
+    }
+
+    private void sendPack(final File f) {
+        try { c.reports.act(Json.map("what", "采集", "pack", f.getName())); }
+        catch (Exception e) { toast(e.getMessage()); }
     }
 
     /** 几兆的文件，复制时不占着界面 */
@@ -867,9 +886,9 @@ public final class CenterUi {
         Steps.Step s = p.step();
         if (s != null) {
             t(s.group, x, 92, 44, Gfx.BOLD, 0, INK);
-            t("第 " + (p.stepIndex() + 1) + " 步，共 " + Steps.park().size() + " 步", x + w, 90, 32, Gfx.BOLD, 2, SUB);
+            t("第 " + (p.stepIndex() + 1) + " 步，共 " + p.steps() + " 步", x + w, 90, 32, Gfx.BOLD, 2, SUB);
             g.rect(x, 124, w, 8, 4, LINE);
-            g.rect(x, 124, w * (p.stepIndex() + 1) / Steps.park().size(), 8, 4, SUB);
+            g.rect(x, 124, w * (p.stepIndex() + 1) / p.steps(), 8, 4, SUB);
             float y = big(s.text, x, 290, w, 92);
             if (!s.hint.isEmpty()) para(s.hint, x, y + 6, w, 40, SUB, 2);
             if (s.auto > 0) { t("不用按，还有 " + p.left() + " 秒", x, act + 88, 44, Gfx.BOLD, 0, SUB); return; }
@@ -880,11 +899,11 @@ public final class CenterUi {
             btn("跳过这一组", x + 560 + gap * 3 + bw * 2, act, bw, 150, PLAIN, !p.settling(), doing("group"));
             return;
         }
-        boolean drive = p.phase().equals(Capture.DRIVE), pack = p.phase().equals(Capture.PACK);
+        boolean drive = p.phase().equals(Capture.DRIVE), pack = p.phase().equals(Capture.PACK), check = p.mode().equals(Capture.CHECK);
         t(Capture.title(p.mode()), x, 92, 44, Gfx.BOLD, 0, INK);
         t(clock(p.elapsed()), x + w, 92, 44, Gfx.DIGIT, 2, SUB);
-        float y = big(pack ? "正在打包" : drive ? "正在录，放心开车" : p.mode().equals(Capture.EXTRA) ? "正在照清单读" : "动作做完了，正在读参数", x, 290, w, 92);
-        para(pack ? "马上就好。" : drive ? "不用管它。到了停好、挂 P 挡，再点停下。" : "要几分钟。车保持通电，先别锁车。", x, y + 6, w, 40, SUB, 2);
+        float y = big(pack ? "正在打包" : drive ? "正在录，放心开车" : p.mode().equals(Capture.EXTRA) ? "正在照清单读" : check ? "动作做完了，正在收尾" : "动作做完了，正在读参数", x, 290, w, 92);
+        para(pack ? "马上就好。" : drive ? "不用管它。到了停好、挂 P 挡，再点停下。" : check ? "不到一分钟。" : "要几分钟。车保持通电，先别锁车。", x, y + 6, w, 40, SUB, 2);
         if (!p.adbState().isEmpty()) para(p.adbState(), x, y + 130, w, 36, INK, 2);
         if (pack) return;
         btn("停下并保存", x, act, 560, 150, MAIN, true, doing("stop"));
@@ -908,13 +927,16 @@ public final class CenterUi {
         t(p.lines(Tape.QNX) + " 行", x + w, 92, 36, Gfx.BOLD, 2, INK);
         float y = para(p.qnxState(), x, 144, w, 28, SUB, 3);
         t(Painter.fit(g, p.lastLine().trim().replaceAll("\\s+", " "), 26, Gfx.REGULAR, w), x, y, 26, Gfx.REGULAR, 0, OFF);
-        y += 76;
+        y += 62;
+        for (String s : p.others()) y = para(s, x, y, w, 28, s.contains(Capture.NOT) ? INK : SUB, 2) + 4;
+        y += 14;
         boolean gps = c.truth.get(Sig.SPEED, c.pf.up()) != null;
         if (p.phase().equals(Capture.DRIVE)) { t(gps ? "车速对照：有" : "车速对照：没有，等卫星或没允许定位", x, y, 30, Gfx.REGULAR, 0, gps ? GOOD : SUB); y += 60; }
         List<Capture.Result> r = p.results();
         int ok = 0;
         for (Capture.Result v : r) if (v.ok) ok++;
-        if (!p.mode().equals(Capture.DRIVE)) {
+        // 核对数据时动作做完了才读
+        if (!p.mode().equals(Capture.DRIVE) && !(p.mode().equals(Capture.CHECK) && p.step() != null)) {
             t("参数", x, y, 36, Gfx.BOLD, 0, INK);
             t("读到 " + ok + " 项" + (r.size() > ok ? "，没读到 " + (r.size() - ok) + " 项" : ""), x + w, y, 30, Gfx.REGULAR, 2, SUB);
             y += 52;
@@ -930,7 +952,7 @@ public final class CenterUi {
         if (p.step() == null) return;
         // 动作做到一半想收工
         float half = (w - 16) / 2;
-        btn("动作不做了，去读参数", x, lh - 232, w, 88, PLAIN, true, doing("read"));
+        btn(p.mode().equals(Capture.CHECK) ? "剩下的不做了" : "动作不做了，去读参数", x, lh - 232, w, 88, PLAIN, true, doing("read"));
         btn("停下并保存", x, lh - 128, half, 88, PLAIN, true, doing("stop"));
         drop(x + half + 16, lh - 128, half, 88);
     }
