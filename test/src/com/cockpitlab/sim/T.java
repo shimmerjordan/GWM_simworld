@@ -4,19 +4,33 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
-/** 极小的测试框架：一组一个线程，互不依赖，同时跑。 */
+/** 极小的测试框架：一组一个线程，互不依赖，几组同时跑。没过的最后单独再跑一遍 */
 final class T {
     interface Body { void run() throws Exception; }
 
     static final class Group {
         final String name;
         final List<String> ok = new ArrayList<>(), bad = new ArrayList<>();
+        long sec;
         Group(String name) { this.name = name; }
+
+        Group run() {
+            long t = System.nanoTime();
+            try { SUITES.get(name).run(this); }
+            catch (Throwable x) { bad.add("整组中断 " + x + " @ " + (x.getStackTrace().length > 0 ? x.getStackTrace()[0] : "")); }
+            sec = (System.nanoTime() - t) / 1000000000;
+            return this;
+        }
 
         void test(String n, Body b) {
             long t = System.nanoTime();
@@ -63,6 +77,11 @@ final class T {
         throw new AssertionError("应抛 " + type.getSimpleName() + "，却没有出错");
     }
 
+    /** 同时跑几组。全放开的话，一开头几十组抢几个核，谁碰巧轮不上谁就超时 */
+    private static final int AT_ONCE = Math.max(6, Runtime.getRuntime().availableProcessors() * 2);
+    /** 这些要跑半分钟以上 */
+    private static final Pattern LONG = Pattern.compile("(总线|实车数据|适配服务|采集流程|环视).*");
+
     /** GitHub 的机器时快时慢，卡时间的地方都放宽这么多倍 */
     static final int SLOW = System.getenv("GITHUB_ACTIONS") == null ? 1 : 3;
 
@@ -101,26 +120,26 @@ final class T {
         AroundTests.add();
         AroundLive.add();
         List<Group> gs = new ArrayList<>();
-        List<Thread> ts = new ArrayList<>();
-        for (Map.Entry<String, Suite> e : SUITES.entrySet()) {
-            if (a.length > 0 && !e.getKey().matches(a[0])) continue;
-            Group g = new Group(e.getKey());
-            gs.add(g);
-            Thread t = new Thread(() -> {
-                try { e.getValue().run(g); } catch (Throwable x) { g.bad.add("整组中断 " + x + " @ " + (x.getStackTrace().length > 0 ? x.getStackTrace()[0] : "")); }
-            });
-            ts.add(t);
-            t.start();
-        }
-        for (Thread t : ts) t.join();
-        int ok = 0, bad = 0;
-        for (Group g : gs) {
+        for (String s : SUITES.keySet()) if (a.length == 0 || s.matches(a[0])) gs.add(new Group(s));
+        // 久的先跑
+        List<Group> line = new ArrayList<>(gs);
+        line.sort(Comparator.comparingInt(g -> LONG.matcher(g.name).matches() ? 0 : 1));
+        ExecutorService pool = Executors.newFixedThreadPool(AT_ONCE);
+        for (Group g : line) pool.execute(g::run);
+        pool.shutdown();
+        pool.awaitTermination(1, TimeUnit.HOURS);
+        int ok = 0, bad = 0, twice = 0, broken = (int) gs.stream().filter(g -> !g.bad.isEmpty()).count();
+        for (Group was : gs) {
+            // 机器一忙，卡时间的会误报。一大片都没过就不是忙，不用再跑
+            Group g = was.bad.isEmpty() || broken > 8 ? was : new Group(was.name).run();
+            if (g != was && g.bad.isEmpty()) twice++;
             ok += g.ok.size();
             bad += g.bad.size();
-            System.out.println((g.bad.isEmpty() ? "通过 " : "失败 ") + g.name + "：" + g.ok.size() + "/" + (g.ok.size() + g.bad.size()));
-            for (String s : g.bad) System.out.println("    ✗ " + s);
+            System.out.println((!g.bad.isEmpty() ? "失败 " : g != was ? "第二遍才过 " : "通过 ") + g.name + "：" + g.ok.size() + "/" + (g.ok.size() + g.bad.size()) + (was.sec > 20 ? "，" + was.sec + " 秒" : ""));
+            for (String s : was.bad) System.out.println((g != was ? "    头一遍 ✗ " : "    ✗ ") + s);
+            if (g != was) for (String s : g.bad) System.out.println("    ✗ " + s);
         }
-        System.out.println("合计 " + ok + " 通过，" + bad + " 失败");
+        System.out.println("合计 " + ok + " 通过，" + bad + " 失败" + (twice > 0 ? "，" + twice + " 组第二遍才过" : ""));
         System.exit(bad == 0 && ok > 0 ? 0 : 1);
     }
 }

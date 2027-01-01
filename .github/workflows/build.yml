@@ -30,16 +30,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # 总线和适配服务卡时间，单独用一台机器
           - {name: 采集, only: '采集.*'}
-          - {name: 其余, only: '(?!采集).*'}
+          - {name: 总线和适配服务, only: '(总线|适配服务|实车数据|实时数据|听谁的|日志|信号).*'}
+          - {name: 其余, only: '(?!采集|总线|适配服务|实车数据|实时数据|听谁的|日志|信号).*'}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with: {distribution: temurin, java-version: 17}
       - name: 跑测试
         run: |
+          # 合成一条：一步最多显示 10 条
+          one() { awk 'NR <= 60 {printf "%s%%0A", substr($0, 1, 500)}'; }
           python tools/build.py test '${{ matrix.only }}' 2>&1 | tee log.txt || {
-            grep -A2 -E '✗|失败|Exception|error:' log.txt | head -24 | sed 's/^/::error::/'; exit 1; }
+            echo "::error title=测试（${{ matrix.name }}）::$(grep -A3 -E '✗|^失败|Exception|error:' log.txt | one)"; exit 1; }
+          ! grep -q '^第二遍才过' log.txt || echo "::warning title=第二遍才过（${{ matrix.name }}）::$(grep -A3 '^第二遍才过' log.txt | one)"
           echo "::notice title=测试（${{ matrix.name }}）::$(tail -1 log.txt)"
 
   build:

@@ -502,6 +502,8 @@ final class BusTests {
                     yes(r.c().live.link() == 0 && r.c().live.holds("soc", r.c().pf.up(), 6000), "页面上没有电量");
                     r.says("正常：");
                     if (raw) r.await("指针要用，改听原始报文", 9000, () -> r.goes(RAW));
+                    // 适配服务也要停着走过一次没事，开起来才接着问
+                    r.until("适配服务", () -> r.c().prefs.num("keysGood", 0) == 1 && r.keysSay().startsWith("正常"));
                     int n = r.b.came.get();
                     r.go(36);
                     r.car.put("lever", 3.0);
