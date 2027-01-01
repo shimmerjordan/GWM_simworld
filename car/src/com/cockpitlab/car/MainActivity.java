@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -22,6 +23,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // 底色只铺这一层：整屏多铺一遍，显卡就多画一遍
+        getWindow().setBackgroundDrawable(new ColorDrawable(0xFF0F1215));
         fit();
         App.of(this).wake(null);
     }

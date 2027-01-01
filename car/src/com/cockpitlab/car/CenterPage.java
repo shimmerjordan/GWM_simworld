@@ -55,7 +55,6 @@ final class CenterPage extends FrameLayout {
         super(a);
         this.a = a;
         this.c = c;
-        setBackgroundColor(0xFF0F1215);
         api = new PageApi(c);
         final Garage g = new Garage(c);
         api.extra((act, m) -> { Object o = own(act, m); return o != null ? o : g.act(act, m); });
