@@ -413,7 +413,7 @@ final class AroundLive {
                     c.q.cam.wall = 1;
                     Phone a = c.phone(4);
                     a.more(10);
-                    eq(true, c.s.app().prefs.raw("ringKnock"));
+                    c.wait("记住要敲门", 3000, () -> Boolean.TRUE.equals(c.s.app().prefs.raw("ringKnock")));
                     eq(1, c.q.recorded.get());
                     Phone b = c.phone(6);
                     b.more(5);

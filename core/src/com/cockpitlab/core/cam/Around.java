@@ -507,8 +507,9 @@ final class Around implements AroundFeed.News {
         r.net = net();
         // 先落盘再开：应用突然没了，下次启动知道要去收拾
         if (c.prefs.raw("ringLeft") == null) c.prefs.set("ringLeft", true);
-        q.run(CamCmd.start(cam, !c.prefs.bool("ringHush", false)), 3000, keep);
+        // 先掐表再开：车机忙的时候，这一句还没办完画面就可能到了
         feeds[i].ask();
+        q.run(CamCmd.start(cam, !c.prefs.bool("ringHush", false)), 3000, keep);
         r.at = c.pf.up();
         r.next = r.at + 5000;
         runs[i] = r;
